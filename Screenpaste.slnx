@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/Core/Core.csproj" />
+  <Project Path="src/Desktop/Desktop.csproj" />
+  <Project Path="src/Providers/Providers.csproj" />
+  <Project Path="src/Windows/Windows.csproj" />
+  <Project Path="tests/Offline.csproj" />
+</Solution>
