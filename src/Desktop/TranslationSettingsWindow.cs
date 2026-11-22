@@ -27,10 +27,9 @@ internal sealed class TranslationSettingsWindow : Window
     {
         this.settings = settings;
         Title = "翻译设置";
-        FontFamily = DesktopStyle.Font;
-        Background = DesktopStyle.Background;
+        DesktopStyle.Dialog(this);
         var workArea = SystemParameters.WorkArea;
-        Width = Math.Min(430, workArea.Width);
+        Width = Math.Min(480, workArea.Width);
         MaxHeight = Math.Max(240, workArea.Height - 36);
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -41,6 +40,7 @@ internal sealed class TranslationSettingsWindow : Window
         AutomationProperties.SetAutomationId(this, "TranslationSettingsWindow");
 
         var form = new StackPanel();
+        form.Children.Add(DesktopStyle.Heading("翻译设置"));
         var description = DesktopStyle.Label("在线翻译仅向所选服务发送原文文本。", 13, DesktopStyle.Muted);
         description.Margin = new Thickness(0, 0, 0, 4);
         form.Children.Add(description);
@@ -48,11 +48,11 @@ internal sealed class TranslationSettingsWindow : Window
         AddField(form, "模型", "TranslationModelInput", model);
         AddField(form, "目标语言", "TranslationTargetLanguageInput", target);
         AddField(form, "API 密钥", "TranslationApiKeyInput", apiKey);
-        keyHint.Margin = new Thickness(0, 5, 0, 0);
+        keyHint.Margin = new Thickness(0, 4, 0, 0);
         form.Children.Add(keyHint);
         AutomationProperties.SetAutomationId(status, "TranslationSettingsStatus");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        status.Margin = new Thickness(0, 6, 0, 0);
+        status.Margin = new Thickness(0, 8, 0, 0);
         form.Children.Add(status);
 
         var save = DesktopStyle.Action("保存", "SaveTranslationSettingsButton", primary: true);
@@ -60,22 +60,22 @@ internal sealed class TranslationSettingsWindow : Window
         save.Click += (_, _) => Save();
         var cancel = DesktopStyle.Action("取消", "CancelTranslationSettingsButton");
         cancel.IsCancel = true;
-        cancel.Margin = new Thickness(8, 0, 0, 0);
+        save.Margin = new Thickness(8, 0, 0, 0);
         var commands = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 12, 0, 0)
         };
-        commands.Children.Add(save);
         commands.Children.Add(cancel);
+        commands.Children.Add(save);
         DockPanel.SetDock(commands, Dock.Bottom);
 
         var panel = new DockPanel();
         panel.Children.Add(commands);
         panel.Children.Add(new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var card = DesktopStyle.Card(panel);
-        card.Margin = new Thickness(14);
+        card.Margin = new Thickness(16);
         Content = card;
 
         provider.SelectionChanged += (_, _) => ChangeProvider();
@@ -91,11 +91,9 @@ internal sealed class TranslationSettingsWindow : Window
     private static void AddField(Panel form, string title, string id, Control control)
     {
         var label = DesktopStyle.Label(title, 13, DesktopStyle.Ink, emphasized: true);
-        label.Margin = new Thickness(0, 10, 0, 4);
+        label.Margin = new Thickness(0, 12, 0, 4);
         form.Children.Add(label);
-        control.MinHeight = 30;
-        control.Padding = new Thickness(7, 3, 7, 3);
-        control.VerticalContentAlignment = VerticalAlignment.Center;
+        DesktopStyle.Field(control);
         AutomationProperties.SetAutomationId(control, id);
         AutomationProperties.SetName(control, title);
         form.Children.Add(control);

@@ -127,9 +127,25 @@ try {
     Check-Point $p1 'DesktopCaptureWindow'
     Check-Point $p2 'DesktopCaptureWindow'
     Drag-Between $p1 $p2
+    if ($Design) {
+        $null = Wait-For 'capture action is available' { (By-Id $overlay 'DesktopCaptureConfirmButton').Current.IsEnabled }
+        $toolbar = By-Id $overlay 'DesktopCaptureToolbar'
+        if ($toolbar) {
+            $toolbarBounds = $toolbar.Current.BoundingRectangle
+        } else {
+            $toolbarBounds = [Windows.Rect]::Empty
+            foreach ($id in 'DesktopEditorSelectionButton', 'DesktopEditorMosaicButton', 'DesktopEditorRedoButton',
+                            'DesktopEditorCopyButton', 'DesktopCaptureConfirmButton', 'DesktopCaptureCancelButton') {
+                $button = By-Id $overlay $id
+                if ($button) { $toolbarBounds.Union($button.Current.BoundingRectangle) }
+            }
+        }
+        Save-Evidence $overlay 'capture-toolbar.png' $toolbarBounds
+    }
     Press-Button $overlay 'DesktopCaptureConfirmButton'
     $pin = Wait-For 'captured region pin' { Window-ById 'PinWindow' }
     Verify-PinImage $pin
+    if ($Design) { Save-Evidence $pin 'desktop-pin.png' }
     Press-Button $pin 'ClosePinButton'
     $null = Wait-For 'test pin closed' { !(Window-ById 'PinWindow') }
     $main = Wait-For 'restored main window' { Window-ById 'MainWindow' }

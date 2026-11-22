@@ -463,7 +463,7 @@ internal sealed class DesktopCaptureWindow : Window
     private readonly Button pin;
     private readonly Button undo = DesktopStyle.Action("撤销", "DesktopEditorUndoButton");
     private readonly Button redo = DesktopStyle.Action("重做", "DesktopEditorRedoButton");
-    private readonly Button copy = DesktopStyle.Action("复制", "DesktopEditorCopyButton");
+    private readonly Button copy;
     private readonly Button save = DesktopStyle.Action("保存", "DesktopEditorSaveButton");
     private readonly WrapPanel tools = new();
     private readonly List<(EditorTool Tool, Button Button)> toolButtons = new();
@@ -479,7 +479,8 @@ internal sealed class DesktopCaptureWindow : Window
     {
         this.selection = selection;
         this.frame = frame;
-        pin = DesktopStyle.Action(selection.ConfirmText, "DesktopCaptureConfirmButton", primary: true);
+        pin = DesktopStyle.Action(selection.ConfirmText, "DesktopCaptureConfirmButton", primary: !selection.DefaultCopies);
+        copy = DesktopStyle.Action("复制", "DesktopEditorCopyButton", primary: selection.DefaultCopies);
         Title = "多多翻译 · 桌面框选";
         FontFamily = DesktopStyle.Font;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -585,17 +586,21 @@ internal sealed class DesktopCaptureWindow : Window
 
     internal string? PromptForAnnotation()
     {
-        var input = new TextBox { MinWidth = 240, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 9) };
+        var input = new TextBox
+        {
+            MinWidth = 240, Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 12),
+            Background = DesktopStyle.Surface, Foreground = DesktopStyle.Ink, BorderBrush = DesktopStyle.Line
+        };
         AutomationProperties.SetAutomationId(input, "DesktopEditorTextInput");
         AutomationProperties.SetName(input, "标注文字");
         var confirm = DesktopStyle.Action("放置文字", "DesktopEditorTextConfirmButton", primary: true);
         confirm.IsDefault = true;
         var cancel = DesktopStyle.Action("取消", "DesktopEditorTextCancelButton");
         cancel.IsCancel = true;
-        cancel.Margin = new Thickness(6, 0, 0, 0);
+        confirm.Margin = new Thickness(8, 0, 0, 0);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(confirm);
         buttons.Children.Add(cancel);
+        buttons.Children.Add(confirm);
         var panel = new StackPanel();
         panel.Children.Add(input);
         panel.Children.Add(buttons);
@@ -603,7 +608,8 @@ internal sealed class DesktopCaptureWindow : Window
         {
             Owner = this, ShowInTaskbar = false, Topmost = true, Title = "添加文字", FontFamily = DesktopStyle.Font,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            SizeToContent = SizeToContent.WidthAndHeight, Content = DesktopStyle.Card(panel)
+            SizeToContent = SizeToContent.WidthAndHeight, Background = DesktopStyle.Background,
+            Content = DesktopStyle.Card(panel)
         };
         confirm.Click += (_, _) => dialog.DialogResult = true;
         dialog.Loaded += (_, _) => input.Focus();
@@ -645,7 +651,7 @@ internal sealed class DesktopCaptureWindow : Window
         AddTool("马赛克", "Mosaic", EditorTool.Mosaic);
         colorPicker.ItemsSource = Array.ConvertAll(ColorsPalette, entry => entry.Name);
         colorPicker.MinWidth = 68;
-        colorPicker.Margin = new Thickness(3, 3, 2, 3);
+        colorPicker.Margin = new Thickness(4, 2, 2, 2);
         colorPicker.ToolTip = "标注颜色";
         AutomationProperties.SetAutomationId(colorPicker, "DesktopEditorColorInput");
         AutomationProperties.SetName(colorPicker, "标注颜色");
@@ -656,7 +662,7 @@ internal sealed class DesktopCaptureWindow : Window
         tools.Children.Add(colorPicker);
         widthPicker.ItemsSource = new[] { 1, 3, 5, 8, 12 };
         widthPicker.MinWidth = 45;
-        widthPicker.Margin = new Thickness(3, 3, 2, 3);
+        widthPicker.Margin = new Thickness(2);
         widthPicker.ToolTip = "线宽（像素）";
         AutomationProperties.SetAutomationId(widthPicker, "DesktopEditorLineWidthInput");
         AutomationProperties.SetName(widthPicker, "线宽（像素）");
@@ -674,14 +680,14 @@ internal sealed class DesktopCaptureWindow : Window
 
         var controls = new WrapPanel();
         status.VerticalAlignment = VerticalAlignment.Center;
-        status.Margin = new Thickness(4, 0, 12, 0);
+        status.Margin = new Thickness(4, 0, 8, 0);
         controls.Children.Add(status);
         pin.ToolTip = selection.DefaultCopies ? "钉住" : $"{selection.ConfirmText}（Enter）";
         pin.Click += (_, _) => selection.Confirm();
-        AddCompact(controls, pin);
         copy.Click += (_, _) => selection.Copy(this);
         copy.ToolTip = selection.DefaultCopies ? "复制（Enter 或 Ctrl+C）" : "复制（Ctrl+C）";
-        AddCompact(controls, copy);
+        AddCompact(controls, selection.DefaultCopies ? copy : pin);
+        AddCompact(controls, selection.DefaultCopies ? pin : copy);
         save.Click += (_, _) => selection.Save(this);
         save.ToolTip = "保存 PNG（Ctrl+S）";
         AddCompact(controls, save);
@@ -692,11 +698,19 @@ internal sealed class DesktopCaptureWindow : Window
 
         var rows = new StackPanel();
         rows.Children.Add(tools);
-        rows.Children.Add(controls);
+        rows.Children.Add(new Border
+        {
+            BorderBrush = DesktopStyle.Line,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(0, 4, 0, 0),
+            Margin = new Thickness(0, 4, 0, 0),
+            Child = controls
+        });
         var card = DesktopStyle.Card(rows);
-        card.Padding = new Thickness(7);
-        card.CornerRadius = new CornerRadius(10);
+        card.Padding = new Thickness(8);
+        card.CornerRadius = new CornerRadius(12);
         card.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetAutomationId(card, "DesktopCaptureToolbar");
         return card;
     }
 
@@ -711,7 +725,7 @@ internal sealed class DesktopCaptureWindow : Window
 
     private static void AddCompact(Panel parent, Button button)
     {
-        button.Margin = new Thickness(2, 3, 2, 3);
+        button.Margin = new Thickness(2);
         button.MinHeight = 28;
         button.Padding = new Thickness(8, 0, 8, 0);
         parent.Children.Add(button);

@@ -197,3 +197,26 @@ Windows 11 x64 build 26300，窗口缩放 175%。.NET 10.0.404 构建 0 警告�
 | [VisionModel](https://github.com/heeeex100/mac-screen-translator/blob/090de3227ba5f600f70d9349240a5570b5ee4644/Tests/MacScreenTranslatorTests/VisionModelTests.swift) | F02 验证本地/模型路由、独立模型与地址、图像消息和分行返回。 | 视觉模型专属的无效地址、超大图片、缺 Key/模型、错误响应还未逐项复测。 |
 | [HotKeyRegistry](https://github.com/heeeex100/mac-screen-translator/blob/090de3227ba5f600f70d9349240a5570b5ee4644/Tests/MacScreenTranslatorTests/HotKeyRegistryTests.swift) | B 组实测 Win32 占用冲突、保存失败回滚和释放。 | 启动时单一快捷键注册失败、编辑设置期间的状态和恢复本身失败尚未逐例对齐。 |
 | [ShortcutFormatter](https://github.com/heeeex100/mac-screen-translator/blob/090de3227ba5f600f70d9349240a5570b5ee4644/Tests/MacScreenTranslatorTests/ShortcutFormatterTests.swift) | Windows 使用 Ctrl/Shift/Alt/Win 组合，B 组运行注册测试。 | 上游采用 macOS 修饰键符号；Windows 的显示顺序、裸数字和未知按键回退尚无专项测试。 |
+## 统一界面设计验收
+
+使用应用随附样图、离线翻译和受控四色靶窗。操作设置窗口时用 Esc 或取消退出，保留本机配置。
+
+| 编号 | 入口与步骤 | 预期 |
+|---|---|---|
+| UI01 | 启动主窗，检查翻译工作台、样例演示与窄窗口。 | 标题、正文、提示和操作优先级一眼可辨。主操作突出，次要操作对齐。窗口缩窄后按钮可以换行，仍可通过滚动找到操作。 |
+| UI02 | 打开实际截图遮罩，拖出选区，查看工具栏，依次查看放大镜、工具选中态和输出区。取消后重新截图，并通过工具栏钉住。 | 工具栏按用途分组，尺寸和提示可读。贴图保留截图内容，边框与操作区风格与工具栏一致。受控图像的裁剪像素与原有用例一致。 |
+| UI03 | 从工作台分别打开翻译、图片识别和快捷键设置，再取消。 | 三处沿用主窗的标题、说明、表单标签、输入框和主次按钮。取消后焦点返回原流程，保存入口与现有设置行为一致。 |
+| UI04 | 用 Tab / Shift+Tab 遍历主窗和设置窗口，按 Enter 或空格操作可执行的普通按钮，按 Esc 退出截图。 | 焦点有清晰可见的轮廓，禁用控件与普通控件可区分。屏幕阅读工具可收到现有可访问名称和自动化 ID。 |
+| UI05 | 在 100% 和高 DPI 环境分别复核；检查系统浅色、深色与高对比度显示。 | 标签、边框与焦点可区分，按钮没有字形裁切；图片像素及鼠标选区不受界面配色影响。分别记录实际验证的缩放和配色。 |
+
+### 独立复测
+
+在 Windows 11 build 26300、200% 缩放和系统深色下，启动最终自包含 x64 候选包里的 `Dodo.Desktop.exe`。
+
+- UI01 通过。目视确认宽窗原文／译文并列，590 DIP 宽时改为上下排列。实测窄窗下框选翻译、截取桌面和图片识别设置仍可操作。
+- UI02 通过。目视确认工具栏将标注与输出分为上下两组，区分选中工具、主操作与禁用重做。贴图图像与控制条分开，关闭键可见。四色靶图在 320 × 240 贴图中匹配 70,761 个目标像素，第二次框选可按 Esc 取消。样图贴图仍可从图像或控制条拖动，且能独立显示对应译文。
+- UI03 通过。逐一打开翻译、图片识别和全局快捷键设置，三张实测窗体沿用工作台色板、标题、间距和主次按钮。三处按 Esc 均返回工作台。
+- UI04 通过。Tab 实测移到主窗翻译设置，截图可见明亮的轮廓。样图贴图通过 Tab、Enter、Esc 流程。工具栏禁用按钮可见且与启用项有区别。
+- UI05 部分通过。本轮实际覆盖 200% 与深色。100% 实机、浅色、高对比度、实体混合 DPI 多屏与屏幕阅读器全量操作仍待验证。
+
+复跑使用 `tests/DesktopSmoke.ps1 -Design`、`tests/DesktopSmoke.ps1 -Design -RealCapture` 和 `tests/DesktopSmoke.ps1`，用 `-Executable` 指向便携版。桌面四色靶窗用 Windows PowerShell 运行，工作台和设置回归使用 PowerShell 7。测试使用受控图与离线样例，未写入系统剪贴板或保存设置。

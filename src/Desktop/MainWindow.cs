@@ -113,28 +113,25 @@ public sealed class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var heading = new StackPanel();
-        heading.Children.Add(DesktopStyle.Label(Title, 26, DesktopStyle.White, emphasized: true));
-        var instruction = DesktopStyle.Label("拖动框选外文。松开后可重选，按 Esc 取消。", 13,
-            DesktopStyle.Brush(0xD8E9DE));
-        instruction.Margin = new Thickness(0, 5, 0, 0);
-        heading.Children.Add(instruction);
+        var heading = DesktopStyle.Label(Title, 24, DesktopStyle.Ink, emphasized: true);
+        heading.VerticalAlignment = VerticalAlignment.Center;
         var header = new DockPanel();
         translationSettings.VerticalAlignment = VerticalAlignment.Center;
-        translationSettings.Margin = new Thickness(6, 0, 0, 0);
+        translationSettings.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(translationSettings, Dock.Right);
         header.Children.Add(translationSettings);
         captureDesktop.VerticalAlignment = VerticalAlignment.Center;
-        captureDesktop.Margin = new Thickness(14, 0, 0, 0);
-        captureDesktop.Background = DesktopStyle.Surface;
+        captureDesktop.Margin = new Thickness(8, 0, 0, 0);
         DockPanel.SetDock(captureDesktop, Dock.Right);
         header.Children.Add(captureDesktop);
         header.Children.Add(heading);
         root.Children.Add(new Border
         {
             Child = header,
-            Padding = new Thickness(24, 17, 24, 17),
-            Background = DesktopStyle.Banner
+            Padding = new Thickness(20, 12, 20, 12),
+            Background = DesktopStyle.Surface,
+            BorderBrush = DesktopStyle.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1)
         });
 
         var content = new Grid { Margin = new Thickness(20, 18, 20, 0) };
@@ -150,25 +147,29 @@ public sealed class MainWindow : Window
         content.SizeChanged += (_, e) => ArrangeCards(content, resultCard, e.NewSize);
         ArrangeCards(content, resultCard, new Size(Width, Height));
 
-        var live=new DockPanel();
-        var commands=new WrapPanel {Margin=new Thickness(8)};
-        DockPanel.SetDock(commands,Dock.Top);
-        live.Children.Add(commands);
-        Workbench.Add(commands,"框选翻译","CaptureTranslate",StartTranslate);
+        var live = new DockPanel { Background = DesktopStyle.Background };
+        var controls = new StackPanel { Margin = new Thickness(20, 12, 20, 0) };
+        var commands = new WrapPanel();
+        var preferences = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        controls.Children.Add(commands);
+        controls.Children.Add(preferences);
+        DockPanel.SetDock(controls, Dock.Top);
+        live.Children.Add(controls);
+        Workbench.Add(commands,"框选翻译","CaptureTranslate",StartTranslate, primary: true);
         Workbench.Add(commands,"翻译剪贴板","TranslateClipboard",TranslateClipboard);
         Workbench.Add(commands,"仅识别","CaptureText",StartText);
         Workbench.Add(commands,"剪贴板贴图","PinClipboard",PinClipboard);
-        Workbench.Add(commands,"图片识别设置","RecognitionSettings",()=> {
+        Workbench.Add(preferences,"图片识别设置","RecognitionSettings",()=> {
             try { (recognizer as RecognitionOptions)?.Configure(this); } catch(Exception){work.Message("无法读取识别设置。");}
-        });
-        Workbench.Add(commands,"快捷键","HotKeySettings",()=>ConfigureHotKeys?.Invoke());
-        Workbench.Add(commands,"打开日志","OpenLogs",()=> {
+        }, quiet: true);
+        Workbench.Add(preferences,"快捷键","HotKeySettings",()=>ConfigureHotKeys?.Invoke(), quiet: true);
+        Workbench.Add(preferences,"打开日志","OpenLogs",()=> {
             try {
                 System.IO.Directory.CreateDirectory(DiagnosticLog.DirectoryPath);
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(DiagnosticLog.DirectoryPath) { UseShellExecute=true });
             } catch(Exception) {work.Message("无法打开日志目录。");}
-        });
-        Workbench.Add(commands,"隐藏到托盘","HideToTray",Hide);
+        }, quiet: true);
+        Workbench.Add(preferences,"隐藏到托盘","HideToTray",Hide, quiet: true);
         live.Children.Add(work);
         tabs.Items.Add(new TabItem {Header="翻译",Content=live});
         var demo=new TabItem {Header="样例演示", Content=content};
@@ -178,10 +179,19 @@ public sealed class MainWindow : Window
         Grid.SetRow(tabs, 1);
         root.Children.Add(tabs);
 
-        var footer = new DockPanel { Margin = new Thickness(22, 10, 22, 12), LastChildFill = true };
+        var footer = new DockPanel { Margin = new Thickness(20, 8, 20, 12), LastChildFill = true };
         pinCount.Margin = new Thickness(12, 0, 0, 0);
         DockPanel.SetDock(pinCount, Dock.Right);
         footer.Children.Add(pinCount);
+        var statusStyle = new Style(typeof(TextBlock));
+        statusStyle.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+        var demoSelected = new DataTrigger
+        {
+            Binding = new System.Windows.Data.Binding(nameof(TabItem.IsSelected)) { Source = demo }, Value = true
+        };
+        demoSelected.Setters.Add(new Setter(VisibilityProperty, Visibility.Visible));
+        statusStyle.Triggers.Add(demoSelected);
+        selectionStatus.Style = statusStyle;
         footer.Children.Add(selectionStatus);
         Grid.SetRow(footer, 2);
         root.Children.Add(footer);
@@ -397,6 +407,7 @@ public sealed class MainWindow : Window
         if(goal==CaptureGoal.Pin) {
             ShowPin(new PinWindow(snapshot,recognizer,liveTranslator,settings,++nextPinNumber));
             selectionStatus.Text=$"已钉住 {snapshot.Width} × {snapshot.Height} 像素的桌面截图";
+            work.Message(selectionStatus.Text);
         } else {ShowWorkbench(); await work.SubmitAsync("",snapshot,goal==CaptureGoal.Text);}
     }
     internal async void TranslateClipboard()
@@ -457,6 +468,7 @@ public sealed class MainWindow : Window
         catch (Exception)
         {
             selectionStatus.Text = "截取桌面已中断，请重试。";
+            work.Message(selectionStatus.Text);
         }
         finally
         {

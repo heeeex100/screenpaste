@@ -33,33 +33,77 @@ internal sealed class Workbench : ScrollViewer
         this.translator = translator;
         this.generateNotes = generateNotes;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        var form = new StackPanel { Margin = new Thickness(16) };
+        var form = new StackPanel { Margin = new Thickness(20, 12, 20, 20) };
         Content = form;
-        var scale=new Slider {Minimum=0.8,Maximum=1.5,Value=1,Width=100,TickFrequency=.1,
-            IsSnapToTickEnabled=true,VerticalAlignment=VerticalAlignment.Center};
-        AutomationProperties.SetName(scale,"阅读缩放");
-        scale.ValueChanged+=(_,_)=>form.LayoutTransform=new System.Windows.Media.ScaleTransform(scale.Value,scale.Value);
-        var zoom=new StackPanel {Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Right};
-        zoom.Children.Add(DesktopStyle.Label("阅读缩放",12,DesktopStyle.Muted)); zoom.Children.Add(scale); form.Children.Add(zoom);
-        form.Children.Add(DesktopStyle.Label("识别原文", 17, DesktopStyle.Ink, true));
-        form.Children.Add(source);
-        var actions = new WrapPanel();
-        form.Children.Add(actions);
-        Add(actions,"翻译原文","SubmitSource",async () => await SubmitAsync(source.Text));
-        Add(actions,"取消","CancelWorkbench",Cancel);
-        Add(actions,"取消并重选","ReselectWorkbench",reselect);
+        var scale = new Slider { Minimum = 0.8, Maximum = 1.5, Value = 1, Width = 100, TickFrequency = .1,
+            IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(scale, "阅读缩放");
+        scale.ValueChanged += (_, _) =>
+        {
+            source.FontSize = target.FontSize = 15 * scale.Value;
+            notes.FontSize = 14 * scale.Value;
+        };
+        var zoom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 0, 0, 8) };
+        var zoomLabel = DesktopStyle.Label("阅读缩放", 12, DesktopStyle.Muted);
+        zoomLabel.Margin = new Thickness(0, 0, 8, 0);
+        zoomLabel.VerticalAlignment = VerticalAlignment.Center;
+        zoom.Children.Add(zoomLabel);
+        zoom.Children.Add(scale);
+        form.Children.Add(zoom);
+
+        var input = new StackPanel();
+        input.Children.Add(FieldHeading("原文"));
+        input.Children.Add(source);
+        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        input.Children.Add(actions);
+        Add(actions,"翻译原文","SubmitSource",async () => await SubmitAsync(source.Text), primary: true);
         Add(actions,"复制原文","CopyWorkbenchSource",() => Copy(source.Text));
-        form.Children.Add(status);
-        form.Children.Add(DesktopStyle.Label("译文", 17, DesktopStyle.Ink, true));
-        form.Children.Add(target);
-        var outputs = new WrapPanel();
-        form.Children.Add(outputs);
+        Add(actions,"取消并重选","ReselectWorkbench",reselect, quiet: true);
+        Add(actions,"取消","CancelWorkbench",Cancel, quiet: true);
+        status.Margin = new Thickness(0, 8, 0, 0);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        input.Children.Add(status);
+
+        var output = new StackPanel();
+        output.Children.Add(FieldHeading("译文"));
+        output.Children.Add(target);
+        var outputs = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        output.Children.Add(outputs);
         Add(outputs,"复制译文","CopyWorkbenchResult",() => Copy(target.Text));
         Add(outputs,"悬浮译窗","FloatWorkbenchResult",ShowFloat);
         Add(outputs,"钉住译文","PinWorkbenchResult",() => { if(target.Text.Length > 0) pin(target.Text); });
-        Add(outputs,"生成 / 重试笔记","GenerateNotes",async () => await NotesOnlyAsync());
-        form.Children.Add(automatic);
-        form.Children.Add(notes);
+        var inputCard = DesktopStyle.Card(input);
+        var outputCard = DesktopStyle.Card(output);
+        var editors = new Grid();
+        editors.ColumnDefinitions.Add(new ColumnDefinition());
+        editors.ColumnDefinitions.Add(new ColumnDefinition());
+        editors.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        editors.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        editors.Children.Add(inputCard);
+        editors.Children.Add(outputCard);
+        editors.SizeChanged += (_, change) =>
+        {
+            bool wide = change.NewSize.Width >= 720;
+            editors.ColumnDefinitions[1].Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            Grid.SetRow(outputCard, wide ? 0 : 1);
+            Grid.SetColumn(outputCard, wide ? 1 : 0);
+            outputCard.Margin = wide ? new Thickness(12, 0, 0, 0) : new Thickness(0, 12, 0, 0);
+        };
+        Grid.SetRow(outputCard, 1);
+        form.Children.Add(editors);
+
+        var study = new StackPanel();
+        study.Children.Add(FieldHeading("学习笔记"));
+        automatic.Foreground = DesktopStyle.Ink;
+        study.Children.Add(automatic);
+        var studyActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        Add(studyActions,"生成 / 重试笔记","GenerateNotes",async () => await NotesOnlyAsync());
+        study.Children.Add(studyActions);
+        study.Children.Add(notes);
+        var studyCard = DesktopStyle.Card(study);
+        studyCard.Margin = new Thickness(0, 12, 0, 0);
+        form.Children.Add(studyCard);
         source.TextChanged += (_,_) => { if (!assigning) { Cancel(); ResetResult(); status.Text="原文已编辑。"; } };
         source.PreviewKeyDown += async (_,e) => {
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
@@ -67,17 +111,27 @@ internal sealed class Workbench : ScrollViewer
         };
     }
 
-    internal static void Add(Panel panel,string title,string id,Action action)
+    private static TextBlock FieldHeading(string title)
     {
-        var button = DesktopStyle.Action(title,id);
-        button.Margin = new Thickness(0,3,5,4);
+        var heading = DesktopStyle.Heading(title);
+        heading.Margin = new Thickness(0, 0, 0, 8);
+        return heading;
+    }
+
+    internal static void Add(Panel panel,string title,string id,Action action, bool primary = false, bool quiet = false)
+    {
+        var button = DesktopStyle.Action(title, id, primary, quiet);
+        button.Margin = new Thickness(0, 4, 8, 0);
         button.Click += (_,_) => action();
         panel.Children.Add(button);
     }
     private static TextBox Editor(string id,bool readOnly)
     {
         var box = new TextBox { AcceptsReturn=true, IsReadOnly=readOnly, TextWrapping=TextWrapping.Wrap,
-            MinHeight=68, MaxHeight=220, Padding=new Thickness(8), VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+            MaxHeight=220, VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+        DesktopStyle.Field(box);
+        box.MinHeight = 100;
+        box.FontSize = 15;
         AutomationProperties.SetAutomationId(box,id);
         return box;
     }
@@ -160,7 +214,8 @@ internal sealed class Workbench : ScrollViewer
         var view=Editor("FloatingTranslation",true);
         view.Text=target.Text; view.MaxHeight=double.PositiveInfinity;
         floating=new Window { Title="多多翻译 · 悬浮译文", Width=380, Height=190, Topmost=true,
-            Owner=Window.GetWindow(this), Content=view };
+            Owner=Window.GetWindow(this), Content=DesktopStyle.Card(view) };
+        DesktopStyle.Dialog(floating);
         void Update(string value) => view.Text=value;
         TranslationChanged+=Update;
         floating.Closed+=(_,_)=>{TranslationChanged-=Update;floating=null;};

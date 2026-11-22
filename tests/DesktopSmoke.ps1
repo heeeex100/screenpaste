@@ -4,6 +4,7 @@ param(
     [string] $Executable,
     [string] $AssemblyDirectory,
     [string] $EvidenceDirectory,
+    [switch] $Design,
     [switch] $RealCapture,
     [switch] $Ocr
 )
@@ -20,6 +21,7 @@ public static class DodoTestInput {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr info);
@@ -61,7 +63,7 @@ function Expect-Text($root, $id, $text) {
         $label -and !$label.Current.IsOffscreen -and $label.Current.Name -eq $text
     }
 }
-function Save-Evidence($window, $name) {
+function Save-Evidence($window, $name, $cropTo = $null) {
     if (!$EvidenceDirectory) { return }
     $folder = [IO.Directory]::CreateDirectory($EvidenceDirectory)
     $rect = $window.Current.BoundingRectangle
@@ -73,8 +75,20 @@ function Save-Evidence($window, $name) {
             throw "Could not capture $name"
         }
     } finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
-    try { $bitmap.Save((Join-Path $folder.FullName $name), [Drawing.Imaging.ImageFormat]::Png) }
-    finally { $bitmap.Dispose() }
+    try {
+        $path = Join-Path $folder.FullName $name
+        if ($cropTo) {
+            $bounds = $cropTo
+            $relative = [Drawing.Rectangle]::new([int]($bounds.Left - $rect.Left),
+                [int]($bounds.Top - $rect.Top), [int]$bounds.Width, [int]$bounds.Height)
+            $relative = [Drawing.Rectangle]::Intersect($relative, [Drawing.Rectangle]::new(0, 0, $bitmap.Width, $bitmap.Height))
+            $crop = $bitmap.Clone($relative, $bitmap.PixelFormat)
+            try { $crop.Save($path, [Drawing.Imaging.ImageFormat]::Png) }
+            finally { $crop.Dispose() }
+        } else {
+            $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+        }
+    } finally { $bitmap.Dispose() }
 }
 function Focus-Window($window) {
     if ($window.Current.ProcessId -ne $app.Id) { throw 'Unexpected process for focus target' }
@@ -167,6 +181,10 @@ try {
     }
     if ($RealCapture -or $Ocr) {
         . (Join-Path $PSScriptRoot 'RealCapture.ps1')
+        return
+    }
+    if ($Design) {
+        . (Join-Path $PSScriptRoot 'DesignSmoke.ps1')
         return
     }
     $demo = Wait-For 'sample tab' { By-Id $main 'DemoTab' }

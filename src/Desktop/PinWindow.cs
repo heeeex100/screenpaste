@@ -147,7 +147,7 @@ internal sealed class PinWindow : Window
                 Text = clipboardText, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, BorderThickness = new Thickness(0),
                 Background = DesktopStyle.Pale, Foreground = DesktopStyle.Ink, FontSize = 16,
-                MaxHeight = Math.Max(60, Math.Min(420, workArea.Height - 100)), Padding = new Thickness(9)
+                MaxHeight = Math.Max(60, Math.Min(420, workArea.Height - 100)), Padding = new Thickness(12)
             };
             AutomationProperties.SetAutomationId(text, "PinnedClipboardText");
             AutomationProperties.SetName(text, "剪贴板文字");
@@ -161,7 +161,8 @@ internal sealed class PinWindow : Window
         }
         content.Children.Add(imageArea);
 
-        var close = DesktopStyle.Action("关闭", "ClosePinButton");
+        var close = DesktopStyle.Action("×", "ClosePinButton");
+        AutomationProperties.SetName(close, "关闭贴图");
         close.ToolTip = "关闭贴图（Esc）";
         close.Click += (_, _) => Close();
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
@@ -191,19 +192,31 @@ internal sealed class PinWindow : Window
         foreach (Button button in actions.Children)
         {
             button.FontSize = 12;
-            button.MinHeight = 26;
+            button.MinHeight = 28;
             button.Padding = new Thickness(8, 0, 8, 0);
+        }
+        foreach (var iconButton in new[] { options, close })
+        {
+            iconButton.Background = Brushes.Transparent;
+            iconButton.Width = 28;
+            iconButton.Padding = new Thickness(0);
+            iconButton.FontSize = 16;
         }
         DockPanel.SetDock(actions, Dock.Right);
 
         var toolbar = new DockPanel
         {
-            Margin = new Thickness(5, 3, 5, 3),
+            Margin = new Thickness(8, 4, 8, 4),
             LastChildFill = true
         };
         toolbar.Children.Add(actions);
         toolbar.Children.Add(CreateDragHandle());
-        content.Children.Add(toolbar);
+        content.Children.Add(new Border
+        {
+            BorderBrush = DesktopStyle.Line,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = toolbar
+        });
         if (resultArea is not null) content.Children.Add(resultArea);
         Content = new Border
         {
