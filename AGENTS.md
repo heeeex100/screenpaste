@@ -1,6 +1,6 @@
 # 多多翻译 Windows 开发协定
 
-产品范围与长期设计见《Windows版设计与架构.md》。本轮工单、执行环境与结果见 TASKS.md，独立验收见 tests/Acceptance.md。
+产品范围与后续架构见《docs/双核心架构.md》。该文档优先于《Windows版设计与架构.md》；旧稿仍供 M01–M13 和界面色板使用。本轮工单、执行环境与结果见 TASKS.md，独立验收见 tests/Acceptance.md。
 
 | 岗位 | 负责范围 | 交付与交接 |
 |---|---|---|
