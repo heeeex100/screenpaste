@@ -1,9 +1,15 @@
 import Foundation
 
-enum HotKeyAction: CaseIterable {
-    case capture, clipboard
-    var title: String { self == .capture ? "截图" : "剪贴板" }
-    var id: UInt32 { self == .capture ? 1 : 2 }
+enum HotKeyAction: UInt32, CaseIterable {
+    case capture = 1, clipboard, pin
+    var title: String {
+        switch self {
+        case .capture: return "框选翻译"
+        case .clipboard: return "翻译剪贴板"
+        case .pin: return "框选钉住"
+        }
+    }
+    var id: UInt32 { rawValue }
 }
 
 struct HotKeyShortcut: Equatable {

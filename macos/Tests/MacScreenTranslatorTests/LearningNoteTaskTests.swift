@@ -90,6 +90,7 @@ final class LearningNoteTaskTests: XCTestCase {
         let store = TranslationStore(apiKey: "test", learningOperation: { _, _, _, _, _ in try await gate.run() })
         store.source = "This is a sentence worth learning."
         store.translation = "旧译文"
+        let initialStatus = store.status
         let task = store.loadLearningNote()
         await fulfillment(of: [gate.started], timeout: 2)
         store.translation = "新译文"
@@ -97,7 +98,7 @@ final class LearningNoteTaskTests: XCTestCase {
         gate.continuation?.resume(throwing: NSError(domain: "old", code: 1))
         await task?.value
         XCTAssertNil(store.learningNote)
-        XCTAssertEqual(store.status, "准备就绪。输入原文，或使用上方按钮获取文字。")
+        XCTAssertEqual(store.status, initialStatus)
     }
 
     func testStoreOldCompletionCannotClearNewRequestLoadingState() async {

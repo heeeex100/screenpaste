@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR=${0:A:h}
 PROJECT_DIR=${SCRIPT_DIR:h}
-APP_NAME="多多翻译"
+APP_NAME="Capin"
 EXECUTABLE_NAME="MacScreenTranslator"
 OUTPUT_DIR="${1:-${PROJECT_DIR}/dist}"
 APP_BUNDLE="${OUTPUT_DIR}/${APP_NAME}.app"
@@ -42,8 +42,6 @@ cp "${BIN_DIR}/${EXECUTABLE_NAME}" "${MACOS_DIR}/${EXECUTABLE_NAME}"
 cp "${PROJECT_DIR}/Packaging/Info.plist" "${CONTENTS_DIR}/Info.plist"
 cp "${PROJECT_DIR}/Packaging/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 cp "${PROJECT_DIR}/Packaging/AppIcon.png" "${RESOURCES_DIR}/AppIcon.png"
-cp "${PROJECT_DIR}/Packaging/StatusIcon.png" "${RESOURCES_DIR}/StatusIcon.png"
-cp "${PROJECT_DIR}/Packaging/StatusIcon@2x.png" "${RESOURCES_DIR}/StatusIcon@2x.png"
 chmod 755 "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
 codesign --force --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"

@@ -1,18 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// 与暖色小狗图标共用的界面色板，深色模式使用暖棕色表面。
+/// Capin 的浅蓝界面，深色模式使用深蓝背景。
 enum AppTheme {
-    static let accent = adaptive(light: 0xA84F24, dark: 0xFFB789)
-    static let caramel = adaptive(light: 0x956530, dark: 0xE6BF88)
-    static let cocoa = adaptive(light: 0x51372C, dark: 0xF5E6DC)
-    static let secondary = adaptive(light: 0x80685D, dark: 0xC5ADA0)
-    static let background = adaptive(light: 0xFFF6EC, dark: 0x211C19)
-    static let surface = adaptive(light: 0xFFFCF7, dark: 0x2D2521)
-    static let input = adaptive(light: 0xFFFFFF, dark: 0x251F1C)
-    static let peach = adaptive(light: 0xFFE8D6, dark: 0x493126)
-    static let border = adaptive(light: 0xEEDBCD, dark: 0x574337)
-    static let success = adaptive(light: 0x537B58, dark: 0xA9CEA4)
+    static let accent = adaptive(light: 0x075FB8, dark: 0x83C5FF)
+    static let ocean = adaptive(light: 0x146584, dark: 0x8AD8ED)
+    static let ink = adaptive(light: 0x162F48, dark: 0xE5F2FF)
+    static let secondary = adaptive(light: 0x4D667E, dark: 0xB7CBDE)
+    static let background = adaptive(light: 0xEDF5FC, dark: 0x101E2B)
+    static let surface = adaptive(light: 0xFAFCFF, dark: 0x192C3D)
+    static let input = adaptive(light: 0xFFFFFF, dark: 0x112334)
+    static let tint = adaptive(light: 0xD9ECFF, dark: 0x203F5C)
+    static let border = adaptive(light: 0xCDDFEF, dark: 0x35536D)
+    static let success = adaptive(light: 0x197362, dark: 0x79DDCA)
 
     private static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -30,8 +30,16 @@ enum AppTheme {
 struct BrandIcon: View {
     var size: CGFloat = 52
     private static let icon: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") else { return nil }
-        return NSImage(contentsOf: url)
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") {
+            return NSImage(contentsOf: url)
+        }
+        #if DEBUG
+        // SwiftPM 调试和离线布局测试没有 App 的 Resources 目录。
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return NSImage(contentsOf: root.appendingPathComponent("Packaging/AppIcon.png"))
+        #else
+        return nil
+        #endif
     }()
 
     var body: some View {
@@ -42,7 +50,7 @@ struct BrandIcon: View {
                 Image(systemName: "bubble.left.and.bubble.right.fill")
                     .resizable().scaledToFit().padding(10)
                     .foregroundStyle(AppTheme.accent)
-                    .background(AppTheme.peach, in: RoundedRectangle(cornerRadius: 14))
+                    .background(AppTheme.tint, in: RoundedRectangle(cornerRadius: 14))
             }
         }
         .frame(width: size, height: size)
@@ -50,7 +58,7 @@ struct BrandIcon: View {
     }
 }
 
-struct WarmCard: ViewModifier {
+struct CapinCard: ViewModifier {
     var fill: Color = AppTheme.surface
     var radius: CGFloat = 18
 
@@ -62,19 +70,19 @@ struct WarmCard: ViewModifier {
 }
 
 extension View {
-    func warmCard(fill: Color = AppTheme.surface, radius: CGFloat = 18) -> some View {
-        modifier(WarmCard(fill: fill, radius: radius))
+    func capinCard(fill: Color = AppTheme.surface, radius: CGFloat = 18) -> some View {
+        modifier(CapinCard(fill: fill, radius: radius))
     }
 }
 
-struct WarmActionStyle: ButtonStyle {
+struct CapinActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(AppTheme.peach.opacity(configuration.isPressed ? 0.65 : (hovered ? 1 : 0.55)),
+            .background(AppTheme.tint.opacity(configuration.isPressed ? 0.65 : (hovered ? 1 : 0.55)),
                         in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(AppTheme.accent.opacity(hovered ? 0.35 : 0.12)))
             .opacity(isEnabled ? 1 : 0.5)
@@ -85,7 +93,7 @@ struct WarmActionStyle: ButtonStyle {
     }
 }
 
-struct WarmButtonStyle: ButtonStyle {
+struct CapinButtonStyle: ButtonStyle {
     var prominent = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -95,8 +103,8 @@ struct WarmButtonStyle: ButtonStyle {
         configuration.label
             .font(.callout.weight(.medium))
             .padding(.horizontal, 12).padding(.vertical, 7)
-            .foregroundStyle(prominent ? AppTheme.background : AppTheme.cocoa)
-            .background(prominent ? AppTheme.accent : AppTheme.peach.opacity(0.65),
+            .foregroundStyle(prominent ? AppTheme.background : AppTheme.ink)
+            .background(prominent ? AppTheme.accent : AppTheme.tint.opacity(0.65),
                         in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(prominent ? Color.clear : AppTheme.border))

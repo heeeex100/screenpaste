@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import ScreenCaptureKit
 
 /// 把遮罩上的选区裁成一张图。选区是屏幕本地左下角坐标，和 `ScreenshotGeometry` 一致。
 enum ScreenCapture {
@@ -12,17 +13,20 @@ enum ScreenCapture {
         return displayImage.cropping(to: crop)
     }
 
-    static func capture(selection: CGRect, screen: NSScreen) -> CGImage? {
+    // 排除本进程的工作台、贴图和译文窗，避免隐藏窗口后靠固定延时猜测合成时机。
+    @MainActor
+    static func freeze(_ screen: NSScreen) async throws -> CGImage {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let image = CGDisplayCreateImage(CGDirectDisplayID(number.uint32Value)) else {
-            AppLogger.shared.error("截图失败：无法创建显示器图像，屏幕录制权限或显示器 ID 无效")
-            return nil
+              let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else {
+            throw TranslationError.message("显示器已断开，请重新框选。")
         }
-        guard let result = crop(displayImage: image, selection: selection, screenSize: screen.frame.size) else {
-            AppLogger.shared.error("截图失败：选区裁剪为空，screen=\(screen.frame), selection=\(selection)")
-            return nil
-        }
-        AppLogger.shared.info("截图完成：像素尺寸 \(result.width)x\(result.height)")
-        return result
+        let ownApps = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
+        let config = SCStreamConfiguration()
+        config.width = Int(screen.frame.width * screen.backingScaleFactor)
+        config.height = Int(screen.frame.height * screen.backingScaleFactor)
+        config.showsCursor = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
 }

@@ -7,7 +7,7 @@ final class AppVisibilityController: ObservableObject {
     private var mainWindow: NSWindow?
 
     func hideToMenuBar() {
-        NSApp.hide(nil)
+        mainWindow?.orderOut(nil)
     }
 
     /// 隐藏主窗口但保留应用本身，供截图面板覆盖真实桌面内容。
@@ -27,23 +27,25 @@ final class AppVisibilityController: ObservableObject {
 
     func showMainWindow(store: TranslationStore, capture: @escaping () -> Void,
                         recognize: @escaping () -> Void,
-                        pin: @escaping () -> Void,
+                        pin: @escaping () -> Void, pinClipboard: @escaping () -> Void,
+                        pinText: @escaping (String) -> Void,
                         setHotkeyEnabled: @escaping (Bool) -> Void) {
         if mainWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 860, height: 790),
+                contentRect: NSRect(x: 0, y: 0, width: 880, height: 690),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
             window.minSize = NSSize(width: 560, height: 620)
             window.setFrameAutosaveName("translatorMainWindow")
-            window.title = "多多翻译"
+            window.title = "Capin"
             window.identifier = NSUserInterfaceItemIdentifier("translatorMainWindow")
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.contentView = NSHostingView(rootView: ContentView(capture: capture,
-                                                recognize: recognize, pin: pin, setHotkeyEnabled: setHotkeyEnabled)
+                                                recognize: recognize, pin: pin, pinClipboard: pinClipboard,
+                                                pinText: pinText, setHotkeyEnabled: setHotkeyEnabled)
                 .environmentObject(store)
                 .environmentObject(self))
             window.center()

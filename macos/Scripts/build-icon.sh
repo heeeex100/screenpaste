@@ -5,7 +5,7 @@ SCRIPT_DIR=${0:A:h}
 PROJECT_DIR=${SCRIPT_DIR:h}
 SOURCE_IMAGE="${PROJECT_DIR}/Packaging/AppIcon.png"
 OUTPUT_ICON="${PROJECT_DIR}/Packaging/AppIcon.icns"
-ICON_WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/duoduo-icon.XXXXXX")
+ICON_WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/capin-icon.XXXXXX")
 trap 'rm -rf "${ICON_WORK_DIR}"' EXIT
 ICONSET_DIR="${ICON_WORK_DIR}/AppIcon.iconset"
 mkdir -p "${ICONSET_DIR}"
@@ -19,8 +19,4 @@ for size in 16 32 128 256 512; do
 done
 
 iconutil -c icns "${ICONSET_DIR}" -o "${OUTPUT_ICON}"
-sips -z 18 18 "${PROJECT_DIR}/Packaging/StatusIcon-source.png" \
-    --out "${PROJECT_DIR}/Packaging/StatusIcon.png" >/dev/null
-sips -z 36 36 "${PROJECT_DIR}/Packaging/StatusIcon-source.png" \
-    --out "${PROJECT_DIR}/Packaging/StatusIcon@2x.png" >/dev/null
 echo "Built ${OUTPUT_ICON}"

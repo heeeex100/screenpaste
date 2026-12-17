@@ -54,7 +54,7 @@ final class TranslationStore: ObservableObject {
     @Published var learningError: String?
     @Published var learningNote: LearningNote?
     @Published var isLoadingLearningNote = false
-    @Published var status = "准备就绪。输入原文，或使用上方按钮获取文字。"
+    @Published var status = "拖动框选，松手钉住。右键贴图可识别和翻译。"
     @Published var isTranslating = false
     @Published var apiKey: String
     @Published var apiKeyStorageError: String?
@@ -86,6 +86,21 @@ final class TranslationStore: ObservableObject {
     @AppStorage("captureHotKeyModifiers") private var captureHotKeyModifiers = Int(controlKey | shiftKey)
     @AppStorage("clipboardHotKeyCode") private var clipboardHotKeyCode = Int(kVK_ANSI_V)
     @AppStorage("clipboardHotKeyModifiers") private var clipboardHotKeyModifiers = Int(controlKey | shiftKey)
+
+    @AppStorage("pinHotKeyCode") private var pinHotKeyCode = Int(kVK_ANSI_X)
+    @AppStorage("pinHotKeyModifiers") private var pinHotKeyModifiers = Int(controlKey | shiftKey)
+    var pinShortcut: (keyCode: UInt32, modifiers: UInt32) {
+        (UInt32(pinHotKeyCode), UInt32(pinHotKeyModifiers))
+    }
+    var pinShortcutTitle: String {
+        ShortcutFormatter.title(keyCode: pinShortcut.keyCode, modifiers: pinShortcut.modifiers)
+    }
+    func setPinShortcut(keyCode: UInt32, modifiers: UInt32) {
+        guard acceptShortcut(.pin, keyCode: keyCode, modifiers: modifiers) else { return }
+        pinHotKeyCode = Int(keyCode)
+        pinHotKeyModifiers = Int(modifiers)
+        objectWillChange.send()
+    }
 
     init(apiKey: String? = nil, learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
@@ -200,8 +215,9 @@ final class TranslationStore: ObservableObject {
     }
 
     private func acceptShortcut(_ action: HotKeyAction, keyCode: UInt32, modifiers: UInt32) -> Bool {
-        let other = action == .capture ? clipboardShortcut : captureShortcut
-        if other.keyCode == keyCode && other.modifiers == modifiers {
+        let shortcuts: [HotKeyAction: (keyCode: UInt32, modifiers: UInt32)] =
+            [.capture: captureShortcut, .clipboard: clipboardShortcut, .pin: pinShortcut]
+        if shortcuts.contains(where: { $0.key != action && $0.value == (keyCode, modifiers) }) {
             shortcutError = "两个快捷键不能设置为同一组合键，已保留原配置。"
         } else if let registerShortcut {
             shortcutError = registerShortcut(action, HotKeyShortcut(keyCode: keyCode, modifiers: modifiers))
@@ -212,21 +228,26 @@ final class TranslationStore: ObservableObject {
         return true
     }
 
-    func translate(selection: NSRect, on screen: NSScreen) {
-        guard let image = screenshot(selection: selection, screen: screen) else {
-            fail("截图失败，请在系统设置中允许屏幕录制。")
-            return
-        }
-        beginImageRecognition(image, translate: true, captureMode: .translation)
+    @discardableResult
+    func processCapture(_ image: CGImage, mode: CaptureOperation) -> Task<Void, Never> {
+        beginImageRecognition(image, translate: mode == .translation, captureMode: mode)
     }
 
-    /// 只识别文字，使用当前图片识别模式，并自动复制结果。
-    func recognize(selection: NSRect, on screen: NSScreen) {
-        guard let image = screenshot(selection: selection, screen: screen) else {
-            fail("截图失败，请在系统设置中允许屏幕录制。")
-            return
-        }
-        beginImageRecognition(image, translate: false, captureMode: .ocr)
+    /// 只把当前配置和服务交给贴图。贴图的编辑、取消和结果与工作台隔离。
+    func pinServices() -> PinServices {
+        let languages = recognitionLanguages()
+        let recognize = imageRecognitionOperation
+        let translate = translationOperation
+        let (key, name, target, service) = (apiKey, model, targetLanguage, provider)
+        return PinServices(recognize: { image in
+            try await recognize(image, .local(languages: languages))
+        }, translate: { text in
+            guard !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw TranslationError.message("请在设置中填写翻译密钥和模型。")
+            }
+            return try await translate(text, key, name, target, service)
+        })
     }
 
     @discardableResult
@@ -442,11 +463,6 @@ final class TranslationStore: ObservableObject {
             case .failure(let error): self.learningError = error.localizedDescription; self.status = error.localizedDescription
             }
         })
-    }
-
-    private func screenshot(selection: NSRect, screen: NSScreen) -> CGImage? {
-        // 选区是遮罩的屏幕本地坐标。裁剪规则集中在 ScreenCapture，贴图和翻译共用。
-        ScreenCapture.capture(selection: selection, screen: screen)
     }
 
     private func recognitionLanguages() -> [String] {

@@ -11,9 +11,9 @@ struct TranslationDisplayResult {
 final class TranslationResultPanelController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
 
-    func show(_ result: TranslationDisplayResult, store: TranslationStore) {
+    func show(_ result: TranslationDisplayResult, store: TranslationStore, pinText: @escaping (String) -> Void) {
         let panel = panel ?? makePanel()
-        panel.contentView = NSHostingView(rootView: FloatingTranslationView(result: result, store: store))
+        panel.contentView = NSHostingView(rootView: FloatingTranslationView(result: result, store: store, pinText: pinText))
         position(panel)
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -62,6 +62,7 @@ final class TranslationResultPanelController: NSObject, NSWindowDelegate {
 private struct FloatingTranslationView: View {
     let result: TranslationDisplayResult
     @ObservedObject var store: TranslationStore
+    let pinText: (String) -> Void
     @State private var learningExpanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -76,11 +77,13 @@ private struct FloatingTranslationView: View {
                     HStack(spacing: 9) {
                         BrandIcon(size: 38)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("多多翻译").font(.headline)
+                            Text("Capin").font(.headline)
                             Text("译文已送达").font(.caption).foregroundStyle(AppTheme.secondary)
                         }
                     }
                     Spacer()
+                    Button("钉住译文") { pinText(result.translation) }
+                        .buttonStyle(CapinButtonStyle())
                     CopyTextButton(text: result.translation)
                     if isCurrentResult && store.canLearnCurrentText {
                         Button {
@@ -89,7 +92,7 @@ private struct FloatingTranslationView: View {
                         } label: {
                             Label(learningExpanded ? "收起" : "学习", systemImage: "lightbulb.fill")
                         }
-                        .buttonStyle(WarmButtonStyle(prominent: true))
+                        .buttonStyle(CapinButtonStyle(prominent: true))
                         .tint(AppTheme.accent)
                     }
                 }
@@ -100,7 +103,7 @@ private struct FloatingTranslationView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
                     .padding(14)
-                    .warmCard(radius: 16)
+                    .capinCard(radius: 16)
 
                 if learningExpanded && isCurrentResult {
                     learningContent.transition(.opacity.combined(with: .move(edge: .top)))
@@ -118,12 +121,12 @@ private struct FloatingTranslationView: View {
                         .textSelection(.enabled)
                 }
                 .padding(14)
-                .warmCard(fill: AppTheme.peach.opacity(0.35), radius: 16)
+                .capinCard(fill: AppTheme.tint.opacity(0.35), radius: 16)
             }
             .padding(18)
         }
         .frame(minWidth: 440, idealWidth: 520, minHeight: 280, idealHeight: 420)
-        .foregroundStyle(AppTheme.cocoa)
+        .foregroundStyle(AppTheme.ink)
         .tint(AppTheme.accent)
         .background(AppTheme.background)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: learningExpanded)
@@ -138,7 +141,7 @@ private struct FloatingTranslationView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(AppTheme.peach.opacity(0.5))
+            .background(AppTheme.tint.opacity(0.5))
             .clipShape(RoundedRectangle(cornerRadius: 12))
         } else if let note = store.learningNote {
             VStack(alignment: .leading, spacing: 10) {
@@ -162,7 +165,7 @@ private struct FloatingTranslationView: View {
                 Text(store.learningError ?? "点击学习，理解这句话。")
                     .font(.callout).foregroundStyle(AppTheme.secondary)
                 if store.learningError != nil {
-                    Button("重试学习") { store.loadLearningNote() }.buttonStyle(WarmButtonStyle())
+                    Button("重试学习") { store.loadLearningNote() }.buttonStyle(CapinButtonStyle())
                 }
             }
         }
@@ -179,7 +182,7 @@ private struct FloatingTranslationView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
-        .background(AppTheme.peach.opacity(0.4))
+        .background(AppTheme.tint.opacity(0.4))
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }

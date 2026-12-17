@@ -17,7 +17,7 @@ struct PixelRect: Equatable {
 }
 
 /// 一次冻结只提交一种输出。复制和取消必须用不同的值表示，不能再收成空图。
-enum OutputKind: Equatable {
+enum OutputKind: Int {
     case copyImage
     case savePNG
     case pinImage

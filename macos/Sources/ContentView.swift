@@ -6,6 +6,8 @@ struct ContentView: View {
     let capture: () -> Void
     let recognize: () -> Void
     let pin: () -> Void
+    let pinClipboard: () -> Void
+    let pinText: (String) -> Void
     let setHotkeyEnabled: (Bool) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settingsShown = false
@@ -15,19 +17,21 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     header
-                    actionPanel
+                    actionPanel(width: geometry.size.width)
                     statusRow
                     if geometry.size.width >= 720 {
                         HStack(spacing: 14) {
                             sourceTextCard
                             translationCard
                         }
-                        .frame(height: 240)
+                        .frame(height: editorHeight(geometry.size))
                     } else {
-                        sourceTextCard.frame(height: 240)
-                        translationCard.frame(height: 240)
+                        sourceTextCard.frame(height: editorHeight(geometry.size))
+                        translationCard.frame(height: editorHeight(geometry.size))
                     }
-                    learningCard.frame(height: 170)
+                    if store.hasCurrentTranslation && store.canLearnCurrentText {
+                        learningCard.frame(height: notesHeight)
+                    }
                 }
                 .padding(20)
                 .frame(maxWidth: 1100)
@@ -35,7 +39,7 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 520, minHeight: 480)
-        .foregroundStyle(AppTheme.cocoa)
+        .foregroundStyle(AppTheme.ink)
         .tint(AppTheme.accent)
         .background(AppTheme.background)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.state)
@@ -44,6 +48,16 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openTranslationSettings)) { _ in
             settingsShown = true
         }
+    }
+
+    private var notesHeight: CGFloat {
+        store.learningNote == nil && store.learningError == nil ? 68 : 180
+    }
+
+    private func editorHeight(_ size: CGSize) -> CGFloat {
+        guard size.width >= 720 else { return 260 }
+        let footer: CGFloat = store.hasCurrentTranslation && store.canLearnCurrentText ? notesHeight + 14 : 0
+        return max(260, min(560, size.height - 244 - footer))
     }
 
     private var isTranslationStale: Bool { !store.translation.isEmpty && !store.hasCurrentTranslation }
@@ -60,10 +74,10 @@ struct ContentView: View {
                 Image(systemName: "lightbulb.fill")
                     .foregroundStyle(AppTheme.accent)
                     .frame(width: 30, height: 30)
-                    .background(AppTheme.peach, in: RoundedRectangle(cornerRadius: 10))
+                    .background(AppTheme.tint, in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("学习笔记").font(.headline)
-                    Text("多懂一点，下次就更熟悉一点")
+                    Text("句意、表达和词汇")
                         .font(.caption).foregroundStyle(AppTheme.secondary)
                 }
                 Spacer()
@@ -71,28 +85,26 @@ struct ContentView: View {
                     ProgressView().controlSize(.small)
                 } else if store.learningNote == nil && store.canLearnCurrentText && store.hasCurrentTranslation {
                     Button(store.learningError == nil ? "理解这句话" : "重试学习") { store.loadLearningNote() }
-                        .buttonStyle(WarmButtonStyle()).tint(AppTheme.accent)
+                        .buttonStyle(CapinButtonStyle()).tint(AppTheme.accent)
                 }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let note = store.learningNote {
+            if let note = store.learningNote {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(note.summary).font(.callout)
                         if !note.keyPoints.isEmpty { learningSection("表达要点", note.keyPoints, icon: "text.book.closed") }
                         if !note.words.isEmpty { learningSection("重点词汇", note.words, icon: "character.book.closed") }
-                    } else {
-                        Text(store.learningError ?? (store.isLoadingLearningNote ? "正在整理这句话…" : "翻译完成后，可以按需理解句意、表达和重点词汇。"))
-                            .font(.callout).foregroundStyle(AppTheme.secondary)
                     }
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } else if let error = store.learningError {
+                Text(error).font(.callout).foregroundStyle(AppTheme.secondary)
             }
-            .frame(maxHeight: .infinity)
         }
         .padding(17)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .warmCard(fill: AppTheme.peach.opacity(0.45))
+        .capinCard(fill: AppTheme.tint.opacity(0.45))
     }
 
     private func learningSection(_ title: String, _ text: String, icon: String) -> some View {
@@ -106,14 +118,14 @@ struct ContentView: View {
         HStack(spacing: 14) {
             BrandIcon(size: 58)
             VStack(alignment: .leading, spacing: 3) {
-                Text("多多翻译").font(.system(size: 25, weight: .bold, design: .rounded))
-                Text("把看不懂的，变成熟悉的")
+                Text("Capin").font(.system(size: 25, weight: .bold, design: .rounded))
+                Text("截图 · 贴图 · 翻译")
                     .font(.subheadline).foregroundStyle(AppTheme.secondary)
             }
             Spacer()
             HStack(spacing: 6) {
-                Circle().fill(store.isTranslating || store.state == .failed || store.learningError != nil || store.apiKey.isEmpty ? AppTheme.accent : AppTheme.success).frame(width: 7, height: 7)
-                Text(store.isTranslating ? "处理中" : (store.state == .failed || store.learningError != nil ? "需重试" : (store.apiKey.isEmpty ? "待配置" : (isTranslationStale ? "待翻译" : "已就绪"))))
+                Circle().fill(store.isTranslating || store.state == .failed || store.learningError != nil ? AppTheme.accent : AppTheme.success).frame(width: 7, height: 7)
+                Text(store.isTranslating ? "处理中" : (store.state == .failed || store.learningError != nil ? "需重试" : (isTranslationStale ? "待翻译" : "已就绪")))
                     .font(.caption.weight(.medium)).foregroundStyle(AppTheme.secondary)
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
@@ -121,7 +133,7 @@ struct ContentView: View {
             Button { settingsShown = true } label: {
                 Label("设置", systemImage: "gearshape")
             }
-            .buttonStyle(WarmButtonStyle())
+            .buttonStyle(CapinButtonStyle())
             Button { visibilityController.hideToMenuBar() } label: {
                 Image(systemName: "menubar.arrow.up.rectangle").accessibilityLabel("隐藏到菜单栏")
             }
@@ -130,30 +142,15 @@ struct ContentView: View {
         }
     }
 
-    private var actionPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("开始翻译").font(.headline)
-                    Text("输入原文，或从屏幕与剪贴板获取文字").font(.caption).foregroundStyle(AppTheme.secondary)
-                }
-                Spacer()
-                Text(store.provider.title).font(.caption.weight(.medium)).foregroundStyle(AppTheme.accent)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { actionButtons }
-                VStack(spacing: 10) { actionButtons }
-            }
+    private func actionPanel(width: CGFloat) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: width >= 740 ? 4 : 2),
+                  spacing: 10) {
+            actionButton("框选钉住", detail: store.pinShortcutTitle, icon: "pin.fill", tint: AppTheme.accent, action: pin)
+            actionButton("钉住剪贴板", detail: "图片或文字", icon: "doc.on.clipboard", tint: AppTheme.ocean, action: pinClipboard)
+            actionButton("识别并复制", detail: store.imageRecognitionMode == .local ? "本地 OCR" : "大模型识图",
+                         icon: "text.viewfinder", tint: AppTheme.ink, action: recognize)
+            actionButton("框选翻译", detail: store.captureShortcutTitle, icon: "character.bubble", tint: AppTheme.accent, action: capture)
         }
-        .padding(17)
-        .warmCard()
-    }
-
-    @ViewBuilder private var actionButtons: some View {
-        actionButton("框选翻译", detail: store.captureShortcutTitle, icon: "viewfinder", tint: AppTheme.accent) { capture() }
-        actionButton("翻译剪贴板", detail: store.clipboardShortcutTitle, icon: "doc.on.clipboard", tint: AppTheme.caramel) { store.translateClipboard() }
-        actionButton("仅识别", detail: "框选文字 · 自动复制", icon: "text.viewfinder", tint: AppTheme.cocoa) { recognize() }
-        actionButton("框选贴图", detail: "钉在屏幕上", icon: "pin", tint: AppTheme.caramel) { pin() }
     }
 
     private func actionButton(_ title: String, detail: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -164,14 +161,14 @@ struct ContentView: View {
                     .foregroundStyle(tint)
                     .frame(width: 30)
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.cocoa)
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.ink)
                     Text(detail).font(.caption2).foregroundStyle(AppTheme.secondary).lineLimit(1)
                 }
             }
             .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
             .padding(13)
         }
-        .buttonStyle(WarmActionStyle())
+        .buttonStyle(CapinActionStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -183,17 +180,18 @@ struct ContentView: View {
             Spacer()
             if store.isTranslating {
                 ProgressView().controlSize(.small)
-                Button("取消") { store.cancelTranslation() }.buttonStyle(WarmButtonStyle())
+                Button("取消") { store.cancelTranslation() }.buttonStyle(CapinButtonStyle())
                 if let mode = store.activeCaptureMode {
                     Button("取消并重选") {
+                        store.prepareForCapture()
                         if mode == .ocr { recognize() } else { capture() }
-                    }.buttonStyle(WarmButtonStyle())
+                    }.buttonStyle(CapinButtonStyle())
                 }
             } else if !store.source.isEmpty && store.state == .failed {
-                Button("重试") { store.retryLastTranslation() }.buttonStyle(WarmButtonStyle())
+                Button("重试") { store.retryLastTranslation() }.buttonStyle(CapinButtonStyle())
             }
-            if store.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.state == .failed || store.learningError != nil {
-                Button("检查设置") { settingsShown = true }.buttonStyle(WarmButtonStyle())
+            if store.state == .failed || store.learningError != nil || (store.apiKey.isEmpty && !store.source.isEmpty) {
+                Button("检查设置") { settingsShown = true }.buttonStyle(CapinButtonStyle())
             }
         }
         .padding(12)
@@ -212,7 +210,7 @@ struct ContentView: View {
 
     private var statusColor: Color {
         if store.isTranslating || store.learningError != nil { return AppTheme.accent }
-        if isTranslationStale && store.state == .succeeded { return AppTheme.caramel }
+        if isTranslationStale && store.state == .succeeded { return AppTheme.ocean }
         if store.state == .succeeded { return AppTheme.success }
         if store.state == .failed { return AppTheme.accent }
         return .secondary
@@ -225,8 +223,12 @@ struct ContentView: View {
                 Text(title).font(.headline)
                 Spacer()
                 Text(subtitle).font(.caption2.weight(.semibold)).foregroundStyle(AppTheme.secondary)
+                if store.hasCurrentTranslation {
+                    Button("钉住译文") { pinText(text) }.buttonStyle(CapinButtonStyle())
+                }
                 if !text.isEmpty { CopyTextButton(text: text) }
             }
+            .frame(minHeight: 30)
             ZStack(alignment: .topLeading) {
                 ScrollView {
                     if !store.hasCurrentTranslation && !text.isEmpty {
@@ -256,17 +258,18 @@ struct ContentView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .warmCard()
+        .capinCard()
     }
 
     private var sourceTextCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Circle().fill(AppTheme.caramel).frame(width: 8, height: 8)
+                Circle().fill(AppTheme.ocean).frame(width: 8, height: 8)
                 Text("原文").font(.headline)
                 Spacer()
                 Text("\(store.source.count) 字").font(.caption).foregroundStyle(AppTheme.secondary)
             }
+            .frame(minHeight: 30)
             ZStack(alignment: .topLeading) {
                 TextEditor(text: $store.source)
                     .accessibilityLabel("原文输入")
@@ -288,17 +291,17 @@ struct ContentView: View {
                 }
             }
             HStack {
-                Text("可编辑原文 · ⌘↩︎ 翻译")
-                    .font(.caption).foregroundStyle(AppTheme.secondary)
+                Button("翻译剪贴板") { store.translateClipboard() }
+                    .buttonStyle(.borderless).help("翻译剪贴板  \(store.clipboardShortcutTitle)")
                 Spacer()
-                Button("翻译原文") { store.translateInput(store.source) }
-                    .buttonStyle(WarmButtonStyle(prominent: true))
+                Button("翻译原文 ⌘↩") { store.translateInput(store.source) }
+                    .buttonStyle(CapinButtonStyle(prominent: true))
                     .disabled(store.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .warmCard()
+        .capinCard()
     }
 }
 
@@ -317,7 +320,7 @@ private struct SettingsView: View {
             HStack(spacing: 12) {
                 BrandIcon(size: 48)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("让多多更懂你").font(.title2.bold())
+                    Text("Capin 设置").font(.title2.bold())
                     Text("服务、语言与快捷键").font(.caption).foregroundStyle(AppTheme.secondary)
                 }
                 Spacer()
@@ -348,7 +351,7 @@ private struct SettingsView: View {
                             Text("密钥保存在 macOS 钥匙串中")
                                 .font(.caption).foregroundStyle(AppTheme.secondary)
                             Spacer()
-                            Button("保存密钥") { saveFeedback = store.saveAPIKey() ? "翻译密钥已保存" : "保存失败，请检查上方提示" }.buttonStyle(WarmButtonStyle())
+                            Button("保存密钥") { saveFeedback = store.saveAPIKey() ? "翻译密钥已保存" : "保存失败，请检查上方提示" }.buttonStyle(CapinButtonStyle())
                         }
                     }
                     settingsSection("图片识别", icon: "text.viewfinder") {
@@ -373,7 +376,7 @@ private struct SettingsView: View {
                             Text("图片会发送至此服务，可能产生费用。需支持 Chat Completions 图片输入；模型由你指定。识别原文后，再使用上方翻译服务。更换服务时请更换对应密钥。")
                                 .font(.caption).foregroundStyle(AppTheme.secondary)
                             Button("保存识别密钥") { saveFeedback = store.saveVisionAPIKey() ? "识别密钥已保存" : "保存失败，请检查上方提示" }
-                                .buttonStyle(WarmButtonStyle())
+                                .buttonStyle(CapinButtonStyle())
                         }
                     }
                     settingsSection("语言偏好", icon: "character.bubble") {
@@ -394,6 +397,9 @@ private struct SettingsView: View {
                     settingsSection("快捷操作", icon: "keyboard") {
                         if let error = store.shortcutError {
                             Text(error).font(.caption).foregroundStyle(.red)
+                        }
+                        shortcutRow("框选钉住", title: store.pinShortcutTitle) { keyCode, modifiers in
+                            store.setPinShortcut(keyCode: keyCode, modifiers: modifiers)
                         }
                         shortcutRow("框选翻译", title: store.captureShortcutTitle) { keyCode, modifiers in
                             store.setCaptureShortcut(keyCode: keyCode, modifiers: modifiers)
@@ -417,7 +423,7 @@ private struct SettingsView: View {
                         .padding(.top, 8)
                     }
                     .padding(16)
-                    .warmCard()
+                    .capinCard()
                 }
                 .textFieldStyle(.roundedBorder)
                 .padding(.horizontal, 24)
@@ -433,14 +439,14 @@ private struct SettingsView: View {
                     if translationSaved && visionSaved { dismiss() }
                     else { saveFeedback = "密钥未保存，请检查提示后重试" }
                 }
-                    .buttonStyle(WarmButtonStyle(prominent: true))
+                    .buttonStyle(CapinButtonStyle(prominent: true))
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
             .background(AppTheme.surface)
         }
         .frame(width: 500, height: 560)
-        .foregroundStyle(AppTheme.cocoa)
+        .foregroundStyle(AppTheme.ink)
         .tint(AppTheme.accent)
         .background(AppTheme.background)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.imageRecognitionModeRaw)
@@ -463,7 +469,7 @@ private struct SettingsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .warmCard()
+        .capinCard()
     }
 
     private func shortcutRow(_ label: String, title: String,
@@ -479,6 +485,7 @@ private struct SettingsView: View {
 
 struct CopyTextButton: View {
     let text: String
+    var label = "复制译文"
     @State private var copied = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resetTask: Task<Void, Never>?
@@ -494,9 +501,9 @@ struct CopyTextButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? "已复制" : "复制译文", systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? "已复制" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
         }
-        .buttonStyle(WarmButtonStyle())
+        .buttonStyle(CapinButtonStyle())
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: copied)
         .onChange(of: text) { _, _ in copied = false; resetTask?.cancel() }
         .onDisappear { resetTask?.cancel() }
