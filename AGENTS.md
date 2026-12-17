@@ -1,6 +1,6 @@
-# 多多翻译 Windows 开发协定
+# Capin 开发协定
 
-产品范围与后续架构见《docs/双核心架构.md》。该文档优先于《Windows版设计与架构.md》；旧稿仍供 M01–M13 和界面色板使用。本轮工单、执行环境与结果见 TASKS.md，独立验收见 tests/Acceptance.md。
+当前平台划分和整合验收见《docs/Capin整合.md》。macOS 工程在 macos/ 下，用 swift test --package-path macos 验证。以下协定描述 Windows 工程。《docs/双核心架构.md》和《Windows版设计与架构.md》保留历史方案和验收背景。本轮工单、执行环境与结果见 TASKS.md，独立验收见 tests/Acceptance.md。
 
 默认由用户当前选定的模型直接完成设计、修改、代码自查和验证。只有用户明确要求分工时才启用子代理，并遵循用户指定的模型。下表仅供明确启用分工时参考，也用于理解历史记录。
 
