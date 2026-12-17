@@ -53,7 +53,24 @@ internal static partial class TranslationWindowCases
             Require(Find<Button>(window, "CopyWorkbenchSource").IsEnabled &&
                 Find<Button>(window, "CopyWorkbenchResult").IsEnabled, "Copy actions unavailable");
 
+            string pinned = null;
+            type.GetProperty("PinTranslation", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(bench, (Action<string>)(value => pinned = value));
+            Click(window, "PinWorkbenchResult");
+            Require(pinned == "译文甲" && translator.Notes.Count == 0, "Pinning submitted a notes request");
+            var notes = Find<TextBox>(window, "WorkbenchNotes");
+            Click(window, "GenerateNotes");
+            translator.Notes[0].Result.SetException(new InvalidOperationException("notes error"));
+            await Until(() => HasMessage("notes error"), "Notes error");
+            Require(target.Text == "译文甲", "Failed notes discarded the translation");
+            Click(window, "GenerateNotes");
+            Require(translator.Requests.Count == 1 && translator.Notes.Count == 2, "Notes retry translated again");
+            translator.Notes[1].Result.SetResult(new("句意甲", "表达甲", "词汇甲"));
+            await Until(() => notes.Text.Contains("词汇甲"), "Retried learning notes");
+
             source.Text = "slow new draft";
+            Require(pinned == "译文甲" && notes.Text == "" && notes.Visibility == Visibility.Collapsed,
+                "New draft changed the pin or kept stale notes");
             Require(target.Text.Length == 0, "Editing kept the previous translation");
             Click(window, "SubmitSource");
             source.Text = "current draft";
@@ -65,6 +82,13 @@ internal static partial class TranslationWindowCases
             translator.Requests[1].Result.SetResult("过期译文");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Require(target.Text == "当前译文" && HasMessage("翻译完成"), "Late translation mutated current result");
+
+            Click(window, "GenerateNotes");
+            source.Text = "changed during notes";
+            Require(translator.Notes[2].Token.IsCancellationRequested, "Draft edit did not cancel notes");
+            translator.Notes[2].Result.SetResult(new("旧", "旧", "旧"));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(notes.Text == "", "Stale notes replaced current draft");
 
             var image = new PixelImage(2, 2, new byte[16]);
             var submit = type.GetMethod("SubmitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;

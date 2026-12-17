@@ -87,6 +87,7 @@ public sealed class MainWindow : Window
         CollapseEmpty(status);
         work = new Workbench(recognizer, liveTranslator, StartTranslate);
         settingsView = BuildSettingsView();
+        work.PinTranslation = PinTranslation;
         workbench = BuildWorkbench();
         SelectSettings();
     }
@@ -730,10 +731,17 @@ public sealed class MainWindow : Window
         recentPins.Remove(item);
     }
 
+    private void PinTranslation(string text)
+    {
+        if (!closed && !string.IsNullOrWhiteSpace(text))
+            ShowPin(new PinWindow(text, ++nextPinNumber));
+    }
+
     private void ShowPin(PinWindow pinWindow, bool activate = false) => ShowPinAt(pinWindow, activate, null);
 
     private void ShowPinAt(PinWindow pinWindow, bool activate, RecentPin? previous)
     {
+        pinWindow.PinTranslation += PinTranslation;
         pinWindow.ClickThroughEnabled += number => NotifyPinClickThrough?.Invoke(number);
         pinWindow.OpenTextInWorkbench+=text=>{ShowWorkbench();work.OpenDraft(text);};
         pinWindow.WindowStartupLocation = WindowStartupLocation.Manual;

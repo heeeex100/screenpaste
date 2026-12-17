@@ -8,13 +8,24 @@ using Dodo.Windows;
 
 namespace Dodo.Desktop;
 
-internal sealed class ConfiguredTranslator(HttpClient client, TranslationSettings settings) : ITranslator
+internal sealed class ConfiguredTranslator(HttpClient client, TranslationSettings settings) : IStudyTranslator
 {
     public Task<string> TranslateAsync(string text, CancellationToken cancellationToken) =>
         CreateTranslator().TranslateAsync(text, cancellationToken);
 
     public Task<string> TranslateOcrAsync(string text, CancellationToken cancellationToken) =>
         CreateTranslator().TranslateOcrAsync(text, cancellationToken);
+
+    public async Task<StudyTranslation> TranslateForStudyAsync(string text, CancellationToken token)
+    {
+        var profile = settings.Load();
+        var id = Guid.NewGuid();
+        var api = new ApiTranslator(client, profile, settings.ReadKey(profile.Provider), id);
+        var translated = await api.TranslateAsync(text, token);
+        return new StudyTranslation(translated, retryToken =>
+            new ApiLearningNotes(client, profile, settings.ReadKey(profile.Provider), id)
+                .GenerateAsync(text, translated, retryToken));
+    }
 
     internal Task<ImageTranslation> TranslateImageAsync(PixelImage image, TranslationProfile confirmed, CancellationToken token)
     {

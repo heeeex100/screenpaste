@@ -617,7 +617,7 @@ function Test-RefinedLayout($windowBounds, $dpi) {
     Click-Ui (Get-TrayIcon) -Right
     $null = Wait 'tray items visible' { Get-TrayCommand '截图' }
     if ((Get-TrayCommand '识别') -or (Get-TrayCommand '翻译')) { throw 'Unexpected extra capture entries' }
-    $labels = '截图','钉住剪贴板图片','临时隐藏贴图','恢复上次关闭的贴图','关闭贴图','最近关闭','设置','退出'
+    $labels = '截图','钉住剪贴板','临时隐藏贴图','恢复上次关闭的贴图','关闭贴图','最近关闭','翻译工作台','设置','退出'
     $items = @($labels | ForEach-Object {
         $item = Get-TrayCommand $_
         if (!$item -or $item.Current.IsOffscreen) { throw "Missing tray item $_" }

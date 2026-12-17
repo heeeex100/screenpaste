@@ -46,7 +46,7 @@ internal static class HotKeyCases
             void Refresh() => opening.Invoke(menu, [new System.ComponentModel.CancelEventArgs()]);
             Refresh();
             var items = menu.Items.Cast<Forms.ToolStripItem>().Select(item => item is Forms.ToolStripSeparator ? "|" : item.Text);
-            Check(items.SequenceEqual(["截图", "|", "钉住剪贴板图片", "关闭贴图",
+            Check(items.SequenceEqual(["截图", "|", "钉住剪贴板", "关闭贴图",
                 "最近关闭", "|", "设置", "退出"]), "Unexpected tray command order");
             var capture = menu.Items.OfType<Forms.ToolStripMenuItem>().Single(item => item.Text == "截图");
             Check(capture.ShortcutKeyDisplayString == (activeShortcut ? $"Ctrl+Shift+{key}" : ""),

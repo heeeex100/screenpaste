@@ -55,7 +55,7 @@ internal sealed class ShellIntegration : IDisposable
 
         AddMenuItem("截图", commands.PinRegion, HotKeyCommand.PinRegion);
         menu.Items.Add(new Forms.ToolStripSeparator());
-        AddMenuItem("钉住剪贴板图片", commands.PinClipboard, HotKeyCommand.PinClipboard);
+        AddMenuItem("钉住剪贴板", commands.PinClipboard, HotKeyCommand.PinClipboard);
         if (main is MainWindow owner)
         {
             var toggle = AddMenuItem("临时隐藏贴图", owner.TogglePins, HotKeyCommand.TogglePins);
@@ -74,6 +74,7 @@ internal sealed class ShellIntegration : IDisposable
         menu.Items.Add(closePins);
         menu.Items.Add(recentPins);
         menu.Items.Add(new Forms.ToolStripSeparator());
+        if (main is MainWindow desktop) AddMenuItem("翻译工作台", desktop.ShowWorkbench);
         AddMenuItem("设置", RevealSettings);
         AddMenuItem("退出", () => { Dispose(); commands.Exit(); });
         menu.Opening += (_, _) =>

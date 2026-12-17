@@ -35,6 +35,7 @@ internal sealed class PinWindow : Window
     private bool translateAfterRecognition;
 
     internal event Action<string>? OpenTextInWorkbench;
+    internal event Action<string>? PinTranslation;
     internal event Action<int>? ClickThroughEnabled;
     internal int Number { get; }
     internal PixelImage? Snapshot { get; }
@@ -1019,6 +1020,11 @@ internal sealed class PinWindow : Window
         copy.Visibility = Visibility.Collapsed;
         copy.Margin = new Thickness(5, 0, 0, 0);
         var header = new DockPanel { Margin = new Thickness(0, 5, 0, 0), Visibility = Visibility.Collapsed };
+        var pin = CompactAction("钉住译文", "PinLiveTranslationButton");
+        pin.Visibility = Visibility.Collapsed;
+        pin.Margin = new Thickness(5, 0, 0, 0);
+        DockPanel.SetDock(pin, Dock.Right);
+        header.Children.Add(pin);
         DockPanel.SetDock(copy, Dock.Right);
         header.Children.Add(copy);
         header.Children.Add(status);
@@ -1050,7 +1056,7 @@ internal sealed class PinWindow : Window
         {
             result.Clear();
             result.Visibility = Visibility.Collapsed;
-            copy.Visibility = Visibility.Collapsed;
+            pin.Visibility = copy.Visibility = Visibility.Collapsed;
             SetStatus(message);
         }
 
@@ -1103,7 +1109,7 @@ internal sealed class PinWindow : Window
 
                 result.Text = translated;
                 result.Visibility = Visibility.Visible;
-                copy.Visibility = Visibility.Visible;
+                pin.Visibility = copy.Visibility = Visibility.Visible;
                 SetStatus("译文");
                 translate.Content = "重新翻译";
             }
@@ -1136,6 +1142,10 @@ internal sealed class PinWindow : Window
         source.TextChanged += (_, _) => InvalidateTranslation(string.Empty);
         translate.Click += async (_, _) => await TranslateAsync();
         cancel.Click += (_, _) => InvalidateTranslation("翻译已取消。");
+        pin.Click += (_, _) =>
+        {
+            if (!closed && !string.IsNullOrWhiteSpace(result.Text)) PinTranslation?.Invoke(result.Text);
+        };
         copy.Click += (_, _) =>
         {
             if (!closed && !string.IsNullOrWhiteSpace(result.Text))

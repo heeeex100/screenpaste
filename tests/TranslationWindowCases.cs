@@ -238,6 +238,12 @@ internal static partial class TranslationWindowCases
             translator.Requests[0].Result.SetResult("产品甲");
             var translated = Find<TextBox>(pin, "PinnedLiveTranslationText");
             await Until(() => translated.Text == "产品甲", "First translation displayed");
+            string pinnedTranslation = null;
+            var pinEvent = type.GetEvent("PinTranslation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            pinEvent.GetAddMethod(true)!.Invoke(pin, [(Action<string>)(value => pinnedTranslation = value)]);
+            Click(pin, "PinLiveTranslationButton");
+            Require(pinnedTranslation == "产品甲" && translator.Requests.Count == 1 && clipboard.Last() == first,
+                "Pin must reuse the translation without copying or sending another request");
             Click(pin, "CopyLiveTranslationButton");
             Require(clipboard.Last() == "产品甲" && editor.Text == first, "Translation copy or source changed");
             Console.WriteLine("PASS T03: real WPF edit, button submission, translation field and memory copy");
@@ -434,8 +440,20 @@ internal static partial class TranslationWindowCases
 
     private sealed record Request(string Text, CancellationToken Token, TaskCompletionSource<string> Result);
 
-    private sealed class ControlledTranslator(MemorySettings settings) : ITranslator
+    private sealed class ControlledTranslator(MemorySettings settings) : IStudyTranslator
     {
+        public List<(CancellationToken Token, TaskCompletionSource<LearningNotes> Result)> Notes { get; } = [];
+        public async Task<StudyTranslation> TranslateForStudyAsync(string text, CancellationToken token)
+        {
+            var translation = await TranslateAsync(text, token);
+            return new StudyTranslation(translation, noteToken =>
+            {
+                var result = new TaskCompletionSource<LearningNotes>();
+                Notes.Add((noteToken, result));
+                return result.Task;
+            });
+        }
+
         public List<Request> Requests { get; } = [];
         public Task<string> TranslateAsync(string text, CancellationToken token)
         {

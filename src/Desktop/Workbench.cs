@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Dodo.Core;
+using Dodo.Providers;
 
 namespace Dodo.Desktop;
 
@@ -21,6 +22,11 @@ internal sealed class Workbench : UserControl
     private readonly Button cancel = DesktopStyle.Action("取消", "CancelWorkbench", quiet: true);
     private readonly Button copySource = DesktopStyle.Action("复制原文", "CopyWorkbenchSource", quiet: true);
     private readonly Button copyTarget = DesktopStyle.Action("复制译文", "CopyWorkbenchResult", quiet: true);
+    private readonly Button pin = DesktopStyle.Action("钉住译文", "PinWorkbenchResult", quiet: true);
+    private readonly Button explain = DesktopStyle.Action("学习笔记", "GenerateNotes", quiet: true);
+    private readonly TextBox notes = Editor("WorkbenchNotes", true);
+    private StudyTranslation? study;
+    internal Action<string>? PinTranslation { get; set; }
     private CancellationTokenSource? active;
     private Func<Task>? retry;
     private bool assigning;
@@ -80,6 +86,10 @@ internal sealed class Workbench : UserControl
         };
         Grid.SetRow(outputCard, 1);
         form.Children.Add(editors);
+        notes.Margin = new Thickness(0, 12, 0, 0);
+        notes.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetName(notes, "学习笔记");
+        form.Children.Add(notes);
 
         var footer = new StackPanel { Margin = new Thickness(20, 8, 20, 8) };
         Grid.SetRow(footer, 1);
@@ -89,6 +99,29 @@ internal sealed class Workbench : UserControl
         submit.ToolTip = "翻译原文（Ctrl+Enter）";
         submit.Click += async (_, _) => await SubmitAsync(source.Text);
         actions.Children.Add(submit);
+        var clipboard = DesktopStyle.Action("翻译剪贴板", "TranslateClipboard", quiet: true);
+        clipboard.Margin = submit.Margin;
+        clipboard.Click += async (_, _) =>
+        {
+            (PixelImage? Image, string? Text) value;
+            try { value = Dodo.Windows.ClipboardInput.Read(); }
+            catch (Exception) { Message("剪贴板暂不可用，请重试。"); return; }
+            if (value.Image is null && string.IsNullOrWhiteSpace(value.Text))
+            {
+                Message("剪贴板中没有可翻译的图片或文字。");
+                return;
+            }
+            await SubmitAsync(value.Image is null ? value.Text! : "", value.Image);
+        };
+        actions.Children.Add(clipboard);
+        pin.Margin = explain.Margin = submit.Margin;
+        pin.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(target.Text)) PinTranslation?.Invoke(target.Text);
+        };
+        explain.Click += async (_, _) => await ExplainAsync();
+        actions.Children.Add(pin);
+        actions.Children.Add(explain);
         Add(actions, "重新框选", "ReselectWorkbench", reselect, quiet: true);
         cancel.Click += (_, _) => Cancel();
         actions.Children.Add(cancel);
@@ -153,7 +186,9 @@ internal sealed class Workbench : UserControl
     private void UpdateCommands()
     {
         submit.IsEnabled = copySource.IsEnabled = !string.IsNullOrWhiteSpace(source.Text);
-        copyTarget.IsEnabled = !string.IsNullOrWhiteSpace(target.Text);
+        explain.Visibility = study is null ? Visibility.Collapsed : Visibility.Visible;
+        explain.IsEnabled = active is null && study is not null;
+        pin.IsEnabled = copyTarget.IsEnabled = !string.IsNullOrWhiteSpace(target.Text);
         cancel.Visibility = active is not null ? Visibility.Visible : Visibility.Collapsed;
         retryButton.Visibility = retry is not null ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -186,7 +221,54 @@ internal sealed class Workbench : UserControl
         if (old is not null) status.Text = "已取消。";
         UpdateCommands();
     }
-    private void ResetResult() => target.Clear();
+    private void ResetResult()
+    {
+        study = null;
+        notes.Clear();
+        notes.Visibility = Visibility.Collapsed;
+        explain.Content = "学习笔记";
+        target.Clear();
+    }
+
+    private async Task ExplainAsync()
+    {
+        if (study is not { } result || active is not null) return;
+        if (!string.IsNullOrEmpty(notes.Text))
+        {
+            notes.Visibility = notes.IsVisible ? Visibility.Collapsed : Visibility.Visible;
+            explain.Content = notes.Visibility == Visibility.Visible ? "收起笔记" : "学习笔记";
+            if (notes.Visibility == Visibility.Visible) notes.BringIntoView();
+            return;
+        }
+        using var request = new CancellationTokenSource();
+        active = request;
+        status.Text = "正在整理学习笔记…";
+        UpdateCommands();
+        try
+        {
+            var note = await result.ExplainAsync(request.Token);
+            if (active != request) return;
+            notes.Text = $"句意\n{note.Meaning}\n\n表达要点\n{note.Expressions}\n\n重点词汇\n{note.Vocabulary}";
+            notes.Visibility = Visibility.Visible;
+            explain.Content = "收起笔记";
+            status.Text = "学习笔记已生成。";
+            notes.BringIntoView();
+        }
+        catch (Exception error)
+        {
+            if (active != request) return;
+            explain.Content = "重试笔记";
+            status.Text = Error(error);
+        }
+        finally
+        {
+            if (active == request)
+            {
+                active = null;
+                UpdateCommands();
+            }
+        }
+    }
     private void SetSource(string value) { assigning=true; try {source.Text=value;} finally {assigning=false;} }
     private void Copy(string value)
     {
@@ -237,8 +319,11 @@ internal sealed class Workbench : UserControl
                 return;
             }
             status.Text="正在翻译…";
-            var result = await translator.TranslateAsync(text, request.Token);
+            var lesson = translator is IStudyTranslator tutor
+                ? await tutor.TranslateForStudyAsync(text, request.Token) : null;
+            var result = lesson?.Text ?? await translator.TranslateAsync(text, request.Token);
             request.Token.ThrowIfCancellationRequested();
+            study = lesson;
             target.Text = result;
             status.Text = "翻译完成。";
         }
