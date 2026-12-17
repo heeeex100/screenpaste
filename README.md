@@ -11,9 +11,18 @@
 
 读文档时，把参数表钉在编辑器旁边。需要某个数值，就在图上选中它，按 <kbd>Ctrl</kbd> + <kbd>C</kbd>。**选了字就复制文字，没选字就复制原图。** 拖选和双击都不会改动剪贴板。
 
-## 运行 Capin
+## 下载与运行
 
-> **版本提示**　[Releases](https://github.com/heeeex100/screenpaste/releases) 中的「多多翻译」候选版是早期版本。本文介绍的是 `main` 分支的 Capin。GitHub 的 **Download ZIP** 提供源码，不含编译好的 EXE。
+**[下载 Capin v1.0.0 · Windows x64（ZIP，约 80 MB）](https://github.com/heeeex100/screenpaste/releases/download/v1.0.0/Capin-v1.0.0-win-x64.zip)** · [发布说明](https://github.com/heeeex100/screenpaste/releases/tag/v1.0.0)
+
+1. 完整解压 ZIP，双击文件夹中的 `Capin.exe`。程序自带 .NET 运行环境，请保留同目录的文件。
+2. 按 `Ctrl + Shift + X` 框选第一张贴图。已有自定义快捷键时，以设置为准。
+3. 右键 Windows 系统托盘中的 Capin 图标，可以打开设置、恢复贴图或退出。
+
+本版未进行代码签名。GitHub 的 **Download ZIP** 和 **Source code** 提供源码，直接使用请选择上方的便携版。
+
+<details>
+<summary>从源码运行或构建便携版</summary>
 
 在 Windows 上安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)，[下载源码](https://github.com/heeeex100/screenpaste/archive/refs/heads/main.zip)并解压。在包含 `Screenpaste.slnx` 的目录打开 PowerShell，运行以下命令。
 
@@ -30,6 +39,8 @@ dotnet run --project src/Desktop/Desktop.csproj -c Release
 ```
 
 打开 [Capin.cmd](Capin.cmd) 或双击 `dist\Screenpaste-win-x64\Capin.exe`。移动程序时请保留整个输出目录。
+
+</details>
 
 ## 第一次贴图
 
