@@ -89,6 +89,14 @@ dotnet run --project src/Desktop/Desktop.csproj -c Release
 
 「最近关闭」默认只保存在内存中，退出后清空。在「设置 → 常规」开启「退出后保留最近关闭的贴图」，正常退出时会用当前 Windows 账户加密保存图片和位置。
 
+## 👋 欢迎一起 Vibe Coding！
+
+用 Capin 时，有没有哪个瞬间让你觉得「这里要是能少点一下就好了」？欢迎带着这个想法来，和我们一起把它做出来。
+
+- **有个点子？** [开个 Issue](https://github.com/heeeex100/screenpaste/issues/new)，聊聊你在做什么、哪一步不顺手、希望它怎么变。不会写代码也欢迎参与。
+- **想动手试试？** Fork 仓库，挑一个小改动，和你喜欢的 AI 编程助手一起试。比如让长截图拼接失败时的提示更好懂，或改善多屏之间拖动贴图的体验。
+- **做出来了？** 在自己的电脑上跑一遍，再[发起 Pull Request](https://github.com/heeeex100/screenpaste/compare)。说说改了什么、怎么验证的。界面有变化的话，附上前后对比图就更好了。
+
 ## 开发与验证
 
 Capin 使用 C#、WPF 和 .NET 10。仓库及解决方案沿用 Screenpaste 名称。
