@@ -1,14 +1,80 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Dodo.Core;
 
 namespace Dodo.Windows;
 
-public static class DesktopCapture
+public readonly record struct DesktopWindowTarget(IntPtr Handle, PixelRect Bounds, int X, int Y);
+
+public static partial class DesktopCapture
 {
     private static readonly IntPtr PerMonitorAwareV2 = new(-4);
     private const uint CaptureRasterOperation = 0x40CC0020; // CAPTUREBLT | SRCCOPY
     private const uint KeepZOrderAndActivation = 0x0014; // SWP_NOACTIVATE | SWP_NOZORDER
+    private const uint TransitionsForceDisabled = 3; // DWMWA_TRANSITIONS_FORCEDISABLED
+    private const uint ExtendedFrameBounds = 9; // DWMWA_EXTENDED_FRAME_BOUNDS
+    private const uint Cloaked = 14; // DWMWA_CLOAKED
+    private const int ExtendedStyle = -20; // GWL_EXSTYLE
+    private const int MousePassThroughStyles = 0x00080000 | 0x00000020; // WS_EX_LAYERED | WS_EX_TRANSPARENT
+
+    public static PixelRect? WindowBoundsAtCursor() => WindowTargetAtCursor()?.Bounds;
+
+    public static DesktopWindowTarget? WindowTargetAtCursor()
+    {
+        IntPtr previousDpi = EnterPhysicalCoordinates();
+        try
+        {
+            if (!GetPhysicalCursorPos(out NativePoint cursor))
+                return null;
+
+            IntPtr desktop = GetDesktopWindow();
+            IntPtr shell = GetShellWindow();
+            uint currentProcess = (uint)Environment.ProcessId;
+            var className = new StringBuilder(64);
+            DesktopWindowTarget? result = null;
+            EnumWindows((window, _) =>
+            {
+                if (window == desktop || window == shell || !IsWindowVisible(window) || IsIconic(window))
+                    return true;
+                if (GetWindowThreadProcessId(window, out uint process) == 0 || process == currentProcess)
+                    return true;
+                if ((GetWindowLong(window, ExtendedStyle) & MousePassThroughStyles) == MousePassThroughStyles)
+                    return true;
+                if (DwmGetWindowAttribute(window, Cloaked, out uint cloaked, sizeof(uint)) >= 0 && cloaked != 0)
+                    return true;
+                if (DwmGetWindowAttribute(window, ExtendedFrameBounds, out NativeRect bounds,
+                        Marshal.SizeOf<NativeRect>()) < 0 || bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top)
+                {
+                    if (!GetWindowRect(window, out bounds))
+                        return true;
+                }
+
+                if (cursor.X < bounds.Left || cursor.X >= bounds.Right ||
+                    cursor.Y < bounds.Top || cursor.Y >= bounds.Bottom)
+                    return true;
+
+                className.Clear();
+                if (GetClassName(window, className, className.Capacity) > 0 &&
+                    className.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+                    return true;
+
+                long width = (long)bounds.Right - bounds.Left;
+                long height = (long)bounds.Bottom - bounds.Top;
+                if (width > int.MaxValue || height > int.MaxValue)
+                    return true;
+
+                result = new DesktopWindowTarget(window, new PixelRect(bounds.Left, bounds.Top, (int)width, (int)height),
+                    cursor.X, cursor.Y);
+                return false;
+            }, IntPtr.Zero);
+            return result;
+        }
+        finally
+        {
+            SetThreadDpiAwarenessContext(previousDpi);
+        }
+    }
 
     public static IReadOnlyList<MonitorFrame> Capture()
     {
@@ -50,6 +116,25 @@ public static class DesktopCapture
         }
     }
 
+    public static PixelImage CaptureArea(PixelRect area)
+    {
+        var dpi = EnterPhysicalCoordinates();
+        var screen = GetDC(IntPtr.Zero);
+        try
+        {
+            if (screen == IntPtr.Zero) throw NativeError(nameof(GetDC));
+            return CaptureMonitor(screen, new NativeRect
+            {
+                Left = area.X, Top = area.Y, Right = area.Right, Bottom = area.Bottom
+            }).Image;
+        }
+        finally
+        {
+            if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen);
+            SetThreadDpiAwarenessContext(dpi);
+        }
+    }
+
     public static void PlaceWindow(IntPtr hwnd, MonitorFrame frame)
     {
         IntPtr previousDpi = EnterPhysicalCoordinates();
@@ -65,7 +150,28 @@ public static class DesktopCapture
         }
     }
 
-    public static void FlushComposition() => Marshal.ThrowExceptionForHR(DwmFlush());
+    public static void FlushComposition()
+    {
+        // The first present can already be queued when a window disappears.
+        Marshal.ThrowExceptionForHR(DwmFlush());
+        Marshal.ThrowExceptionForHR(DwmFlush());
+    }
+
+    public static void SetTransitionsDisabled(IntPtr window, bool disabled)
+    {
+        if (window == IntPtr.Zero) return;
+        int value = disabled ? 1 : 0;
+        _ = DwmSetWindowAttribute(window, TransitionsForceDisabled, in value, sizeof(int));
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, uint attribute, in int value, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out uint value, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr window, uint attribute, out NativeRect value, int size);
 
     private static MonitorFrame CaptureMonitor(IntPtr screen, NativeRect rect)
     {
@@ -135,6 +241,51 @@ public static class DesktopCapture
     {
         public int Left, Top, Right, Bottom;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X, Y;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool WindowEnumProc(IntPtr window, IntPtr data);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(WindowEnumProc callback, IntPtr data);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", ExactSpelling = true)]
+    private static extern int GetWindowLong(IntPtr window, int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetPhysicalCursorPos(out NativePoint cursor);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDesktopWindow();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetShellWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder className, int maxCount);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRect bounds);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BitmapInfoHeader

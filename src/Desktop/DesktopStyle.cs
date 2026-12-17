@@ -8,23 +8,40 @@ using Dodo.Core;
 
 namespace Dodo.Desktop;
 
-internal static class DesktopStyle
+internal static partial class DesktopStyle
 {
-    private static readonly bool Dark = Microsoft.Win32.Registry.GetValue(
-        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-        "AppsUseLightTheme",1) is 0;
-    internal static readonly SolidColorBrush Background = Tone(Dark ? 0x191F1Cu : 0xF2F5F1u, SystemColors.WindowBrush);
-    internal static readonly SolidColorBrush Surface = Tone(Dark ? 0x242D28u : 0xFFFFFFu, SystemColors.WindowBrush);
-    internal static readonly SolidColorBrush Banner = Tone(0x203B34, SystemColors.HighlightBrush);
-    internal static readonly SolidColorBrush Ink = Tone(Dark ? 0xEEF4EFu : 0x203B34u, SystemColors.WindowTextBrush);
-    internal static readonly SolidColorBrush Muted = Tone(Dark ? 0xBED0C4u : 0x53675Fu, SystemColors.WindowTextBrush);
-    internal static readonly SolidColorBrush Accent = Tone(0x24624D, SystemColors.HighlightBrush);
-    internal static readonly SolidColorBrush Pale = Tone(Dark ? 0x34463Cu : 0xE8F0EBu, SystemColors.ControlBrush);
-    internal static readonly SolidColorBrush Line = Tone(Dark ? 0x52675Au : 0xD9E3DCu, SystemColors.WindowTextBrush);
+    internal static readonly SolidColorBrush Caption = Tone(0xEDF7FFu, SystemColors.WindowBrush);
+    internal static readonly SolidColorBrush Surface = Tone(0xFBFDFFu, SystemColors.WindowBrush);
+    internal static readonly SolidColorBrush Banner = Tone(0x182539, SystemColors.HighlightBrush);
+    internal static readonly SolidColorBrush Ink = Tone(0x153350u, SystemColors.WindowTextBrush);
+    internal static readonly SolidColorBrush Muted = Tone(0x47637Fu, SystemColors.WindowTextBrush);
+    internal static readonly SolidColorBrush Accent = Tone(0x2656A8, SystemColors.HighlightBrush);
+    internal static readonly SolidColorBrush Pale = Tone(0xE3EBF7u, SystemColors.ControlBrush);
+    internal static readonly SolidColorBrush Line = Tone(0xCBD8E9u, SystemColors.WindowTextBrush);
     internal static readonly SolidColorBrush White = Tone(0xFFFFFF, SystemColors.HighlightTextBrush);
-    internal static readonly SolidColorBrush Focus = Tone(Dark ? 0xA5E7C2u : 0x24624Du, SystemColors.WindowTextBrush);
+    internal static readonly SolidColorBrush Focus = Tone(0x2656A8u, SystemColors.WindowTextBrush);
+    internal static readonly Brush Glass = GlassBrush();
+    internal static readonly Brush SettingsNavigationBackground = Gradient(
+        0xF2F9FFu, 0xE1F1FFu, SystemColors.WindowBrush);
+    internal static readonly SolidColorBrush GlassEdge = Tone(0xB1D1EEu, SystemColors.WindowTextBrush);
+    internal static readonly Brush GlassFrame = Gradient(0xFFFFFFu,
+        0x9DBEDEu, SystemColors.WindowTextBrush);
+    internal static readonly CornerRadius PanelRadius = new(14);
+    internal static readonly CornerRadius ControlRadius = new(8);
     internal static readonly FontFamily Font = new("Microsoft YaHei UI");
-    private static readonly ControlTemplate ActionTemplate = CreateActionTemplate();
+    private static readonly Brush PrimaryAction = Gradient(0xDDF2FF, 0xB9DFFF, SystemColors.HighlightBrush);
+    internal static readonly SolidColorBrush PrimaryInk = Tone(0x074E9C, SystemColors.HighlightTextBrush);
+    internal static readonly SolidColorBrush ActionInk = Tone(0x174D83u, SystemColors.WindowTextBrush);
+    private static readonly Brush ActionEdge = Tone(0xB4CDE3u, SystemColors.WindowTextBrush);
+    private static readonly Brush SecondaryAction = Gradient(0xFFFFFFu,
+        0xEBF5FFu, SystemColors.ControlBrush);
+    private static readonly Brush ReadingGlass = Gradient(0xFFFFFFu,
+        0xF7FBFFu, SystemColors.WindowBrush);
+    private static readonly ControlTemplate ActionTemplate = CreateActionTemplate(ControlRadius);
+    private static readonly ControlTemplate SquareActionTemplate = CreateActionTemplate(new CornerRadius(0));
+    private static readonly ControlTemplate PasswordTemplate = CreateTextFieldTemplate(ControlRadius, true);
+    private static readonly ControlTemplate TextFieldTemplate = CreateTextFieldTemplate(ControlRadius);
+    private static readonly ControlTemplate SquareTextFieldTemplate = CreateTextFieldTemplate(new CornerRadius(0));
 
     internal static TextBlock Label(string text, double size, Brush color, bool emphasized = false) => new()
     {
@@ -35,35 +52,61 @@ internal static class DesktopStyle
         TextWrapping = TextWrapping.Wrap
     };
 
-    internal static TextBlock Heading(string text) => Label(text, 17, Ink, emphasized: true);
+    internal static TextBlock Heading(string text) => Label(text, 18, Ink, emphasized: true);
+
+    internal static TextBlock Description(string text)
+    {
+        var description = Label(text, 13, Muted);
+        description.Margin = new Thickness(0, 6, 0, 4);
+        description.LineHeight = 20;
+        return description;
+    }
 
     internal static void Dialog(Window window)
     {
         window.FontFamily = Font;
-        window.Background = Background;
+        window.Background = Glass;
         window.Foreground = Ink;
         window.UseLayoutRounding = true;
+        CapinBrand.SetWindowIcon(window);
+        CapinBrand.TintCaption(window);
     }
 
-    internal static void Field(Control field)
+    internal static void Field(Control field, bool square = false)
     {
         field.FontFamily = Font;
         field.FontSize = 14;
         field.Foreground = Ink;
-        field.Background = Background;
+        field.Background = ReadingGlass;
         field.BorderBrush = Line;
         field.BorderThickness = new Thickness(1);
         field.Padding = new Thickness(8, 6, 8, 6);
-        field.MinHeight = 34;
+        field.MinHeight = 36;
+        if (field is ComboBox { IsEditable: false } picker && !SystemParameters.HighContrast)
+        {
+            picker.Template = (ControlTemplate)Frost["Picker"];
+            picker.ItemContainerStyle = (Style)Frost["Option"];
+            picker.FocusVisualStyle = null;
+        }
+        if (field is PasswordBox password)
+        {
+            password.Template = PasswordTemplate;
+            password.CaretBrush = Ink;
+        }
+        if (field is TextBox text)
+        {
+            text.Template = square ? SquareTextFieldTemplate : TextFieldTemplate;
+            text.CaretBrush = Ink;
+        }
     }
 
     internal static Border Card(UIElement child) => new()
     {
         Child = child,
-        Background = Surface,
-        BorderBrush = Line,
+        Background = Glass,
+        BorderBrush = GlassEdge,
         BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(14),
+        CornerRadius = PanelRadius,
         Padding = new Thickness(16)
     };
 
@@ -74,16 +117,69 @@ internal static class DesktopStyle
             Content = text,
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
-            Background = primary ? Accent : quiet ? Brushes.Transparent : Pale,
-            Foreground = primary ? White : Ink,
             Padding = new Thickness(14, 0, 14, 0),
             MinHeight = 36,
+            BorderThickness = new Thickness(1),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
             Cursor = Cursors.Hand,
             FocusVisualStyle = null,
             Template = ActionTemplate
         };
+        SetActionMode(button, primary);
+        if (quiet && !primary)
+        {
+            button.Background = Brushes.Transparent;
+            button.Foreground = ActionInk;
+            button.BorderBrush = Brushes.Transparent;
+        }
         AutomationProperties.SetAutomationId(button, id);
         return button;
+    }
+
+    internal static FrameworkElement ActionIcon(string geometry, Brush ink) => new System.Windows.Shapes.Path
+    {
+        Data = Geometry.Parse(geometry),
+        Stroke = ink,
+        StrokeThickness = 1.4,
+        StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round,
+        StrokeLineJoin = PenLineJoin.Round,
+        Width = 17,
+        Height = 17,
+        Stretch = Stretch.Uniform,
+        Margin = new Thickness(0, 0, 8, 0),
+        VerticalAlignment = VerticalAlignment.Center
+    };
+
+    internal static Button IconAction(string text, string id)
+    {
+        var button = Action(text, id, quiet: true);
+        button.Width = 28;
+        button.MinHeight = 28;
+        button.Padding = new Thickness(0);
+        button.FontSize = 16;
+        return button;
+    }
+
+    internal static void SetActionMode(Button button, bool primary)
+    {
+        button.Background = primary ? PrimaryAction : SecondaryAction;
+        button.Foreground = primary ? PrimaryInk : Ink;
+        button.BorderBrush = ActionEdge;
+    }
+
+    internal static void SetNavigationSelection(Button button, bool selected)
+    {
+        button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+        if (selected)
+        {
+            SetActionMode(button, primary: true);
+            return;
+        }
+
+        button.Background = Brushes.Transparent;
+        button.Foreground = Muted;
+        button.BorderBrush = Brushes.Transparent;
     }
 
     internal static BitmapSource BitmapFor(PixelImage image)
@@ -104,33 +200,85 @@ internal static class DesktopStyle
     private static SolidColorBrush Tone(uint rgb, SolidColorBrush highContrast)
         => SystemParameters.HighContrast ? highContrast : Brush(rgb);
 
-    private static ControlTemplate CreateActionTemplate()
+    private static Brush Gradient(uint top, uint bottom, SolidColorBrush highContrast)
+    {
+        if (SystemParameters.HighContrast) return highContrast;
+        var brush = new LinearGradientBrush(Brush(top).Color, Brush(bottom).Color, 118);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush GlassBrush()
+    {
+        if (SystemParameters.HighContrast) return SystemColors.WindowBrush;
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0.8, 1) };
+        brush.GradientStops.Add(new GradientStop(Caption.Color, 0));
+        brush.GradientStops.Add(new GradientStop(Brush(0xF4FBFFu).Color, 0.22));
+        brush.GradientStops.Add(new GradientStop(Brush(0xE6F3FFu).Color, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    internal static void UseSquareAction(Button button) => button.Template = SquareActionTemplate;
+
+    private static ControlTemplate CreateActionTemplate(CornerRadius cornerRadius)
     {
         var border = new FrameworkElementFactory(typeof(Border), "ActionBorder");
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
+        border.SetValue(Border.CornerRadiusProperty, cornerRadius);
         border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
-        border.SetValue(Border.BorderThicknessProperty, new Thickness(2));
-        border.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
 
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
-        content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        content.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
         content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         border.AppendChild(content);
 
         var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
-        template.Triggers.Add(OpacityWhen(UIElement.IsMouseOverProperty, true, 0.83));
-        template.Triggers.Add(OpacityWhen(Button.IsPressedProperty, true, 0.71));
+        var hover = BorderWhen(UIElement.IsMouseOverProperty, Tone(0x75ADE0, SystemColors.WindowTextBrush), "ActionBorder");
+        if (!SystemParameters.HighContrast)
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, Brush(0xDAEEFF), "ActionBorder"));
+        template.Triggers.Add(hover);
+        var pressed = BorderWhen(Button.IsPressedProperty, Ink, "ActionBorder");
+        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.78, "ActionBorder"));
+        template.Triggers.Add(pressed);
         template.Triggers.Add(OpacityWhen(UIElement.IsEnabledProperty, false, 0.48));
         var focus = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
         focus.Setters.Add(new Setter(Border.BorderBrushProperty, Focus, "ActionBorder"));
+        focus.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "ActionBorder"));
         template.Triggers.Add(focus);
         var primaryFocus = new MultiTrigger();
         primaryFocus.Conditions.Add(new System.Windows.Condition(UIElement.IsKeyboardFocusedProperty, true));
-        primaryFocus.Conditions.Add(new System.Windows.Condition(Control.BackgroundProperty, Accent));
-        primaryFocus.Setters.Add(new Setter(Border.BorderBrushProperty, White, "ActionBorder"));
+        primaryFocus.Conditions.Add(new System.Windows.Condition(Control.BackgroundProperty, PrimaryAction));
+        primaryFocus.Setters.Add(new Setter(Border.BorderBrushProperty, PrimaryInk, "ActionBorder"));
         template.Triggers.Add(primaryFocus);
         return template;
+    }
+
+    private static ControlTemplate CreateTextFieldTemplate(CornerRadius radius, bool password = false)
+    {
+        var border = new FrameworkElementFactory(typeof(Border), "FieldBorder");
+        border.SetValue(Border.CornerRadiusProperty, radius);
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+        border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+        var scroll = new FrameworkElementFactory(typeof(ScrollViewer), "PART_ContentHost");
+        scroll.SetValue(FrameworkElement.MarginProperty, new TemplateBindingExtension(Control.PaddingProperty));
+        scroll.SetValue(UIElement.FocusableProperty, false);
+        border.AppendChild(scroll);
+        var template = new ControlTemplate(password ? typeof(PasswordBox) : typeof(TextBox)) { VisualTree = border };
+        template.Triggers.Add(BorderWhen(UIElement.IsMouseOverProperty, GlassEdge, "FieldBorder"));
+        template.Triggers.Add(BorderWhen(UIElement.IsKeyboardFocusWithinProperty, Focus, "FieldBorder"));
+        template.Triggers.Add(OpacityWhen(UIElement.IsEnabledProperty, false, 0.55));
+        return template;
+    }
+
+    private static Trigger BorderWhen(DependencyProperty property, Brush brush, string target)
+    {
+        var trigger = new Trigger { Property = property, Value = true };
+        trigger.Setters.Add(new Setter(Border.BorderBrushProperty, brush, target));
+        return trigger;
     }
 
     private static Trigger OpacityWhen(DependencyProperty property, bool value, double opacity)

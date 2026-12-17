@@ -23,6 +23,17 @@ public sealed class PixelImage
         pixels = (byte[])bgra.Clone();
     }
 
+    internal ReadOnlySpan<byte> Pixels => pixels;
+
+    public int GetArgb(int x, int y)
+    {
+        if ((uint)x >= Width || (uint)y >= Height) throw new ArgumentOutOfRangeException();
+        return System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(pixels.AsSpan((y * Width + x) * 4));
+    }
+
+    public bool SamePixels(PixelImage other) => Width == other.Width && Height == other.Height &&
+        pixels.AsSpan().SequenceEqual(other.pixels);
+
     public byte[] CopyPixels() => (byte[])pixels.Clone();
 
     internal void CopyRow(int x, int y, byte[] destination, int offset, int count)

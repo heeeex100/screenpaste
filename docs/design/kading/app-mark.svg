@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Capin 应用图标，玻璃将 A 折射成文</title>
+  <defs>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#3b6d9f"/>
+      <stop offset=".57" stop-color="#193a60"/>
+      <stop offset="1" stop-color="#162843"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#e5f7ff"/>
+      <stop offset=".46" stop-color="#85badf"/>
+      <stop offset=".74" stop-color="#436185"/>
+      <stop offset="1" stop-color="#92bfff"/>
+    </linearGradient>
+    <linearGradient id="facet" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#e9f8ff" stop-opacity=".76"/>
+      <stop offset=".52" stop-color="#8acaff" stop-opacity=".39"/>
+      <stop offset="1" stop-color="#6993ff" stop-opacity=".11"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="3" y="3" width="58" height="58" rx="13.5"/></clipPath>
+    <path id="han" d="m45 22 1.7 3.2M37 29h17m-4.1 0c-1.4 6.1-5.4 11-12.7 14m3.1-14c1.5 5.5 5.9 10.8 13.5 13.5"/>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#glass)" stroke="url(#rim)" stroke-width="2"/>
+  <g clip-path="url(#tile)">
+    <path d="M35 0H64V64H23Z" fill="url(#facet)"/>
+    <path d="M35 0 23 64" stroke="#def4ff" stroke-opacity=".77" stroke-width="1.8"/>
+    <path d="M37 0 25 64" stroke="#6ec6ff" stroke-opacity=".48"/>
+    <path d="M0 50c18 0 35 6 64 0v14H0Z" fill="#79b7ff" opacity=".13"/>
+  </g>
+  <rect x="5" y="5" width="54" height="54" rx="12" fill="none" stroke="#d7edff" opacity=".30"/>
+  <g fill="none" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m10.5 39 7.4-18 7.3 18m-11.8-6.4h9.1" stroke="#f7fbff"/>
+    <use href="#han" x="1.1" y="1.4" stroke="#4ea8ff" opacity=".9"/>
+    <use href="#han" stroke="#eefaff"/>
+  </g>
+</svg>

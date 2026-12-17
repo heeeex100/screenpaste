@@ -11,21 +11,32 @@ internal static class App
     [STAThread]
     private static void Main()
     {
+        using var instance = new SingleInstance();
+        if (!instance.TryStart()) return;
+
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
 #pragma warning disable WPF0001
-        app.ThemeMode = ThemeMode.System;
+        app.ThemeMode = SystemParameters.HighContrast ? ThemeMode.System : ThemeMode.Light;
 #pragma warning restore WPF0001
-        var frame = new SampleFrameSource().Load();
         var settings = new TranslationSettings();
         using var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-        var main=new MainWindow(frame, new FakeTranslator(), () =>
+        var main=new MainWindow(() =>
         {
             DesktopCapture.FlushComposition();
             return DesktopCapture.Capture();
-        }, DesktopCapture.PlaceWindow, new RecognitionOptions(client), settings, new ConfiguredTranslator(client, settings));
-        using var shell=new ShellIntegration(main,new ShellCommands(main.ShowWorkbench,main.StartTranslate,
-            main.TranslateClipboard,main.StartText,main.StartCapture,main.PinClipboard,main.RestorePins,main.Close));
-        main.ConfigureHotKeys=shell.ShowHotKeySettings;
-        app.Run(main);
+        }, DesktopCapture.PlaceWindow, new RecognitionOptions(), settings, new ConfiguredTranslator(client, settings),
+            DesktopCapture.WindowBoundsAtCursor, DesktopCapture.WindowTargetAtCursor);
+        app.MainWindow = main;
+        main.AttachHistory(new PinHistoryStore(System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DodoScreenTranslate", "recent-pins.dat")));
+        using var shell=new ShellIntegration(main,new ShellCommands(main.ShowSettings,main.StartTranslate,
+            main.PinClipboard,main.RestorePins,main.GetTrayPins,() => app.Shutdown(),
+            main.StartCapture,main.PinWindowAtCursor));
+        main.AttachHotKeySettings(shell.CreateHotKeySettingsPanel());
+        main.NotifyPinClickThrough = shell.NotifyPinClickThrough;
+        main.NotifyWindowPinFailure = shell.NotifyWindowPinFailure;
+        instance.Listen(app.Dispatcher, shell.RevealSettings);
+        app.Run();
     }
 }

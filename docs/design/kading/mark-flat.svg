@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Capin 扁平图标</title>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="#21456e"/>
+  <path d="M17 26v-9h10m20 21v9H37" fill="none" stroke="#f2f8ff" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M29 21h13L32 31H19zm3 12h13L35 43H22z" fill="#a9d4ff"/>
+</svg>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capin · 横框字标</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; color: #172b44; background: #e8eef6; font: 14px 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; }
+  main { max-width: 1030px; padding: 36px 30px 27px; margin: auto; }
+  h1, h2, p, figure { margin: 0; }
+  h1 { font: 650 54px/1 'Segoe UI', sans-serif; letter-spacing: -.065em; }
+  header p { margin: 10px 0 23px; color: #455b76; }
+  .compare { display: grid; grid-template-columns: 1.75fr 1fr; gap: 14px; }
+  article { padding: 18px; min-width: 0; background: #f9fbff; border: 1px solid #d5dfec; border-radius: 15px; }
+  h2 { font-size: 16px; margin-bottom: 12px; }
+  .stage { height: 218px; display: grid; place-items: center; border-radius: 9px; background: #eaf1fa; }
+  .stage img { width: 206px; height: 206px; }
+  .previous .stage img { width: 112px; height: 112px; }
+  .sizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 12px; }
+  .sample { height: 44px; border-radius: 6px; display: flex; align-items: center; justify-content: center; gap: 7px; background: #eaf1fa; }
+  .dark { background: #202e43; color: #f2f7ff; }
+  figcaption { margin-top: 6px; text-align: center; font-size: 11px; color: #455b76; }
+  .caption { font: 12px 'Segoe UI', sans-serif; }
+  footer { color: #455b76; margin-top: 13px; font-size: 12px; }
+  footer a { color: inherit; }
+  @media (max-width: 650px) { main { padding: 22px 12px; } .compare { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <header><h1 lang="en">Capin</h1><p>扁平蓝色横框，框内是由 Capin 字形抽象出的圆润连笔。</p></header>
+  <div class="compare">
+    <article>
+      <h2>横框 · 圆润字标</h2>
+      <div class="stage"><img src="mark-rounded.svg" alt="深蓝横长方形，两个对角框角围住浅蓝的抽象连笔字标"></div>
+      <div class="sizes">
+        <figure><div class="sample"><img src="mark-rounded.svg" width="32" height="32" alt=""></div><figcaption>桌面 · 32 px</figcaption></figure>
+        <figure><div class="sample dark"><img src="mark-rounded-small.svg" width="24" height="24" alt=""></div><figcaption>任务栏 · 24 px</figcaption></figure>
+        <figure><div class="sample dark caption"><img src="mark-rounded-small.svg" width="16" height="16" alt="">Capin</div><figcaption>标题栏 · 16 px</figcaption></figure>
+      </div>
+    </article>
+    <article class="previous">
+      <h2>上一版扁平图标</h2>
+      <div class="stage"><img src="mark-flat.svg" alt="深蓝方形，对角框角围住两片斜切图形"></div>
+    </article>
+  </div>
+  <footer><a href="mark-rounded.svg">横框字标 SVG</a> · <a href="mark-rounded-small.svg">小尺寸 SVG</a></footer>
+</main>
+</html>

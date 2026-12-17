@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Capin 拟物图标</title>
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#709ec8"/>
+      <stop offset=".43" stop-color="#29476c"/>
+      <stop offset="1" stop-color="#162a4d"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2=".87" y2="1">
+      <stop stop-color="#f3faff"/>
+      <stop offset=".31" stop-color="#adccec"/>
+      <stop offset=".63" stop-color="#44688f"/>
+      <stop offset="1" stop-color="#a4ceff"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#6285ad"/>
+      <stop offset=".38" stop-color="#20385f"/>
+      <stop offset="1" stop-color="#142848"/>
+    </linearGradient>
+    <linearGradient id="slice" x1="0" y1="0" x2=".85" y2="1">
+      <stop stop-color="#f3faff"/>
+      <stop offset=".43" stop-color="#c4e5ff"/>
+      <stop offset="1" stop-color="#6fb0f5"/>
+    </linearGradient>
+    <linearGradient id="reflection" x1="0" y1="0" x2=".65" y2="1">
+      <stop stop-color="#dcefff" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#accffd" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="5" y="5" width="54" height="54" rx="12"/></clipPath>
+    <path id="slices" d="M29 21h13L32 31H19zm3 12h13L35 43H22z"/>
+  </defs>
+  <rect x="2" y="3" width="60" height="60" rx="16" fill="#142542"/>
+  <rect x="2.75" y="1.75" width="58.5" height="58.5" rx="15" fill="url(#body)" stroke="url(#edge)" stroke-width="1.5"/>
+  <rect x="5" y="4" width="54" height="54" rx="12.5" fill="url(#face)"/>
+  <g clip-path="url(#tile)">
+    <path d="M-2 21C19 19 27 15 37 0H-2Z" fill="url(#reflection)"/>
+    <path d="M64 47C48 49 40 54 37 64h27Z" fill="#6094ce" opacity=".24"/>
+  </g>
+  <rect x="5" y="4" width="54" height="54" rx="12.5" fill="none" stroke="url(#edge)" opacity=".45"/>
+  <path d="M17 26v-9h10m20 21v9H37" fill="none" stroke="#e8f4ff" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <use href="#slices" y="1.6" fill="#102d56"/>
+  <use href="#slices" fill="url(#slice)"/>
+  <path d="M29 21h13M32 33h13" fill="none" stroke="#eef8ff" stroke-opacity=".72" stroke-width=".65"/>
+</svg>

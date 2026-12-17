@@ -1,27 +1,20 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Dodo.Core;
-using Dodo.Providers;
 
 internal static partial class TranslationWindowCases
 {
-    private static async Task ExerciseWorkbench()
+    private static async Task ExerciseWorkbench(bool physicalInput)
     {
         var translator = new ControlledTranslator(new MemorySettings());
-        var pinned = new List<string>();
-        var notes = new List<(string Source, string Translation, CancellationToken Token, TaskCompletionSource<LearningNotes> Response)>();
-        Task<LearningNotes> Generate(string source, string translation, CancellationToken token)
-        {
-            var response = new TaskCompletionSource<LearningNotes>();
-            notes.Add((source, translation, token, response));
-            return response.Task;
-        }
-        var type = Assembly.Load("Dodo.Desktop").GetType("Dodo.Desktop.Workbench", true)!;
+        var recognizer = new RetryableOcr();
+        int reselectCount = 0;
+        var type = typeof(Dodo.Desktop.MainWindow).Assembly.GetType("Dodo.Desktop.Workbench", true)!;
         var bench = (FrameworkElement)Activator.CreateInstance(type, BindingFlags.NonPublic | BindingFlags.Instance, null,
-            [new FixtureOcr(), translator, (Func<string,string,CancellationToken,Task<LearningNotes>>)Generate,
-                (Action)(() => { }), (Action<string>)pinned.Add], null)!;
+            [recognizer, translator, (Action)(() => reselectCount++)], null)!;
         var window = new Window { Content = bench, ShowActivated = false, Width = 640, Height = 620 };
         window.Show();
         try
@@ -29,42 +22,96 @@ internal static partial class TranslationWindowCases
             var source = Find<TextBox>(window, "WorkbenchSource");
             var target = Find<TextBox>(window, "WorkbenchTranslation");
             bool HasMessage(string text) => Elements(bench).OfType<TextBlock>().Any(block => block.Text.Contains(text));
+            var submitButton = Find<Button>(window, "SubmitSource");
+            var cancelButton = Find<Button>(window, "CancelWorkbench");
+            Require(!submitButton.IsEnabled &&
+                !Find<Button>(window, "CopyWorkbenchSource").IsEnabled &&
+                !Find<Button>(window, "CopyWorkbenchResult").IsEnabled &&
+                cancelButton.Visibility == Visibility.Collapsed, "Blank workbench exposed unavailable actions");
+
             source.Text = "draft";
             source.Text = "revised";
-            Click(window, "SubmitSource");
+            if (physicalInput)
+            {
+                window.Activate();
+                source.Focus();
+                var handle = new WindowInteropHelper(window).Handle;
+                await Until(() => GetForegroundWindow() == handle && source.IsKeyboardFocused,
+                    "Isolated workbench editor keyboard focus");
+                SendControlEnter(handle);
+                await Until(() => translator.Requests.Count == 1, "Workbench Ctrl+Enter submission");
+            }
+            else
+                Click(window, "SubmitSource");
             Require(translator.Requests.Single().Text == "revised", "Workbench submitted an older draft");
+            Require(cancelButton.Visibility == Visibility.Visible, "Active translation did not expose cancel");
             translator.Requests[0].Result.SetResult("译文甲");
-            await Until(() => notes.Count == 1 && target.Text == "译文甲", "Translation before notes");
-            Click(window, "PinWorkbenchResult");
-            Require(pinned.SequenceEqual(["译文甲"]), "Pin must work while notes are pending");
-            notes[0].Response.SetException(new InvalidOperationException("fixture failure"));
-            await Until(() => HasMessage("笔记生成失败"), "Independent notes failure");
-            Require(target.Text == "译文甲", "Notes failure lost translation");
-            Click(window, "GenerateNotes");
-            await Until(() => notes.Count == 2, "Independent notes retry");
-            Require(translator.Requests.Count == 1 && notes[1].Source == "revised" && notes[1].Translation == "译文甲",
-                "Notes retry lost original job inputs or retransmitted translation");
-            notes[1].Response.SetResult(new LearningNotes("意思甲", "表达甲", "词汇甲"));
-            await Until(() => HasMessage("词汇甲"), "Structured notes");
-            Click(window, "GenerateNotes");
-            await Until(() => notes.Count == 3, "Old pending notes");
+            await Until(() => target.Text == "译文甲" && HasMessage("翻译完成"), "Edited translation");
+            Require(cancelButton.Visibility == Visibility.Collapsed, "Completed translation still exposed cancel");
+            Click(window, "ReselectWorkbench");
+            Require(reselectCount == 1, "Reselect did not return to region selection");
+            Require(Find<Button>(window, "CopyWorkbenchSource").IsEnabled &&
+                Find<Button>(window, "CopyWorkbenchResult").IsEnabled, "Copy actions unavailable");
+
             source.Text = "slow new draft";
+            Require(target.Text.Length == 0, "Editing kept the previous translation");
             Click(window, "SubmitSource");
             source.Text = "current draft";
             Click(window, "SubmitSource");
-            Require(translator.Requests.Count == 3 && translator.Requests[1].Token.IsCancellationRequested &&
-                notes[2].Token.IsCancellationRequested, "New draft did not supersede pending work");
+            Require(translator.Requests.Count == 3 && translator.Requests[1].Token.IsCancellationRequested,
+                "New draft did not supersede pending translation");
             translator.Requests[2].Result.SetResult("当前译文");
-            await Until(() => notes.Count == 4, "Current notes request");
-            notes[3].Response.SetResult(new LearningNotes("新句意", "新表达", "新词汇"));
-            await Until(() => HasMessage("新词汇"), "Current notes update");
-            notes[2].Response.SetResult(new LearningNotes("旧句意", "旧表达", "旧词汇"));
+            await Until(() => target.Text == "当前译文", "Current translation");
             translator.Requests[1].Result.SetResult("过期译文");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            Require(target.Text == "当前译文" && HasMessage("新词汇") && !HasMessage("旧词汇") && notes.Count == 4,
-                "Late job mutated current result");
-            Console.WriteLine("PASS F01: edited workbench, independent notes failure/retry, late notes and translation discarded");
+            Require(target.Text == "当前译文" && HasMessage("翻译完成"), "Late translation mutated current result");
+
+            var image = new PixelImage(2, 2, new byte[16]);
+            var submit = type.GetMethod("SubmitAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            await (Task)submit.Invoke(bench, ["", image, false])!;
+            var retry = Find<Button>(window, "RetryWorkbench");
+            Require(retry.Visibility == Visibility.Visible && recognizer.Inputs.SequenceEqual([image]),
+                "Recognition failure did not expose retry");
+            Click(window, "RetryWorkbench");
+            await Until(() => translator.Requests.Count == 4, "Retry recognition, then translation");
+            Require(recognizer.Inputs.SequenceEqual([image, image]) && translator.Requests[3].Text == "Recovered text",
+                "Recognition retry did not reuse the original image");
+            translator.Requests[3].Result.SetException(new InvalidOperationException("new failure"));
+            await Until(() => retry.Visibility == Visibility.Visible, "Translation failure retry");
+            Click(window, "RetryWorkbench");
+            await Until(() => translator.Requests.Count == 5, "Retry translation only");
+            Require(recognizer.Inputs.Count == 2 && translator.Requests[4].Text == "Recovered text",
+                "Translation retry sent the image again or lost the recognized text");
+            translator.Requests[4].Result.SetResult("已恢复");
+            await Until(() => target.Text == "已恢复" && HasMessage("翻译完成"), "Retried translation result");
+
+            Click(window, "SubmitSource");
+            Click(window, "CancelWorkbench");
+            Require(cancelButton.Visibility == Visibility.Collapsed, "Cancel remained visible after stopping translation");
+            Require(translator.Requests.Count == 6 && translator.Requests[5].Token.IsCancellationRequested,
+                "Cancel did not stop the active request");
+            translator.Requests[5].Result.SetException(new InvalidOperationException("late failure"));
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Require(target.Text.Length == 0 && retry.Visibility == Visibility.Collapsed && HasMessage("已取消"),
+                "Late failure after cancellation changed the workbench");
+            Console.WriteLine("PASS F01: edited workbench, OCR and translation retry, cancellation and stale requests");
         }
-        finally { window.Close(); }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private sealed class RetryableOcr : ITextRecognizer
+    {
+        internal List<PixelImage> Inputs { get; } = [];
+
+        public Task<string> RecognizeAsync(PixelImage image, CancellationToken cancellationToken)
+        {
+            Inputs.Add(image);
+            return Inputs.Count == 1
+                ? Task.FromException<string>(new InvalidOperationException("fixture OCR failure"))
+                : Task.FromResult("Recovered text");
+        }
     }
 }

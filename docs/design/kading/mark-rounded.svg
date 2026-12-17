@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Capin 横框与圆润字标</title>
+  <rect x="2" y="11" width="60" height="42" rx="10.5" fill="#21456e"/>
+  <path d="M11.7 24v-2.9a2.7 2.7 0 0 1 2.7-2.7h5.4m32.5 21.6v2.9a2.7 2.7 0 0 1-2.7 2.7h-5.4" fill="none" stroke="#f2f8ff" stroke-width="2.7" stroke-linecap="round"/>
+  <g fill="none" stroke="#b4dcff" stroke-width="2.65" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 28.7a4.6 4.6 0 0 0-2.8-1 4 4 0 0 0 0 8c2.6 0 4.3-1.65 4.3-4.25 0-2.25 1.42-3.75 3.55-3.75s3.55 1.5 3.55 3.75v4.25"/>
+    <path d="M33 39.65v-7.95a4 4 0 1 1 4 4h-4"/>
+    <path d="M45.4 35.7v-4.3c0-2.22 1.48-3.7 3.55-3.7s3.55 1.48 3.55 3.7v4.3"/>
+  </g>
+</svg>

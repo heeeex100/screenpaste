@@ -7,6 +7,8 @@ namespace Dodo.Core;
 public interface ITranslator
 {
     Task<string> TranslateAsync(string text, CancellationToken cancellationToken);
+    Task<string> TranslateOcrAsync(string text, CancellationToken cancellationToken)
+        => TranslateAsync(text, cancellationToken);
 }
 
 // A session belongs to its desktop window and receives selection commands on its UI thread.

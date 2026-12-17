@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capin · 玻璃蓝界面设计稿</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { font-family: 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; color: #172b44; background: #e8eef6; --glass-blue: #a9d4ff; }
+  body { margin: 0; }
+  main { max-width: 1328px; margin: 0 auto; padding: 40px 36px 42px; }
+  header { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 24px; }
+  h1, h2, p { margin: 0; }
+  h1 { font: 650 64px/1.08 'Segoe UI', sans-serif; letter-spacing: -.065em; }
+  header p { margin-top: 12px; color: #445975; font-size: 15px; }
+  header small { color: #445975; padding-bottom: 5px; font-size: 13px; }
+  h2 { font-size: 17px; margin-bottom: 15px; }
+  .layout { display: grid; grid-template-columns: .92fr 1.18fr; gap: 16px; }
+  .card { background: #f9fbff; border-radius: 18px; padding: 21px 24px; border: 1px solid #d5dfed; min-width: 0; }
+  .brand { display: flex; align-items: center; gap: 24px; padding: 6px 0 20px; }
+  .hero-icon { width: 110px; height: 110px; flex: none; }
+  .brand strong { display: block; margin-bottom: 7px; font-size: 21px; }
+  .brand p, .note { color: #445975; font-size: 13px; line-height: 1.65; }
+  .sizes { display: flex; align-items: end; gap: 8px; }
+  figure { display: grid; flex: 1; margin: 0; gap: 6px; justify-items: center; }
+  figure .sample { height: 45px; width: 100%; border-radius: 8px; display: grid; place-items: center; background: #e7edf7; }
+  figure .sample.dark { background: #232d3f; }
+  figure .sample img { display: block; }
+  figcaption { font-size: 11px; color: #445975; white-space: nowrap; }
+  .launcher-scene { position: relative; overflow: hidden; border-radius: 12px; padding: 21px 23px; background: #23496e; }
+  .launcher-scene .art { pointer-events: none; }
+  .glass { color: #f8fbff; background: linear-gradient(145deg, #d7efff38, #a1c7ed11 44%, #c4d9ff14), #132b48bd; border: 1px solid #d4ecff99; box-shadow: inset 0 0 0 2px #d2e7ff25, inset 0 1px 3px 1px #ebf8ff9e, inset 0 -3px 6px #a2d3ff58, 0 12px 28px #09172b66; }
+  .window { position: relative; overflow: hidden; border-radius: 16px; }
+  .window > .glass { position: absolute; inset: 0; border-radius: inherit; backdrop-filter: blur(14px) saturate(1.2); }
+  .glass-edge { position: absolute; inset: 1px; pointer-events: none; border-radius: 15px; border: 1px solid transparent; border-top-color: #f0faffee; border-left-color: #d7edff90; border-bottom-color: #b1d9ffbd; }
+  .glass-edge::before, .glass-edge::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(112deg, #ecf7ff7d 8%, #a4d0ff17 43%, #e7f4ffb0 76%, #bfdfff17 90%); }
+  .glass-edge::before { clip-path: inset(0 0 calc(100% - 6px) 0 round 15px); backdrop-filter: url(#refraction); }
+  .glass-edge::after { clip-path: inset(calc(100% - 6px) 0 0 0 round 15px); backdrop-filter: blur(1px) saturate(1.7); }
+  .caption, .commands, .quick { position: relative; color: #f5faff; }
+  .caption { display: flex; gap: 9px; height: 42px; align-items: center; padding: 0 11px 0 14px; background: linear-gradient(#c4e5ff1e, #d0e5ff0b); border-bottom: 1px solid #c0dbff35; font-size: 13px; }
+  .caption img { width: 20px; }
+  .caption-actions { display: flex; gap: 15px; margin-left: auto; color: #e0edff; }
+  .caption-actions svg { width: 15px; height: 15px; }
+  .commands { padding: 12px 13px 9px; }
+  .command { display: flex; align-items: center; gap: 10px; min-height: 42px; margin-bottom: 3px; padding: 7px 11px; font-size: 14px; }
+  .command.primary, .bar .primary { background: linear-gradient(170deg, #e4f3ff, var(--glass-blue) 72%, #c4e6ff); border: 1px solid #e7f5ff; box-shadow: inset 0 0 0 1px #f2f8ff66, 0 2px 5px #10243c4d; color: #132846; }
+  .command.primary { border-radius: 8px; font-weight: 700; }
+  .command small { margin-left: auto; color: #e2eeff; font-size: 11px; }
+  kbd { margin-left: auto; border: 1px solid #c2dfff73; border-radius: 5px; font-size: 11px; padding: 2px 6px; font-family: 'Cascadia Mono', Consolas, monospace; background: #10243b50; }
+  .quick { display: flex; border-top: 1px solid #d8eaff3d; padding: 10px 15px; gap: 20px; font-size: 12px; }
+  .quick span { display: inline-flex; gap: 7px; align-items: center; }
+  svg.glyph { width: 20px; height: 20px; flex: none; color: inherit; }
+  .quick svg { width: 16px; height: 16px; }
+  .card .note { margin-top: 12px; }
+  .flow { grid-column: 1 / -1; }
+  .scenes { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+  .scene { position: relative; border-radius: 10px; overflow: hidden; min-height: 185px; background: #51657e; isolation: isolate; }
+  .art { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  .selection { position: absolute; top: 12%; left: 21%; width: 56%; height: 48%; outline: 1px solid #b5d5ff; box-shadow: 0 0 0 400px #151e3078; }
+  .selection i { width: 6px; height: 6px; background: #dceeff; position: absolute; }
+  .selection i:nth-child(1) { top: 0; left: 0; }
+  .selection i:nth-child(2) { right: 0; bottom: 0; }
+  .selection span { position: absolute; bottom: calc(100% + 3px); padding: 1px 4px; background: #1e3048; color: #eaf4ff; font: 10px Consolas, monospace; }
+  .bar { display: flex; position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); align-items: center; gap: 8px; padding: 5px 7px; white-space: nowrap; backdrop-filter: blur(9px) saturate(1.2); }
+  .bar > span { display: flex; align-items: center; gap: 4px; padding: 4px; font-size: 12px; }
+  .bar .primary { padding: 4px 7px; }
+  .bar svg { width: 16px; height: 16px; }
+  .pin-scene { background: #42658a; padding: 12px 12px 10px; display: grid; place-items: center; }
+  .pin-window { position: relative; width: min(100%, 275px); padding: 5px; border-color: #7898bb; box-shadow: 0 0 0 1px #13243cc7; backdrop-filter: blur(9px) saturate(1.2); }
+  .pin-window::after { content: ''; position: absolute; inset: -1px; pointer-events: none; background:
+    linear-gradient(#bad6f2, #bad6f2) top left / 8px 1px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) top left / 1px 8px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) top right / 8px 1px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) top right / 1px 8px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) bottom left / 8px 1px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) bottom left / 1px 8px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) bottom right / 8px 1px no-repeat,
+    linear-gradient(#bad6f2, #bad6f2) bottom right / 1px 8px no-repeat; }
+  .pin-image { position: relative; height: 119px; overflow: hidden; }
+  .pin-bar { display: flex; align-items: center; gap: 12px; padding: 6px 6px 2px; font: 11px Consolas, monospace; }
+  .pin-bar svg { width: 16px; height: 16px; }
+  .pin-bar .spacer { flex: 1; }
+  .icon-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
+  .icon-grid div { min-width: 0; display: grid; gap: 3px; justify-items: center; padding: 6px 1px; color: #2e4561; font-size: 11px; }
+  .icon-grid svg { width: 22px; height: 22px; }
+  .icon-grid div:hover { background: #e5eef9; border-radius: 5px; }
+  footer { color: #445975; margin-top: 15px; font-size: 12px; }
+  footer a { color: inherit; }
+  @media (max-width: 750px) { main { padding: 24px 14px; } header { align-items: start; flex-direction: column; gap: 8px; } .layout, .scenes { grid-template-columns: 1fr; } h1 { font-size: 44px; } .icon-grid { grid-template-columns: repeat(6, 1fr); } .launcher-scene { padding: 10px; } .command small { display: none; } }
+</style>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <defs>
+    <filter id="refraction" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".015 .055" numOctaves="1" seed="3" result="surface"/>
+      <feDisplacementMap in="SourceGraphic" in2="surface" scale="20" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <linearGradient id="desktop-sea" x2="1" y2="1">
+      <stop stop-color="#0e2343"/><stop offset=".58" stop-color="#235073"/><stop offset="1" stop-color="#172c56"/>
+    </linearGradient>
+    <linearGradient id="desktop-ribbon" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#3d79a8"/><stop offset=".48" stop-color="#8bb6de"/><stop offset=".72" stop-color="#c6e2fd"/><stop offset="1" stop-color="#6e91cb"/>
+    </linearGradient>
+    <symbol id="desktop" viewBox="0 0 620 245">
+      <rect width="620" height="245" fill="url(#desktop-sea)"/>
+      <path d="M-95 293C20 148 125 240 202 133S400 6 485 64s151 10 219-129" fill="none" stroke="url(#desktop-ribbon)" stroke-width="94"/>
+      <g fill="none" stroke-width="1.6" opacity=".69">
+        <path d="M-63 269C38 155 146 233 213 124S398 20 470 68s165 9 229-93" stroke="#d5ecff"/>
+        <path d="M-51 282C56 167 149 241 225 136S406 30 477 79s166 9 229-93" stroke="#a2d9ff"/>
+        <path d="M-37 293C68 180 154 251 238 147S417 40 485 89s166 10 229-93" stroke="#d7e7ff"/>
+        <path d="M-22 303C82 189 168 257 251 156S430 53 496 100s168 7 230-92" stroke="#81c0da"/>
+      </g>
+    </symbol>
+    <symbol id="capture" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5m-16 6v5h5m11-5v5h-5m-3-11v6m-3-3h6"/></symbol>
+    <symbol id="window" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M4 9h16m-13-2h.01"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="m12 3 8 8-2 1-3 1v4l-1 1-8-8 1-1h4l1-3 1-2M9 15l-5 5"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="ocr" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M8 9h8m-8 3h8m-8 3h5"/></symbol>
+    <symbol id="translate" viewBox="0 0 24 24"><path d="M3 6h11m-5-3v3m3 0c0 5-4 8-8 10m2-7c1 3 4 5 7 6m1 5 4-9 4 9m-6-3h4"/></symbol>
+    <symbol id="keys" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01m3.3 0h.01m3.3 0h.01m3.3 0h.01M7 14h10"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m4 20 4-1L20 7l-3-3L5 16l-1 4Zm10-13 3 3"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 15v5h16v-5"/></symbol>
+    <symbol id="zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5m-9.5-12v5M8 10.5h5"/></symbol>
+    <symbol id="move" viewBox="0 0 24 24"><path d="M12 3v18m-9-9h18M9 6l3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/></symbol>
+    <symbol id="opacity" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="pass" viewBox="0 0 24 24"><path d="M7 17 3 3l14 4-6 3-4 7Zm9-4v8m-3-3 3 3 3-3"/></symbol>
+    <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+    <symbol id="undo" viewBox="0 0 24 24"><path d="m8 5-4 4 4 4M5 9h9a5 5 0 0 1 0 10h-3"/></symbol>
+    <symbol id="redo" viewBox="0 0 24 24"><path d="m16 5 4 4-4 4m3-4h-9a5 5 0 0 0 0 10h3"/></symbol>
+    <symbol id="min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+    <symbol id="restore" viewBox="0 0 24 24"><rect x="4" y="8" width="12" height="12" rx="1"/><path d="M8 5V4h12v12h-1"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="map" viewBox="0 0 700 240">
+      <rect width="700" height="240" fill="#7d8da3"/>
+      <path d="M0 158C89 62 92 180 186 95s98 17 193-57 113 83 321 7v195H0Z" fill="#94a3b6"/>
+      <path d="M0 204c121-92 146-44 233-75s88-49 146-42 154 113 321 11v142H0Z" fill="#a8b4c5"/>
+      <path d="M0 219c135-62 143 3 236-53s113-63 204-12 158 18 260-19v105H0Z" fill="#c0cbd8"/>
+      <g fill="none" stroke="#596e88" stroke-opacity=".52" stroke-width="1.5">
+        <path d="M-10 112C100 36 127 125 215 51S353 36 394 13s113 19 165 18S630 5 706 6"/>
+        <path d="M-10 137C100 61 127 150 215 76S353 61 394 38s113 19 165 18 71-26 147-25"/>
+        <path d="M-10 164c110-70 135 12 225-62s138-15 179-38 113 19 165 18 71-26 147-25"/>
+        <path d="M-10 186c110-63 135 22 225-55s138-13 179-35 113 19 165 18 71-26 147-25"/>
+        <path d="M-10 218c110-63 135 10 225-57s138-13 179-35 113 19 165 18 71-26 147-25"/>
+      </g>
+      <path d="M81 186c47-24 58-4 102-42 38-34 51-71 96-57 25 9 24 50 68 41 36-9 36-36 70-35 48 2 44 56 101 59 49 3 42-25 94-19" fill="none" stroke="#edf5ff" stroke-width="3" stroke-dasharray="5 4"/>
+      <circle cx="347" cy="128" r="6" fill="#344c69" stroke="#edf5ff" stroke-width="2"/>
+    </symbol>
+  </defs>
+</svg>
+<main>
+  <header><div><h1 lang="en">Capin</h1><p>截取并钉住屏幕上的内容，也能识别和翻译文字。</p></div><small>Windows 玻璃蓝界面 · 讨论稿</small></header>
+  <div class="layout">
+    <section class="card" aria-labelledby="identity">
+      <h2 id="identity">应用图标</h2>
+      <div class="brand"><img class="hero-icon" src="capin-inkscape-glass.svg" alt="带轻微亮边和反光的玻璃蓝横框，内含圆润抽象的 Capin 字标"><div><strong>横框与圆润字标</strong><p>大尺寸使用圆润字标。16、24、32 像素使用两条浅色横线与框角。</p></div></div>
+      <div class="sizes">
+        <figure><div class="sample"><img src="capin-inkscape-small.svg" width="32" height="32" alt=""></div><figcaption>桌面 32 px</figcaption></figure>
+        <figure><div class="sample dark"><img src="capin-inkscape-small.svg" width="24" height="24" alt=""></div><figcaption>任务栏 24 px</figcaption></figure>
+        <figure><div class="sample"><img src="capin-inkscape-small.svg" width="16" height="16" alt=""></div><figcaption>标题栏 16 px</figcaption></figure>
+        <figure><div class="sample dark"><img src="capin-inkscape-small.svg" width="16" height="16" alt=""></div><figcaption>深色托盘</figcaption></figure>
+        <figure><div class="sample"><img src="capin-inkscape-small.svg" width="16" height="16" alt=""></div><figcaption>浅色托盘</figcaption></figure>
+      </div>
+    </section>
+    <section class="card" aria-labelledby="launcher">
+      <h2 id="launcher">启动窗口</h2>
+      <div class="launcher-scene">
+        <svg class="art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 620 245" aria-hidden="true"><use href="#desktop"/></svg>
+        <div class="window">
+          <div class="glass" aria-hidden="true"></div>
+          <div class="glass-edge" aria-hidden="true"></div>
+          <div class="caption"><img src="capin-inkscape-small.svg" alt=""><span lang="en">Capin</span><div class="caption-actions"><i data-icon="min" title="最小化"></i><i data-icon="max" title="最大化"></i><i data-icon="close" title="关闭"></i></div></div>
+          <div class="commands">
+            <div class="command primary"><i data-icon="capture"></i>框选钉住</div>
+            <div class="command"><i data-icon="window"></i>整窗钉住<small>鼠标指向目标窗口</small><kbd>Ctrl + Alt + W</kbd></div>
+          </div>
+          <div class="quick"><span><i data-icon="ocr"></i>识别文字</span><span><i data-icon="translate"></i>翻译</span><span><i data-icon="keys"></i>快捷键</span></div>
+        </div>
+      </div>
+      <p class="note">背景透过玻璃柔化，靠近边缘的纹理偏移，形成折射。标题栏和正文共用一块玻璃。</p>
+    </section>
+    <section class="card flow" aria-labelledby="capture-flow">
+      <h2 id="capture-flow">框选与贴图</h2>
+      <div class="scenes">
+        <div class="scene" aria-label="原色截图选区与截图工具条"><svg class="art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 700 240" aria-hidden="true"><use href="#map"/></svg><div class="selection"><span>320 × 160</span><i></i><i></i></div><div class="bar glass"><span class="primary"><i data-icon="pin"></i>钉住</span><span title="复制"><i data-icon="copy"></i></span><span title="识字"><i data-icon="ocr"></i></span><span title="标注"><i data-icon="edit"></i></span><span title="保存"><i data-icon="save"></i></span><span title="取消"><i data-icon="close"></i></span></div></div>
+        <div class="scene pin-scene" aria-label="原尺寸贴图与底部工具条"><svg class="art" preserveAspectRatio="xMidYMid slice" viewBox="35 15 540 215" aria-hidden="true"><use href="#desktop" width="620" height="245"/></svg><div class="pin-window glass"><div class="pin-image"><svg class="art" preserveAspectRatio="xMidYMid slice" viewBox="147 37 392 170" aria-hidden="true"><use href="#map" width="700" height="240"/></svg></div><div class="pin-bar"><i data-icon="move" title="拖动"></i>100%<span class="spacer"></span><i data-icon="ocr" title="识字"></i><i data-icon="more" title="更多"></i><i data-icon="close" title="关闭"></i></div></div></div>
+      </div>
+      <p class="note">选区外使用蓝灰遮罩，选区保留原色。框选钉住在松手后按原尺寸贴出。贴图保留直角，外沿用深蓝灰细线，四角加浅蓝高光。</p>
+    </section>
+    <section class="card flow" aria-labelledby="tool-icons"><h2 id="tool-icons">操作图标</h2><div class="icon-grid" id="catalog"></div></section>
+  </div>
+  <footer><a href="capin-inkscape-glass.svg">轻玻璃主图标 SVG</a> · <a href="capin-inkscape-small.svg">小尺寸图标 SVG</a></footer>
+</main>
+<script>
+  const icons = {
+    capture: '框选', window: '整窗', pin: '钉住', copy: '复制', ocr: '识字', translate: '翻译',
+    keys: '快捷键', edit: '标注', save: '保存', zoom: '放大', move: '拖动', opacity: '不透明度',
+    pass: '鼠标穿透', more: '更多', undo: '撤销', redo: '重做', min: '最小化',
+    max: '最大化', restore: '还原', close: '关闭'
+  };
+  const catalog = document.getElementById('catalog');
+  for (const [name, label] of Object.entries(icons)) {
+    const item = document.createElement('div');
+    const icon = document.createElement('i');
+    icon.dataset.icon = name;
+    item.append(icon, label);
+    catalog.append(item);
+  }
+  for (const icon of document.querySelectorAll('[data-icon]')) {
+    const name = icon.dataset.icon;
+    icon.innerHTML = `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#${name}"/></svg>`;
+  }
+</script>
+</html>

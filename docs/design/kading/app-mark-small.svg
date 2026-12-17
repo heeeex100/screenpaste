@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <title>Capin 小尺寸应用图标</title>
+  <rect x=".5" y=".5" width="15" height="15" rx="3.5" fill="#214474" stroke="#9fc8f2"/>
+  <path d="M9.2 1h3.3A2.5 2.5 0 0 1 15 3.5v9a2.5 2.5 0 0 1-2.5 2.5H7z" fill="#477cb1"/>
+  <g fill="none" stroke="#f3fbff" stroke-width="1.12" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m2.4 10.5 2-5 2 5m-3.2-1.7H5.7"/>
+    <path d="m11.2 5 .4 1M9 6.8h4.7m-1 .2c-.4 1.7-1.4 2.9-3.8 4m1-4.1c.5 1.8 1.6 3 3.8 4.1"/>
+  </g>
+</svg>

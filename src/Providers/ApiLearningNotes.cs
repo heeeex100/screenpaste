@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Dodo.Core;
 
@@ -25,9 +26,36 @@ public sealed class ApiLearningNotes(HttpClient client, TranslationProfile profi
 
     private static LearningNotes? Parse(string content)
     {
-        var notes = JsonSerializer.Deserialize<LearningNotes>(content, ChatCompletion.JsonOptions);
-        return notes is not null && !string.IsNullOrWhiteSpace(notes.Meaning) &&
-            !string.IsNullOrWhiteSpace(notes.Expressions) && !string.IsNullOrWhiteSpace(notes.Vocabulary)
-            ? notes : null;
+        ReadOnlySpan<byte> remaining = Encoding.UTF8.GetBytes(content);
+        while (remaining.IndexOf((byte)'{') is int start && start >= 0)
+        {
+            remaining = remaining[start..];
+            int consumed = 1;
+            try
+            {
+                var reader = new Utf8JsonReader(remaining);
+                if (JsonDocument.TryParseValue(ref reader, out var parsed))
+                {
+                    using var document = parsed;
+                    consumed = (int)reader.BytesConsumed;
+                    var notes = document.RootElement.Deserialize<LearningNotes>(ChatCompletion.JsonOptions);
+                    if (notes is not null)
+                    {
+                        var normalized = new LearningNotes(notes.Meaning?.Trim() ?? string.Empty,
+                            notes.Expressions?.Trim() ?? string.Empty, notes.Vocabulary?.Trim() ?? string.Empty);
+                        if (normalized.Meaning.Length > 0 || normalized.Expressions.Length > 0 ||
+                            normalized.Vocabulary.Length > 0)
+                            return normalized;
+                    }
+                }
+
+            }
+            catch (JsonException)
+            {
+                // Explanatory prose may have braces or example objects before the notes.
+            }
+            remaining = remaining[consumed..];
+        }
+        return null;
     }
 }

@@ -57,7 +57,7 @@ public sealed class VisionSettings
 
     public static Uri ValidateBaseUrl(string baseUrl) => TryGetBaseUri(baseUrl, out Uri address)
         ? address
-        : throw new InvalidOperationException("请填写 HTTPS 识图地址。本机回环可用 HTTP，地址不能含凭据、查询参数或片段。");
+        : throw new InvalidOperationException("请填 https:// 开头的识图地址。密钥不要写在地址里。");
 
     private static bool TryGetBaseUri(string baseUrl, out Uri address)
     {

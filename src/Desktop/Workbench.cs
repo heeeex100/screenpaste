@@ -6,42 +6,47 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Dodo.Core;
-using Dodo.Providers;
 
 namespace Dodo.Desktop;
 
-internal sealed class Workbench : ScrollViewer
+internal sealed class Workbench : UserControl
 {
     private readonly ITextRecognizer recognizer;
     private readonly ITranslator translator;
-    private readonly Func<string,string,CancellationToken,Task<LearningNotes>>? generateNotes;
     private readonly TextBox source = Editor("WorkbenchSource", false);
     private readonly TextBox target = Editor("WorkbenchTranslation", true);
     private readonly TextBlock status = DesktopStyle.Label("输入原文，或从桌面和剪贴板获取文字。", 13, DesktopStyle.Muted);
-    private readonly TextBlock notes = DesktopStyle.Label("", 14, DesktopStyle.Ink);
-    private readonly CheckBox automatic = new() { Content = "用翻译服务生成笔记（发送原文和译文）", IsChecked = true };
+    private readonly Button retryButton = DesktopStyle.Action("重试", "RetryWorkbench", quiet: true);
+    private readonly Button submit = DesktopStyle.Action("翻译原文", "SubmitSource", primary: true);
+    private readonly Button cancel = DesktopStyle.Action("取消", "CancelWorkbench", quiet: true);
+    private readonly Button copySource = DesktopStyle.Action("复制原文", "CopyWorkbenchSource", quiet: true);
+    private readonly Button copyTarget = DesktopStyle.Action("复制译文", "CopyWorkbenchResult", quiet: true);
     private CancellationTokenSource? active;
-    private Func<string,string,CancellationToken,Task<LearningNotes>>? boundNotes;
+    private Func<Task>? retry;
     private bool assigning;
-    internal event Action<string>? TranslationChanged;
 
-    internal Workbench(ITextRecognizer recognizer, ITranslator translator,
-        Func<string,string,CancellationToken,Task<LearningNotes>>? generateNotes,
-        Action reselect, Action<string> pin)
+    internal Workbench(ITextRecognizer recognizer, ITranslator translator, Action reselect)
     {
         this.recognizer = recognizer;
         this.translator = translator;
-        this.generateNotes = generateNotes;
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        var form = new StackPanel { Margin = new Thickness(20, 12, 20, 20) };
-        Content = form;
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new RowDefinition());
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Content = layout;
+        var form = new StackPanel { Margin = new Thickness(20, 12, 20, 0) };
+        layout.Children.Add(new ScrollViewer
+        {
+            Content = form,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false
+        });
         var scale = new Slider { Minimum = 0.8, Maximum = 1.5, Value = 1, Width = 100, TickFrequency = .1,
             IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(scale, "阅读缩放");
         scale.ValueChanged += (_, _) =>
         {
             source.FontSize = target.FontSize = 15 * scale.Value;
-            notes.FontSize = 14 * scale.Value;
         };
         var zoom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 0, 0, 8) };
@@ -52,29 +57,10 @@ internal sealed class Workbench : ScrollViewer
         zoom.Children.Add(scale);
         form.Children.Add(zoom);
 
-        var input = new StackPanel();
-        input.Children.Add(FieldHeading("原文"));
-        input.Children.Add(source);
-        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        input.Children.Add(actions);
-        Add(actions,"翻译原文","SubmitSource",async () => await SubmitAsync(source.Text), primary: true);
-        Add(actions,"复制原文","CopyWorkbenchSource",() => Copy(source.Text));
-        Add(actions,"取消并重选","ReselectWorkbench",reselect, quiet: true);
-        Add(actions,"取消","CancelWorkbench",Cancel, quiet: true);
-        status.Margin = new Thickness(0, 8, 0, 0);
-        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        input.Children.Add(status);
-
-        var output = new StackPanel();
-        output.Children.Add(FieldHeading("译文"));
-        output.Children.Add(target);
-        var outputs = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        output.Children.Add(outputs);
-        Add(outputs,"复制译文","CopyWorkbenchResult",() => Copy(target.Text));
-        Add(outputs,"悬浮译窗","FloatWorkbenchResult",ShowFloat);
-        Add(outputs,"钉住译文","PinWorkbenchResult",() => { if(target.Text.Length > 0) pin(target.Text); });
-        var inputCard = DesktopStyle.Card(input);
-        var outputCard = DesktopStyle.Card(output);
+        var inputCard = EditorCard("原文", source, copySource);
+        var outputCard = EditorCard("译文", target, copyTarget);
+        copySource.Click += (_, _) => Copy(source.Text);
+        copyTarget.Click += (_, _) => Copy(target.Text);
         var editors = new Grid();
         editors.ColumnDefinitions.Add(new ColumnDefinition());
         editors.ColumnDefinitions.Add(new ColumnDefinition());
@@ -87,37 +73,90 @@ internal sealed class Workbench : ScrollViewer
             bool wide = change.NewSize.Width >= 720;
             editors.ColumnDefinitions[1].Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
             Grid.SetRow(outputCard, wide ? 0 : 1);
+            source.Height = target.Height = wide ? 320 : 168;
+            inputCard.Margin = wide ? new Thickness(0, 0, 6, 0) : new Thickness(0);
             Grid.SetColumn(outputCard, wide ? 1 : 0);
-            outputCard.Margin = wide ? new Thickness(12, 0, 0, 0) : new Thickness(0, 12, 0, 0);
+            outputCard.Margin = wide ? new Thickness(6, 0, 0, 0) : new Thickness(0, 12, 0, 0);
         };
         Grid.SetRow(outputCard, 1);
         form.Children.Add(editors);
 
-        var study = new StackPanel();
-        study.Children.Add(FieldHeading("学习笔记"));
-        automatic.Foreground = DesktopStyle.Ink;
-        study.Children.Add(automatic);
-        var studyActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        Add(studyActions,"生成 / 重试笔记","GenerateNotes",async () => await NotesOnlyAsync());
-        study.Children.Add(studyActions);
-        study.Children.Add(notes);
-        var studyCard = DesktopStyle.Card(study);
-        studyCard.Margin = new Thickness(0, 12, 0, 0);
-        form.Children.Add(studyCard);
-        source.TextChanged += (_,_) => { if (!assigning) { Cancel(); ResetResult(); status.Text="原文已编辑。"; } };
+        var footer = new StackPanel { Margin = new Thickness(20, 8, 20, 8) };
+        Grid.SetRow(footer, 1);
+        layout.Children.Add(footer);
+        var actions = new WrapPanel();
+        submit.Margin = cancel.Margin = retryButton.Margin = new Thickness(0, 4, 8, 0);
+        submit.ToolTip = "翻译原文（Ctrl+Enter）";
+        submit.Click += async (_, _) => await SubmitAsync(source.Text);
+        actions.Children.Add(submit);
+        Add(actions, "重新框选", "ReselectWorkbench", reselect, quiet: true);
+        cancel.Click += (_, _) => Cancel();
+        actions.Children.Add(cancel);
+        retryButton.Click += async (_, _) =>
+        {
+            if (retry is { } run) await run();
+        };
+        actions.Children.Add(retryButton);
+        footer.Children.Add(actions);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var feedback = new ScrollViewer
+        {
+            Content = status,
+            Margin = new Thickness(0, 8, 0, 0),
+            MaxHeight = 56,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = true,
+            IsTabStop = false
+        };
+        AutomationProperties.SetName(feedback, "工作台状态");
+        feedback.ScrollChanged += (_, _) => feedback.IsTabStop = feedback.ScrollableHeight > 0;
+        footer.Children.Add(feedback);
+
+        source.TextChanged += (_, _) =>
+        {
+            if (!assigning)
+            {
+                Cancel();
+                ResetResult();
+                status.Text = string.IsNullOrWhiteSpace(source.Text) ? "输入原文，或从桌面和剪贴板获取文字。" : "原文已编辑。";
+            }
+            UpdateCommands();
+        };
+        target.TextChanged += (_, _) => UpdateCommands();
+        UpdateCommands();
         source.PreviewKeyDown += async (_,e) => {
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
-            { e.Handled = true; if (!e.IsRepeat) await SubmitAsync(source.Text); }
+            { e.Handled = true; if (!e.IsRepeat && submit.IsEnabled) await SubmitAsync(source.Text); }
         };
     }
 
-    private static TextBlock FieldHeading(string title)
+    internal void FocusSource() => source.Focus();
+
+    private static Border EditorCard(string title, TextBox editor, Button copy)
     {
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(copy, Dock.Right);
+        header.Children.Add(copy);
         var heading = DesktopStyle.Heading(title);
-        heading.Margin = new Thickness(0, 0, 0, 8);
-        return heading;
+        heading.VerticalAlignment = VerticalAlignment.Center;
+        header.Children.Add(heading);
+        AutomationProperties.SetLabeledBy(editor, heading);
+
+        var panel = new DockPanel();
+        DockPanel.SetDock(header, Dock.Top);
+        panel.Children.Add(header);
+        panel.Children.Add(editor);
+        return DesktopStyle.Card(panel);
     }
 
+    private void UpdateCommands()
+    {
+        submit.IsEnabled = copySource.IsEnabled = !string.IsNullOrWhiteSpace(source.Text);
+        copyTarget.IsEnabled = !string.IsNullOrWhiteSpace(target.Text);
+        cancel.Visibility = active is not null ? Visibility.Visible : Visibility.Collapsed;
+        retryButton.Visibility = retry is not null ? Visibility.Visible : Visibility.Collapsed;
+    }
     internal static void Add(Panel panel,string title,string id,Action action, bool primary = false, bool quiet = false)
     {
         var button = DesktopStyle.Action(title, id, primary, quiet);
@@ -128,9 +167,9 @@ internal sealed class Workbench : ScrollViewer
     private static TextBox Editor(string id,bool readOnly)
     {
         var box = new TextBox { AcceptsReturn=true, IsReadOnly=readOnly, TextWrapping=TextWrapping.Wrap,
-            MaxHeight=220, VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+            VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
         DesktopStyle.Field(box);
-        box.MinHeight = 100;
+        box.Height = 168;
         box.FontSize = 15;
         AutomationProperties.SetAutomationId(box,id);
         return box;
@@ -138,21 +177,48 @@ internal sealed class Workbench : ScrollViewer
 
     internal void Message(string message) => status.Text=message;
     internal void OpenDraft(string text) { Cancel(); ResetResult(); SetSource(text); status.Text="可编辑后翻译。"; }
-    internal void Cancel() { var old=active; active=null; old?.Cancel(); status.Text="已取消。"; }
-    private void ResetResult() {target.Clear(); notes.Text=""; boundNotes=null; TranslationChanged?.Invoke("");}
+    internal void Cancel()
+    {
+        var old = active;
+        active = null;
+        old?.Cancel();
+        retry = null;
+        if (old is not null) status.Text = "已取消。";
+        UpdateCommands();
+    }
+    private void ResetResult() => target.Clear();
     private void SetSource(string value) { assigning=true; try {source.Text=value;} finally {assigning=false;} }
     private void Copy(string value)
     {
-        if (string.IsNullOrEmpty(value)) return;
-        try { Clipboard.SetText(value); status.Text="已复制。"; }
-        catch (System.Runtime.InteropServices.ExternalException) { status.Text="剪贴板被占用，请重新复制。"; }
+        if (string.IsNullOrEmpty(value))
+        {
+            status.Text = "没有可复制的文字。";
+            return;
+        }
+        try
+        {
+            Clipboard.SetText(value);
+            status.Text = "已复制。";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            status.Text = "剪贴板被占用，请重新复制。";
+        }
     }
 
-    internal async Task SubmitAsync(string text,PixelImage? image=null,bool recognizeOnly=false)
+    internal Task SubmitAsync(string text, PixelImage? image = null, bool recognizeOnly = false)
+        => ProcessAsync(text, image, recognizeOnly, copyRecognition: recognizeOnly);
+
+    internal Task RecognizeSelectionAsync(PixelImage image)
+        => ProcessAsync("", image, recognizeOnly: true, copyRecognition: false);
+
+    private async Task ProcessAsync(string text, PixelImage? image, bool recognizeOnly, bool copyRecognition)
     {
         Cancel(); ResetResult(); SetSource(text);
         using var request = new CancellationTokenSource();
         active=request;
+        UpdateCommands();
+        var pendingImage = image;
         try
         {
             if (image is not null)
@@ -161,64 +227,41 @@ internal sealed class Workbench : ScrollViewer
                 text=await recognizer.RecognizeAsync(image,request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 SetSource(text);
+                pendingImage = null;
             }
             if (string.IsNullOrWhiteSpace(text)) {status.Text="没有可处理的文字。";return;}
-            if (recognizeOnly) { Copy(text); return; }
-            status.Text="正在翻译…";
-            ITranslator current=translator;
-            boundNotes=generateNotes;
-            if(translator is ConfiguredTranslator configured) {
-                var job=configured.Bind(Guid.NewGuid());
-                current=job.Translation;
-                boundNotes=job.Notes.GenerateAsync;
+            if (recognizeOnly)
+            {
+                if (copyRecognition) Copy(text);
+                else status.Text = "识别完成，可编辑或复制原文。";
+                return;
             }
-            var result=await current.TranslateAsync(text,request.Token);
+            status.Text="正在翻译…";
+            var result = await translator.TranslateAsync(text, request.Token);
             request.Token.ThrowIfCancellationRequested();
-            target.Text=result; TranslationChanged?.Invoke(result); status.Text="翻译完成。";
-            if (automatic.IsChecked == true) await NotesAsync(text,result,request);
+            target.Text = result;
+            status.Text = "翻译完成。";
         }
         catch(OperationCanceledException) when(request.IsCancellationRequested) {}
-        catch(Exception e) { if(active == request) status.Text=Error(e); }
-        finally {if(active==request) active=null;}
+        catch (Exception error)
+        {
+            if (active == request)
+            {
+                status.Text = Error(error);
+                retry = () => ProcessAsync(text, pendingImage, recognizeOnly, copyRecognition);
+                UpdateCommands();
+            }
+        }
+        finally
+        {
+            if (active == request)
+            {
+                active = null;
+                UpdateCommands();
+            }
+        }
     }
 
-    private async Task NotesOnlyAsync()
-    {
-        if (target.Text.Length==0) return;
-        Cancel();
-        using var request=new CancellationTokenSource(); active=request;
-        try {await NotesAsync(source.Text,target.Text,request);}
-        finally {if(active==request) active=null;}
-    }
-    private async Task NotesAsync(string original,string translation,CancellationTokenSource request)
-    {
-        var generate=boundNotes;
-        if(generate is null) return;
-        status.Text="译文已就绪，正在生成笔记…";
-        try
-        {
-            var data=await generate(original,translation,request.Token);
-            request.Token.ThrowIfCancellationRequested();
-            notes.Text=$"句意\n{data.Meaning}\n\n表达要点\n{data.Expressions}\n\n重点词汇\n{data.Vocabulary}";
-            status.Text="学习笔记已就绪。";
-        }
-        catch(Exception e) {if(active==request) status.Text="笔记生成失败，可重试。"+Error(e);}
-    }
     private static string Error(Exception error) => error is InvalidOperationException or TimeoutException
         ? error.Message : "操作失败，请检查设置后重试。";
-
-    private Window? floating;
-    private void ShowFloat()
-    {
-        if(floating is not null) { floating.Activate(); return; }
-        var view=Editor("FloatingTranslation",true);
-        view.Text=target.Text; view.MaxHeight=double.PositiveInfinity;
-        floating=new Window { Title="多多翻译 · 悬浮译文", Width=380, Height=190, Topmost=true,
-            Owner=Window.GetWindow(this), Content=DesktopStyle.Card(view) };
-        DesktopStyle.Dialog(floating);
-        void Update(string value) => view.Text=value;
-        TranslationChanged+=Update;
-        floating.Closed+=(_,_)=>{TranslationChanged-=Update;floating=null;};
-        floating.Show();
-    }
 }

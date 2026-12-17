@@ -1,0 +1,436 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   width="880"
+   height="640"
+   viewBox="0 0 880 640"
+   font-family="Microsoft YaHei UI, Segoe UI, sans-serif"
+   version="1.1"
+   id="svg26"
+   sodipodi:docname="workbench-layout.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview26"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1" />
+  <title
+     id="title1">Capin 翻译工作台 · 原尺寸设计</title>
+  <defs
+     id="defs8">
+    <linearGradient
+       id="surface"
+       x2="1"
+       y2="1">
+      <stop
+         stop-color="#2b4664"
+         id="stop1" />
+      <stop
+         offset="1"
+         stop-color="#1b2e47"
+         id="stop2" />
+    </linearGradient>
+    <linearGradient
+       id="card"
+       x2=".8"
+       y2="1">
+      <stop
+         stop-color="#304e6c"
+         id="stop3" />
+      <stop
+         offset="1"
+         stop-color="#20364f"
+         id="stop4" />
+    </linearGradient>
+    <linearGradient
+       id="editor"
+       x2="0"
+       y2="1">
+      <stop
+         stop-color="#20293c"
+         id="stop5" />
+      <stop
+         offset="1"
+         stop-color="#151c2b"
+         id="stop6" />
+    </linearGradient>
+    <linearGradient
+       id="ice"
+       x2=".8"
+       y2="1">
+      <stop
+         stop-color="#e4f3ff"
+         id="stop7" />
+      <stop
+         offset="1"
+         stop-color="#a9d4ff"
+         id="stop8" />
+    </linearGradient>
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#card"
+       id="linearGradient26"
+       x2="764.29489"
+       y2="538.80859"
+       gradientTransform="scale(1.0099505,0.99014754)"
+       x1="441.11073"
+       y1="134.82839"
+       gradientUnits="userSpaceOnUse" />
+    <linearGradient
+       inkscape:collect="always"
+       xlink:href="#editor"
+       id="linearGradient27"
+       x2="428.47793"
+       y2="556.43182"
+       gradientTransform="scale(1.0794022,0.92643876)"
+       x1="428.47793"
+       y1="209.94372"
+       gradientUnits="userSpaceOnUse" />
+  </defs>
+  <g
+     inkscape:groupmode="layer"
+     inkscape:label="窗口 · 原生标题栏"
+     id="g9">
+    <rect
+       x="0"
+       y="0"
+       width="880"
+       height="640"
+       rx="0"
+       fill="url(#surface)"
+       stroke="none"
+       stroke-opacity="1"
+       id="rect8" />
+    <rect
+       x="0"
+       y="0"
+       width="880"
+       height="32"
+       rx="0"
+       fill="#233952"
+       stroke="none"
+       stroke-opacity="1"
+       id="rect9" />
+    <image
+       x="15"
+       y="8"
+       width="16"
+       height="16"
+       href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAGXRFWHRTb2Z0d2FyZQB3d3cuaW5rc2NhcGUub3Jnm+48GgAAAYBJREFUOI3Fk09IlFEUxX/38Zo/fbUMA6F2Lb6BWlik4EYo3ZS4cQpqEbVwEwgyrSIIopXYrqBNBLkSQVA3McIEIv2ZgmAYBkahQRD6gxgzY+P3Be+2CIfR+RLFRWd3Du+ecy68K6rKYWAONQ1YgJMD9zyP4JpTTuwrVeX7polNfX09vikd/RnP0/CDgn+QZEWLDYlftJ4L0yr4Tx+O0NvlsxX85tKtB9TqjT0NBEklNRi2Dk4J0Nvlc+7q6EFKgMppawyiCvefTALQc/4st28MRb5/MTnD20+FJjcGsdtkPpcHoLT8hem5LILs3pnSSqXN1O4WqtU6nwtlpGV+42eNIAwjW7UZXO7r5u6d6zu0N0sfmXj2qsmv9F1oNrbOoa1p2dy7yAateDx2k/lcHudQa2C19TM7Vb79WG+revxYkoWXj0jEj7CYL/4VDRXp6M94SQ3eC5KKXPKfkEKQaHSLqtI5OHI0thVPg5wxyJ734VAHWg4TwdTa7PNf8t+v8Q/wBYr3DhuDKwAAAABJRU5ErkJggg=="
+       id="image9" />
+    <text
+       x="39"
+       y="21"
+       fill="#f4f7fc"
+       font-size="12"
+       font-weight="400"
+       text-anchor="start"
+       id="text9">Capin</text>
+    <path
+       d="M733 16h9m32-4h8v8h-8zm44 0 8 8m0-8-8 8"
+       stroke="#edf5ff"
+       fill="none"
+       stroke-width="1"
+       id="path9" />
+  </g>
+  <g
+     inkscape:groupmode="layer"
+     inkscape:label="导航 · 返回、输入来源与设置"
+     id="g16">
+    <g
+       id="nav-home">
+      <rect
+         x="20"
+         y="42"
+         width="68"
+         height="34"
+         rx="8"
+         fill="none"
+         stroke="none"
+         stroke-opacity="0.55"
+         id="rect10" />
+      <text
+         x="54.0"
+         y="64"
+         fill="#e6f1ff"
+         font-size="13"
+         font-weight="600"
+         text-anchor="middle"
+         id="text10">返回</text>
+    </g>
+    <g
+       id="nav-import"
+       transform="translate(0,-3)">
+      <rect
+         x="89"
+         y="45"
+         width="91"
+         height="34"
+         rx="8"
+         fill="none"
+         stroke="none"
+         stroke-opacity="0.55"
+         id="rect11" />
+      <text
+         x="134.5"
+         y="67"
+         fill="#e6f1ff"
+         font-size="13px"
+         font-weight="600"
+         text-anchor="middle"
+         id="text11">框选翻译</text>
+      <rect
+         x="179"
+         y="45"
+         width="106"
+         height="34"
+         rx="8"
+         fill="none"
+         stroke="none"
+         stroke-opacity="0.55"
+         id="rect12" />
+    </g>
+    <g
+       id="nav-settings"
+       transform="translate(0,-2)">
+      <rect
+         x="606"
+         y="44"
+         width="88"
+         height="34"
+         rx="8"
+         fill="none"
+         stroke="none"
+         stroke-opacity="0.55"
+         id="rect13" />
+      <text
+         x="650"
+         y="66"
+         fill="#e6f1ff"
+         font-size="13px"
+         font-weight="600"
+         text-anchor="middle"
+         id="text13">翻译设置</text>
+      <rect
+         x="697"
+         y="44"
+         width="82"
+         height="34"
+         rx="8"
+         fill="none"
+         stroke="none"
+         stroke-opacity="0.55"
+         id="rect14" />
+      <text
+         x="738"
+         y="66"
+         fill="#e6f1ff"
+         font-size="13px"
+         font-weight="600"
+         text-anchor="middle"
+         id="text14">OCR 语言</text>
+      <rect
+         x="790"
+         y="44"
+         width="62"
+         height="34"
+         rx="8"
+         fill="none"
+         stroke="none"
+         stroke-opacity="0.55"
+         id="rect15" />
+      <text
+         x="821"
+         y="66"
+         fill="#e6f1ff"
+         font-size="13px"
+         font-weight="600"
+         text-anchor="middle"
+         id="text15">更多</text>
+    </g>
+    <text
+       x="693"
+       y="114"
+       fill="#bcc9dc"
+       font-size="12"
+       font-weight="400"
+       text-anchor="start"
+       id="text16">阅读缩放</text>
+    <path
+       d="M749 110h102"
+       stroke="#93a8bd"
+       stroke-width="2"
+       id="path16" />
+    <circle
+       cx="783"
+       cy="110"
+       r="5"
+       fill="#d9efff"
+       id="circle16" />
+  </g>
+  <g
+     inkscape:groupmode="layer"
+     inkscape:label="原文与译文 · 等宽、等高"
+     id="g23">
+    <g
+       id="panel-source">
+      <rect
+         x="27"
+         y="134"
+         width="407"
+         height="399"
+         rx="14"
+         fill="url(#card)"
+         stroke="#7190ae"
+         stroke-opacity="0.68"
+         id="rect16" />
+      <text
+         x="43"
+         y="174"
+         fill="#f4f7fc"
+         font-size="17"
+         font-weight="600"
+         text-anchor="start"
+         id="text17">原文</text>
+      <text
+         x="404"
+         y="174"
+         fill="#dbeafe"
+         font-size="13"
+         font-weight="600"
+         text-anchor="end"
+         id="text18">复制原文</text>
+      <rect
+         x="44"
+         y="195"
+         width="373"
+         height="320"
+         rx="9"
+         fill="url(#editor)"
+         stroke="#536781"
+         stroke-opacity="1"
+         id="rect18" />
+      <text
+         x="56"
+         y="223"
+         fill="#f4f7fc"
+         font-size="15"
+         font-weight="400"
+         text-anchor="start"
+         id="text19">Release notes</text>
+      <text
+         x="56"
+         y="244"
+         fill="#f4f7fc"
+         font-size="15"
+         font-weight="400"
+         text-anchor="start"
+         id="text20">Pinned images now show the current zoom.</text>
+      <text
+         x="56"
+         y="264"
+         fill="#f4f7fc"
+         font-size="15"
+         font-weight="400"
+         text-anchor="start"
+         id="text21">Click the percentage to return to actual size.</text>
+    </g>
+    <g
+       id="panel-target">
+      <rect
+         x="446"
+         y="134"
+         width="407"
+         height="399"
+         rx="14"
+         fill="url(#card)"
+         stroke="#7190ae"
+         stroke-opacity="0.68"
+         id="rect21"
+         style="fill:url(#linearGradient26)" />
+      <text
+         x="462"
+         y="174"
+         fill="#f4f7fc"
+         font-size="17px"
+         font-weight="600"
+         text-anchor="start"
+         id="text22">译文</text>
+      <text
+         x="823"
+         y="174"
+         fill="#7e92aa"
+         font-size="13px"
+         font-weight="600"
+         text-anchor="end"
+         id="text23">复制译文</text>
+      <rect
+         x="463"
+         y="195"
+         width="373"
+         height="320"
+         rx="9"
+         fill="url(#editor)"
+         stroke="#536781"
+         stroke-opacity="1"
+         id="rect23"
+         style="fill:url(#linearGradient27)" />
+    </g>
+  </g>
+  <g
+     inkscape:groupmode="layer"
+     inkscape:label="动作 · 处理与阅读缩放"
+     id="g26">
+    <rect
+       x="27"
+       y="565"
+       width="82"
+       height="34"
+       rx="8"
+       fill="url(#ice)"
+       stroke="#87a8c5"
+       stroke-opacity="0.55"
+       id="rect24" />
+    <text
+       x="68.0"
+       y="587"
+       fill="#17416d"
+       font-size="13"
+       font-weight="600"
+       text-anchor="middle"
+       id="text24">翻译原文</text>
+    <rect
+       x="114"
+       y="565"
+       width="84"
+       height="34"
+       rx="8"
+       fill="none"
+       stroke="none"
+       stroke-opacity="0.55"
+       id="rect25" />
+    <text
+       x="156.0"
+       y="587"
+       fill="#e6f1ff"
+       font-size="13"
+       font-weight="600"
+       text-anchor="middle"
+       id="text25">重新框选</text>
+    <text
+       x="27"
+       y="610"
+       fill="#bcc9dc"
+       font-size="13"
+       font-weight="400"
+       text-anchor="start"
+       id="text26">原文已编辑。</text>
+  </g>
+</svg>

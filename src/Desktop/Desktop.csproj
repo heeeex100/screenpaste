@@ -7,10 +7,15 @@
     <!-- WPF owns process DPI awareness through app.manifest; WinForms supplies only the tray UI. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/Capin.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
-    <AssemblyName>Dodo.Desktop</AssemblyName>
+    <AssemblyName>Capin</AssemblyName>
+    <Product>Capin</Product>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="ZXing.NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <EmbeddedResource Include="Assets/Capin.ico" LogicalName="Capin.ico" />
     <ProjectReference Include="../Core/Core.csproj" />
     <ProjectReference Include="../Windows/Windows.csproj" />
     <ProjectReference Include="../Providers/Providers.csproj" />

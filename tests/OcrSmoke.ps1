@@ -18,7 +18,7 @@ function Open-OcrPin($pattern) {
     Check-Point $p1 'DesktopCaptureWindow'
     Check-Point $p2 'DesktopCaptureWindow'
     Drag-Between $p1 $p2
-    Press-Button $overlay 'DesktopCaptureConfirmButton'
+    if ($RegionPinBehavior -ne 'Release') { Press-Button $overlay 'DesktopCaptureConfirmButton' }
     Wait-For 'OCR pin opened' { Window-ById 'PinWindow' }
 }
 function Write-Marker {
@@ -29,15 +29,28 @@ function Get-OriginalText($pin) {
     if (!$field -or $field.Current.IsOffscreen) { return '' }
     $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
 }
+function Open-OcrOriginal($pin) {
+    if ($LegacyPinGrip) {
+        Press-Button $pin 'RecognizePinButton'
+        return
+    }
+
+    Press-Button $pin 'PinOptionsButton'
+    $condition = [Windows.Automation.AndCondition]::new(
+        [Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, [int]$app.Id),
+        [Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty, 'PinViewRecognizedText'))
+    $item = Wait-For 'view original OCR menu item' { $desktop.FindFirst($desc, $condition) }
+    $item.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
 $testClipboard = [OcrTestClipboard]::new($targetHwnd, $app.Id)
 $recognitionFailure = $null
 try {
     $textPin = Open-OcrPin 1
     Write-Marker
-    Press-Button $textPin 'RecognizePinButton'
+    Open-OcrOriginal $textPin
     $null = Wait-For 'recognition to finish' {
         $status = (By-Id $textPin 'PinnedRecognitionStatus').Current.Name
-        $status -and $status -ne '正在识别…' -and (By-Id $textPin 'RecognizePinButton').Current.IsEnabled
+        $status -and $status -ne '正在识别…'
     }
     $recognized = Get-OriginalText $textPin
     if (($recognized -replace "`r`n","`n") -cne $expected) {
@@ -50,21 +63,25 @@ try {
             $recognitionFailure += ' Synthetic target transcription: ' + ($recognized -replace '[\r\n]+',' / ')
         }
     }
-    $null = Wait-For 'automatic OCR clipboard copy' { [Windows.Forms.Clipboard]::GetText() -ceq $recognized }
-    Write-Marker
+    if ($LegacyPinGrip) {
+        $null = Wait-For 'automatic OCR clipboard copy' { [Windows.Forms.Clipboard]::GetText() -ceq $recognized }
+        Write-Marker
+    } elseif ([Windows.Forms.Clipboard]::GetText() -cne $marker) {
+        throw 'Viewing recognized text unexpectedly wrote to the clipboard'
+    }
     Press-Button $textPin 'CopyRecognizedTextButton'
     $null = Wait-For 'manual OCR clipboard copy' { [Windows.Forms.Clipboard]::GetText() -ceq $recognized }
     if (!$recognitionFailure) { Save-Evidence $textPin 'recognized-target.png' }
     Press-Button $textPin 'ClosePinButton'
     $null = Wait-For 'OCR text pin closed' { !(Window-ById 'PinWindow') }
-    Write-Output 'Verified automatic and manual clipboard copies against recognized text'
+    Write-Output 'Verified clipboard behavior for viewing and explicitly copying recognized text'
     $blankPin = Open-OcrPin 2
     Write-Marker
-    Press-Button $blankPin 'RecognizePinButton'
+    Open-OcrOriginal $blankPin
     Expect-Text $blankPin 'PinnedRecognitionStatus' '未识别到文字。'
     if ([Windows.Forms.Clipboard]::GetText() -cne $marker) { throw 'Empty recognition replaced the marker' }
-    if ((Get-OriginalText $blankPin) -or !(By-Id $blankPin 'RecognizePinButton').Current.IsEnabled) {
-        throw 'Blank result was not empty or retry was unavailable'
+    if (Get-OriginalText $blankPin) {
+        throw 'Blank recognition returned nonempty text'
     }
     $copy = By-Id $blankPin 'CopyRecognizedTextButton'
     if ($copy -and !$copy.Current.IsOffscreen -and $copy.Current.IsEnabled) { throw 'Blank pin offers copy' }

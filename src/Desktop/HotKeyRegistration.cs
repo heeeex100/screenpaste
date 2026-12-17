@@ -7,7 +7,18 @@ using System.Windows.Interop;
 
 namespace Dodo.Desktop;
 
-internal enum HotKeyCommand { CaptureTranslate, TranslateClipboard, CaptureImage, PinClipboard }
+internal enum HotKeyCommand
+{
+    CaptureTranslate = 0,
+    CaptureImage = 2,
+    PinClipboard = 3,
+    PinRegion = 4,
+    PinWindow = 5,
+    TogglePins = 6,
+    ReopenLast = 7
+}
+
+internal sealed record HotKeyApplyError(HotKeyCommand? Command, string Message, int? NativeError = null);
 
 internal readonly record struct HotKeyGesture(ModifierKeys Modifiers, Key Key)
 {
@@ -30,6 +41,7 @@ internal readonly record struct HotKeyGesture(ModifierKeys Modifiers, Key Key)
 
 internal sealed class HotKeyRegistration : IDisposable
 {
+    private const int HotKeyAlreadyRegistered = 1409;
     private readonly HwndSource source = new(new HwndSourceParameters("DodoHotKeys") { ParentWindow = new IntPtr(-3) });
     private readonly Dictionary<HotKeyGesture, int> registered = new();
     private Dictionary<HotKeyGesture, HotKeyCommand> routes = new();
@@ -42,28 +54,39 @@ internal sealed class HotKeyRegistration : IDisposable
         source.AddHook(HandleMessage);
     }
 
-    public string? Load(IReadOnlyDictionary<HotKeyCommand, HotKeyGesture?> settings)
+    public bool IsActive(HotKeyCommand command, HotKeyGesture gesture) =>
+        routes.TryGetValue(gesture, out var active) && active == command;
+
+    public string? Load(IReadOnlyDictionary<HotKeyCommand, HotKeyGesture?> settings, out string? failureSignature)
     {
         var unavailable = new List<string>();
+        var failures = new List<string>();
         foreach (var (command, gesture) in Enumerate(settings))
         {
-            if (Register(gesture, out _))
+            if (Register(gesture, out int error))
                 routes.Add(gesture, command);
             else
-                unavailable.Add(gesture.ToString());
+            {
+                unavailable.Add(error == HotKeyAlreadyRegistered
+                    ? $"{gesture} 已被占用（Windows 错误 {error}）"
+                    : $"{gesture}（Windows 错误 {error}）");
+                failures.Add(FormattableString.Invariant($"{(int)gesture.Modifiers}:{(int)gesture.Key}:{error}"));
+            }
         }
+        failures.Sort(StringComparer.Ordinal);
+        failureSignature = failures.Count == 0 ? null : string.Join(",", failures);
         return unavailable.Count == 0 ? null : $"无法注册以下快捷键：{string.Join("、", unavailable)}。请在快捷键设置中更换。";
     }
 
-    public string? Apply(IReadOnlyDictionary<HotKeyCommand, HotKeyGesture?> settings, Action persist)
+    public HotKeyApplyError? Apply(IReadOnlyDictionary<HotKeyCommand, HotKeyGesture?> settings, Action persist)
     {
         var requested = new Dictionary<HotKeyGesture, HotKeyCommand>();
         foreach (var (command, gesture) in Enumerate(settings))
         {
             if (!gesture.IsValid)
-                return $"不支持快捷键 {gesture}。";
+                return new(command, $"不支持快捷键 {gesture}。");
             if (!requested.TryAdd(gesture, command))
-                return $"快捷键 {gesture} 已分配给另一项操作。";
+                return new(command, $"快捷键 {gesture} 已分配给另一项操作。");
         }
 
         // Retain every prior binding until the new settings have been registered and saved.
@@ -75,9 +98,18 @@ internal sealed class HotKeyRegistration : IDisposable
             foreach (var gesture in requested.Keys.Where(gesture => !registered.ContainsKey(gesture)))
             {
                 if (!Register(gesture, out int error))
-                    return error == 1409
-                        ? $"快捷键 {gesture} 已被占用，原快捷键仍然有效。"
-                        : $"无法注册快捷键 {gesture}（Windows 错误 {error}），原快捷键仍然有效。";
+                {
+                    var command = requested[gesture];
+                    var previous = routes.Where(route => route.Value == command)
+                        .Select(route => (HotKeyGesture?)route.Key).FirstOrDefault();
+                    string reason = error == HotKeyAlreadyRegistered
+                        ? $"快捷键 {gesture} 已被占用。"
+                        : $"无法注册快捷键 {gesture}（Windows 错误 {error}）。";
+                    string availability = previous is HotKeyGesture active
+                        ? $" {active} 仍可用于此操作。"
+                        : " 此操作当前没有可用的全局快捷键。";
+                    return new(command, reason + availability, error);
+                }
                 added.Add(gesture);
             }
 

@@ -12,11 +12,152 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.SequenceEqual(new[] { "--translation-ui" }))
+        if (args is ["--scroll-qr"]) { TranslationWindowCases.RunScrollQr(); return; }
+        if (args is ["--region-levels", var hwnd, var left, var top, var right, var bottom, var px, var py])
         {
-            TranslationWindowCases.Run();
+            var area = new PixelRect(int.Parse(left), int.Parse(top), int.Parse(right) - int.Parse(left),
+                int.Parse(bottom) - int.Parse(top));
+            var target = new DesktopWindowTarget(new IntPtr(long.Parse(hwnd)), area, int.Parse(px), int.Parse(py));
+            var levels = Task.Run(() => DesktopCapture.FindWindowRegions(target)).GetAwaiter().GetResult();
+            Console.WriteLine("LEVELS " + string.Join(" > ", levels.Select(r => $"{r.X},{r.Y},{r.Width},{r.Height}")));
+            Check(levels.Length > 0, "No region found");
             return;
         }
+        if (args is ["--frost-ui"])
+        {
+            TranslationWindowCases.RunFrostUi();
+            return;
+        }
+        if (args.Length == 0)
+        {
+            var pixels = new byte[240 * 180 * 4];
+            var window = new PixelRect(-240, 20, 240, 180);
+            MonitorFrame Frame() => new(-240, 20, new PixelImage(240, 180, pixels));
+            Check(VisualRegion.FindCard(Frame(), window, -100, 80) is null, "plain canvas");
+            for (int y = 30; y < 120; y++)
+                for (int x = 40; x < 200; x++)
+                    pixels[(y * 240 + x) * 4] = 72;
+            Check(VisualRegion.FindCard(Frame(), window, -100, 80) == new PixelRect(-200, 50, 160, 90),
+                "drawn card on secondary monitor");
+            Check(VisualRegion.FindCard(Frame(), window, -220, 80) is null, "outside card");
+            Check(VisualRegion.FindCard(Frame(), window with { Width = 170 }, -100, 80) is null, "open edge");
+            Console.WriteLine("PASS drawn card, empty canvas and clipped edge");
+        }
+        if (args is ["--ocr-banner", var path])
+        {
+            WindowsOcrLayoutCases.RunBanner(path);
+            return;
+        }
+        if (args.SequenceEqual(new[] { "--hotkey-settings" }))
+        {
+            HotKeyCases.Run();
+            return;
+        }
+        if (args is ["--hotkey-notice", var settingsPath])
+        {
+            HotKeyCases.RunNotice(settingsPath);
+            return;
+        }
+        if (args is ["--folder-pin", var pinScreenshot, ..])
+        {
+            TranslationWindowCases.RunFolderPin(pinScreenshot, baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--folder-ocr-control"])
+        {
+            WindowsOcrLayoutCases.RunFolderControl();
+            return;
+        }
+        if (args is ["--folder-icon-pin", var iconPinScreenshot])
+        {
+            TranslationWindowCases.RunFolderIconPin(iconPinScreenshot);
+            return;
+        }
+        if (args is ["--folder-icon-ocr", var iconScreenshot, ..])
+        {
+            WindowsOcrLayoutCases.RunFolderIconOcr(iconScreenshot, baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--folder-ocr-scale", var scaledScreenshot, ..])
+        {
+            WindowsOcrLayoutCases.RunFolderScale(scaledScreenshot, baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--mixed-short-ocr", ..])
+        {
+            WindowsOcrLayoutCases.RunMixedShortLabels(baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--folder-ocr", var screenshot, ..])
+        {
+            WindowsOcrLayoutCases.RunFolderScreenshot(screenshot, baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--short-pin", ..])
+        {
+            TranslationWindowCases.RunShortPin(baseline: args.Contains("--baseline"),
+                systemClipboard: args.Contains("--system-clipboard"));
+            return;
+        }
+        if (args is ["--short-ocr", ..])
+        {
+            WindowsOcrLayoutCases.RunShortText(baseline: args.Contains("--baseline"),
+                automatic: args.Contains("--automatic"));
+            return;
+        }
+        if (args.SequenceEqual(new[] { "--ocr-layout" }))
+        {
+            WindowsOcrLayoutCases.Run();
+            return;
+        }
+        if (args.SequenceEqual(new[] { "--translation-ui" }) ||
+            args.SequenceEqual(new[] { "--translation-ui", "--no-physical-input" }))
+        {
+            TranslationWindowCases.Run(physicalInput: args.Length == 1);
+            return;
+        }
+        if (args.SequenceEqual(new[] { "--pin-presentation" }))
+        {
+            TranslationWindowCases.RunPinPresentation();
+            return;
+        }
+        if (args is ["--pin-short-edge", ..])
+        {
+            TranslationWindowCases.RunPinShortEdge(baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--pin-first-selection", ..])
+        {
+            TranslationWindowCases.RunFirstPinSelection(baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--pin-selection-viewport", ..])
+        {
+            TranslationWindowCases.RunPinViewportSelection(baseline: args.Contains("--baseline"));
+            return;
+        }
+        if (args is ["--pin-buttons", var evidenceDirectory, ..])
+        {
+            TranslationWindowCases.RunPinButtons(evidenceDirectory, requireClamp: args.Contains("--require-clamp"));
+            return;
+        }
+        if (args is ["--pin-text", ..])
+        {
+            TranslationWindowCases.RunPinText(physicalInput: !args.Contains("--no-physical-input"), legacy: args.Contains("--legacy"), moveGrip: args.Contains("--move-grip"),
+                bottomDrag: args.Contains("--bottom-drag"), bottomBaseline: args.Contains("--bottom-baseline"));
+            return;
+        }
+        if (args.SequenceEqual(new[] { "--toolbar-hit" }))
+        {
+            TranslationWindowCases.RunToolbarHit();
+            return;
+        }
+        if (args is ["--pin-first-fixture"] or ["--pin-first-fixture", "--square-controls"])
+        {
+            TranslationWindowCases.RunPinPresentation(fixtureOnly: true, checkSquareControls: args.Length == 2);
+            return;
+        }
+        ClipboardCases.Run();
         var bytes = new byte[8 * 6 * 4];
         for (int y = 0; y < 6; y++)
         for (int x = 0; x < 8; x++)

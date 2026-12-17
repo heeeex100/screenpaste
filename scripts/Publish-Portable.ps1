@@ -3,13 +3,14 @@ param(
     [ValidateSet('x64', 'arm64')]
     [string[]]$Architecture = @('x64', 'arm64'),
     [string]$DotNetPath,
-    [string[]]$PackageSource
+    [string[]]$PackageSource,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $repository 'src/Desktop/Desktop.csproj'
-$distribution = Join-Path $repository 'dist'
+$distribution = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $repository 'dist' }
 
 if (-not $DotNetPath) {
     $dotnet = Get-Command dotnet.exe -ErrorAction SilentlyContinue
@@ -72,13 +73,13 @@ try {
         }
 
         $expectedMachine = @{ x64 = 0x8664; arm64 = 0xAA64 }[$arch]
-        foreach ($name in @('Dodo.Desktop.exe', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'wpfgfx_cor3.dll')) {
+        foreach ($name in @('Capin.exe', 'coreclr.dll', 'hostfxr.dll', 'hostpolicy.dll', 'wpfgfx_cor3.dll')) {
             $machine = Get-PeMachine (Join-Path $publish $name)
             if ($machine -ne $expectedMachine) {
                 throw "$name has an unexpected PE machine for ${rid}: $('0x{0:X4}' -f $machine)."
             }
         }
-        $config = Get-Content -LiteralPath (Join-Path $publish 'Dodo.Desktop.runtimeconfig.json') -Raw | ConvertFrom-Json
+        $config = Get-Content -LiteralPath (Join-Path $publish 'Capin.runtimeconfig.json') -Raw | ConvertFrom-Json
         $frameworks = $config.runtimeOptions.includedFrameworks.name
         if ('Microsoft.NETCore.App' -notin $frameworks -or
             'Microsoft.WindowsDesktop.App' -notin $frameworks -or
@@ -98,7 +99,7 @@ try {
         } else {
             [IO.File]::Move($tempZip, $outputZip)
         }
-        Get-FileHash -LiteralPath $outputZip -Algorithm SHA256
+        Write-Output $outputZip
     }
 } finally {
     $resolvedStage = (Resolve-Path -LiteralPath $stage).Path

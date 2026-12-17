@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>Capin · 冰蓝取景框</title>
+  <defs>
+    <linearGradient id="tile" x1=".2" y1="0" x2=".75" y2="1">
+      <stop stop-color="#f4fdff"/>
+      <stop offset=".51" stop-color="#c3e7ff"/>
+      <stop offset="1" stop-color="#87baf2"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".35" y2="1">
+      <stop stop-color="#dcfaff"/>
+      <stop offset="1" stop-color="#6ca7e8"/>
+    </linearGradient>
+    <linearGradient id="fold" x2="1" y2="1">
+      <stop stop-color="#3f95e9"/>
+      <stop offset="1" stop-color="#87d9ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="18" width="236" height="220" rx="55" fill="url(#tile)" stroke="url(#rim)" stroke-width="4"/>
+  <path d="M12 73Q12 20 65 20H191Q239 20 244 66L12 163Z" fill="#fff" opacity=".26"/>
+  <path d="M47 96V78Q47 55 70 55H92M164 201H186Q209 201 209 178V160" stroke="#337dcc" stroke-width="14" fill="none" stroke-linecap="round"/>
+  <path d="M177 84H121A44 44 0 0 0 121 172H150L178 144H121A16 16 0 0 1 121 112H149Z" fill="#165dc4" opacity=".12" transform="translate(0 5)"/>
+  <path d="M177 84H121A44 44 0 0 0 121 172H150L178 144H121A16 16 0 0 1 121 112H149Z" fill="#216ed3"/>
+  <path d="M149 112L177 84V104Q177 112 169 112ZM150 172V144H178Z" fill="url(#fold)"/>
+</svg>

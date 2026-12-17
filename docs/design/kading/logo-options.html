@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capin · 图标对比</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e8eef6; color: #172b44; font: 14px 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; }
+  main { max-width: 1060px; margin: auto; padding: 40px 26px 32px; }
+  header { margin-bottom: 23px; }
+  h1, h2, p { margin: 0; }
+  h1 { margin-bottom: 8px; font: 650 56px/1 'Segoe UI', sans-serif; letter-spacing: -.06em; }
+  p { color: #455b76; line-height: 1.7; }
+  .options { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  article { background: #f9fbff; border: 1px solid #d5dfec; border-radius: 16px; padding: 18px; min-width: 0; }
+  h2 { font-size: 17px; margin-bottom: 12px; }
+  .stage { display: grid; place-items: center; min-height: 230px; border-radius: 10px; background: #edf3fb; }
+  .stage img { width: 174px; height: 174px; }
+  .sizes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 14px; }
+  figure { margin: 0; text-align: center; }
+  .sample { display: grid; place-items: center; height: 49px; background: #e8eef7; border-radius: 6px; }
+  .dark { background: #202e43; }
+  figcaption { margin-top: 6px; font-size: 11px; color: #455b76; }
+  article p { font-size: 13px; margin-top: 13px; }
+  footer { margin-top: 13px; color: #455b76; font-size: 12px; }
+  footer a { color: inherit; }
+  @media (max-width: 620px) { main { padding: 24px 12px; } .options { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <header>
+    <h1 lang="en">Capin</h1>
+    <p>保留对角取景框。框内用两片错开的斜切图形，表达截下一片画面、再把它留在桌面上。</p>
+  </header>
+  <div class="options">
+    <article>
+      <h2>拟物</h2>
+      <div class="stage"><img src="mark-glass.svg" alt="蓝色玻璃方块，有对角取景框和两片错开的蓝色切片"></div>
+      <div class="sizes">
+        <figure><div class="sample"><img src="mark-glass.svg" width="32" height="32" alt=""></div><figcaption>桌面 · 32 px</figcaption></figure>
+        <figure><div class="sample dark"><img src="mark-glass.svg" width="24" height="24" alt=""></div><figcaption>任务栏 · 24 px</figcaption></figure>
+        <figure><div class="sample"><img src="mark-glass.svg" width="16" height="16" alt=""></div><figcaption>标题栏 · 16 px</figcaption></figure>
+      </div>
+      <p>磨亮的边、内侧反光和一点厚度，像一块切过边的蓝玻璃。</p>
+    </article>
+    <article>
+      <h2>扁平</h2>
+      <div class="stage"><img src="mark-flat.svg" alt="纯蓝色方块，有对角取景框和两片浅蓝色切片"></div>
+      <div class="sizes">
+        <figure><div class="sample"><img src="mark-flat.svg" width="32" height="32" alt=""></div><figcaption>桌面 · 32 px</figcaption></figure>
+        <figure><div class="sample dark"><img src="mark-flat.svg" width="24" height="24" alt=""></div><figcaption>任务栏 · 24 px</figcaption></figure>
+        <figure><div class="sample"><img src="mark-flat.svg" width="16" height="16" alt=""></div><figcaption>标题栏 · 16 px</figcaption></figure>
+      </div>
+      <p>深蓝底、白色框角、浅蓝切片。用色块和留白维持小图标的辨识度。</p>
+    </article>
+  </div>
+  <footer><a href="mark-glass.svg">拟物 SVG</a> · <a href="mark-flat.svg">扁平 SVG</a></footer>
+</main>
+</html>

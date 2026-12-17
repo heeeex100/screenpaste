@@ -14,7 +14,7 @@ using Dodo.Windows;
 internal static class EditorAndVisionCases
 {
     private const BindingFlags Members = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
-    private static Type DesktopType(string name) => Assembly.Load("Dodo.Desktop").GetType("Dodo.Desktop." + name, true)!;
+    private static Type DesktopType(string name) => typeof(Dodo.Desktop.MainWindow).Assembly.GetType("Dodo.Desktop." + name, true)!;
     private static object Make(Type type, params object[] args) =>
         Activator.CreateInstance(type, Members, null, args, null)!;
     private static void Verify(bool condition, string message)
@@ -73,8 +73,7 @@ internal static class EditorAndVisionCases
         }
         var exported = Decode(output.ToArray());
         Verify(exported.SequenceEqual(expected), "Exported PNG differs from redacted image");
-        var profile = VisionProfile.Default;
-        int keyCalls = 0, localCalls = 0, httpCalls = 0;
+        int httpCalls = 0;
         using var client = new HttpClient(new Handler(async request =>
         {
             httpCalls++;
@@ -90,15 +89,11 @@ internal static class EditorAndVisionCases
                 "OCR request differs from exported redacted PNG");
             return Reply("line one\nline two");
         }));
-        var options = (ITextRecognizer)Make(DesktopType("RecognitionOptions"), client, (Func<VisionProfile>)(() => profile),
-            (Func<string,string>)(endpoint => { keyCalls++; Verify(endpoint == profile.BaseUrl, "Wrong key scope"); return "fixture-key"; }),
-            (Func<PixelImage,CancellationToken,Task<string>>)((image, _) =>
-            { localCalls++; Verify(image.CopyPixels().SequenceEqual(expected), "Local OCR pixels"); return Task.FromResult("local"); }));
-        Verify(await options.RecognizeAsync(final, default) == "local" && httpCalls == 0 && keyCalls == 0, "Local OCR unexpectedly used provider");
-        profile = new VisionProfile(true, "https://qa.invalid/v1", "fixture-model");
-        Verify(await options.RecognizeAsync(final, default) == "line one\nline two" && httpCalls == 1 && keyCalls == 1 && localCalls == 1,
-            "Vision routing or transcription");
-        Console.WriteLine("PASS F02: six annotations, opaque redaction, PNG export and both OCR routes match 1728 pixels");
+        var vision = new ApiVisionRecognizer(client, new Uri("https://qa.invalid/v1"), "fixture-model",
+            "fixture-key", VisionSettings.EncodePng);
+        Verify(await vision.RecognizeAsync(final, default) == "line one\nline two" && httpCalls == 1,
+            "Vision adapter transcription");
+        Console.WriteLine("PASS F02: annotation edits, opaque redaction, PNG export and isolated vision adapter match 1728 pixels");
 
         int notesCalls = 0;
         using var notesClient = new HttpClient(new Handler(async request =>
@@ -108,13 +103,32 @@ internal static class EditorAndVisionCases
             using var inputs = JsonDocument.Parse(body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
             Verify(inputs.RootElement.GetProperty("source").GetString() == "original" &&
                 inputs.RootElement.GetProperty("translation").GetString() == "译文", "Notes bound to wrong inputs");
-            return Reply(notesCalls == 1 ? """{"meaning":"句意","expressions":"表达","vocabulary":"词汇"}""" : """{"meaning":"句意"}""");
+            return Reply(notesCalls switch
+            {
+                1 => """{"meaning":"句意","expressions":"表达","vocabulary":"词汇"}""",
+                2 => """
+                    ```json
+                    {"meaning":"句意","expressions":"表达","vocabulary":"词汇"}
+                    ```
+                    """,
+                3 => """说明 {示例}。笔记如下：{"meaning":" 句意 ","vocabulary":null} 以上 {结束}。""",
+                4 => """{"meaning":" ","expressions":null}""",
+                _ => """{"meaning":}"""
+            });
         }));
         var notes = new ApiLearningNotes(notesClient, TranslationProfile.Default, "notes-fixture-key");
-        Verify(await notes.GenerateAsync("original","译文",default) == new LearningNotes("句意","表达","词汇"), "Notes parsing");
-        try { await notes.GenerateAsync("original","译文",default); }
-        catch (InvalidOperationException) { Console.WriteLine("PASS F03: notes source and result pairing, schema and missing fields"); return; }
-        throw new Exception("Incomplete learning notes accepted");
+        Task<LearningNotes> GenerateNotes() => notes.GenerateAsync("original", "译文", default);
+        var complete = new LearningNotes("句意", "表达", "词汇");
+        Verify(await GenerateNotes() == complete, "Notes parsing");
+        Verify(await GenerateNotes() == complete, "Fenced notes parsing");
+        Verify(await GenerateNotes() == new LearningNotes("句意", "", ""), "Notes prose and missing fields");
+        foreach (var invalidResult in new[] { "Empty", "Malformed" })
+        {
+            try { await GenerateNotes(); }
+            catch (InvalidOperationException) { continue; }
+            throw new Exception(invalidResult + " learning notes accepted");
+        }
+        Console.WriteLine("PASS F03: source and translation pairing, plain and fenced JSON, surrounding prose, missing fields, empty and malformed notes");
     }
 
     private sealed class Handler(Func<HttpRequestMessage,Task<HttpResponseMessage>> respond) : HttpMessageHandler

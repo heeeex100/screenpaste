@@ -30,6 +30,7 @@ internal static class TranslationProviderCases
                 Require(messages.Length == 2 &&
                     messages[0].GetProperty("role").GetString() == "system" &&
                     messages[0].GetProperty("content").GetString()!.Contains(profile.TargetLanguage) &&
+                    !messages[0].GetProperty("content").GetString()!.Contains("OCR") &&
                     messages[1].GetProperty("role").GetString() == "user" &&
                     messages[1].GetProperty("content").GetString() == Source, "Edited text or language");
                 return Reply(HttpStatusCode.OK, """{"choices":[{"message":{"content":"訳文"},"finish_reason":"stop"}]}""");
@@ -38,6 +39,59 @@ internal static class TranslationProviderCases
             Require(translated == "訳文", "Parsed translation");
             Console.WriteLine($"PASS T01 {provider}: endpoint, authentication, model, target language, exact edited text");
         }
+
+        var image = new PixelImage(1, 1, [10, 20, 30, 255]);
+        var png = Dodo.Windows.VisionSettings.EncodePng(image);
+        int uploads = 0;
+        using (var vision = new HttpClient(new Stub(async (request, token) =>
+        {
+            uploads++;
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var messages = json.RootElement.GetProperty("messages");
+            var parts = messages[1].GetProperty("content");
+            Require(messages[0].GetProperty("content").GetString()!.Contains("日语") &&
+                messages[0].GetProperty("content").GetString()!.Contains("[[left,top,right,bottom]]") &&
+                parts[1].GetProperty("image_url").GetProperty("url").GetString() ==
+                "data:image/png;base64," + Convert.ToBase64String(png), "Image and target language");
+            return Reply(HttpStatusCode.OK, """{"choices":[{"message":{"content":"[[100,50,350,200]] 画像"},"finish_reason":"stop"}]}""");
+        })))
+        {
+            var api = new ApiTranslator(vision, new TranslationProfile("DeepSeek", "test", "日语"), Key);
+            Require(await api.TranslateImageAsync(image, Dodo.Windows.VisionSettings.EncodePng, default) == "画像",
+                "Direct image translation");
+            await Failure<OperationCanceledException>(api.TranslateImageAsync(image,
+                Dodo.Windows.VisionSettings.EncodePng, new CancellationToken(true)));
+            Require(uploads == 1, "Cancelled image must not be uploaded");
+            Console.WriteLine("PASS direct PNG translation, target language and cancellation");
+        }
+
+        var adjacent = ImageTranslation.Parse("[[0,0,300,150]] A\n[[300,0,800,150]] B");
+        Require(adjacent.Blocks.Count == 2 && adjacent.Text == "A" + Environment.NewLine + "B", "Adjacent translation blocks");
+        foreach (var bad in new[] { "[[0,0,1001,30]]", "[[4,3,2,1]]", "[[0,0,100,100]]", "[[x,3,4,5]]" })
+        {
+            var fallback = ImageTranslation.Parse($"[[0,0,200,200]] A\n{bad} B");
+            Require(fallback.Blocks.Count == 0 && fallback.Text == "A" + Environment.NewLine + "B",
+                "Bad bounds keep the translation without overlays");
+        }
+        Console.WriteLine("PASS invalid, overlapping, adjacent and out-of-bounds translation coordinates");
+
+        const string ocr = "令 DeepSeek V4. 1 Flash updated t0 version V4.1-Flash-1017. Search and fetc h. 分\nC++ C:\\test\\file";
+        int requests = 0;
+        using (var client = new HttpClient(new Stub(async (request, token) =>
+        {
+            requests++;
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var messages = body.RootElement.GetProperty("messages");
+            var guidance = messages[0].GetProperty("content").GetString()!;
+            Require(guidance.Contains("OCR") && guidance.Contains("version strings") &&
+                messages[1].GetProperty("content").GetString() == ocr, "OCR context and unmodified user text");
+            return Reply(HttpStatusCode.OK, """{"choices":[{"message":{"content":"模拟译文"},"finish_reason":"stop"}]}""");
+        })))
+        {
+            await new ApiTranslator(client, TranslationProfile.Default, Key).TranslateOcrAsync(ocr, default);
+            Require(requests == 1, "OCR translation should send one request");
+        }
+        Console.WriteLine("PASS OCR-only translation guidance and one text request");
 
         foreach (var (status, body, expected) in new[] {
             (HttpStatusCode.Unauthorized, ServerDetail, "认证"),

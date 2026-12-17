@@ -10,13 +10,24 @@ namespace Dodo.Desktop;
 
 internal sealed class ConfiguredTranslator(HttpClient client, TranslationSettings settings) : ITranslator
 {
-    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken)
-        => Bind(Guid.NewGuid()).Translation.TranslateAsync(text,cancellationToken);
+    public Task<string> TranslateAsync(string text, CancellationToken cancellationToken) =>
+        CreateTranslator().TranslateAsync(text, cancellationToken);
 
-    internal (ApiTranslator Translation, ApiLearningNotes Notes) Bind(Guid operation)
+    public Task<string> TranslateOcrAsync(string text, CancellationToken cancellationToken) =>
+        CreateTranslator().TranslateOcrAsync(text, cancellationToken);
+
+    internal Task<ImageTranslation> TranslateImageAsync(PixelImage image, TranslationProfile confirmed, CancellationToken token)
+    {
+        // Use the exact destination shown beside the upload button.
+        var key = settings.ReadKey(confirmed.Provider);
+        return new ApiTranslator(client, confirmed, key, Guid.NewGuid())
+            .TranslateImageWithLayoutAsync(image, VisionSettings.EncodePng, token);
+    }
+
+    private ApiTranslator CreateTranslator()
     {
         var profile = settings.Load();
-        var key=settings.ReadKey(profile.Provider);
-        return (new ApiTranslator(client,profile,key,operation),new ApiLearningNotes(client,profile,key,operation));
+        var key = settings.ReadKey(profile.Provider);
+        return new ApiTranslator(client, profile, key, Guid.NewGuid());
     }
 }

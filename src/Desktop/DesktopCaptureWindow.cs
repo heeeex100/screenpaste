@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -15,20 +16,42 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Dodo.Core;
+using Dodo.Windows;
 using Microsoft.Win32;
 
 namespace Dodo.Desktop;
 
-internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Action<IntPtr, MonitorFrame> placeWindow,
-    string confirmText = "钉住")
+internal sealed record DesktopCaptureResult(PixelImage Image, bool RecognizeOnly = false)
 {
-    private readonly TaskCompletionSource<PixelImage?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal PixelRect? Bounds { get; init; }
+    internal bool Scrolling { get; init; }
+}
+
+internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Action<IntPtr, MonitorFrame> placeWindow,
+    string confirmText = "钉住", bool confirmOnRelease = false, Func<PixelRect?>? windowBoundsAtCursor = null,
+    Func<DesktopWindowTarget?>? windowTargetAtCursor = null)
+{
+    private static readonly object RegionWorkerGate = new();
+    private static bool regionWorkerBusy;
+    private static (WeakReference<DesktopSelection> Owner, Dispatcher Dispatcher)? regionWaiter;
+    private readonly TaskCompletionSource<DesktopCaptureResult?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<DesktopCaptureWindow> windows = new();
     private DesktopCaptureWindow? dragWindow;
     private DesktopCaptureWindow? magnifierWindow;
     private PhysicalPoint dragStart;
     private PixelRect area;
     private PixelRect dragArea;
+    private PixelRect? hoverArea;
+    private PixelRect? hoverRegion;
+    private PixelRect[] levels = [];
+    private int queuedSteps;
+    private PhysicalPoint? chosenAt;
+    internal PixelRect? PreviousArea { get; init; }
+    private DesktopWindowTarget? hoverTarget;
+    private long hoverRevision;
+    private long requestedRevision = -1;
+    private bool regionProbePending;
+    private PixelRect? pressedWindowArea;
     private (int X, int Y) resizeEdges;
     private bool movingArea;
     private EditorTool tool;
@@ -41,6 +64,22 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
     private bool finished;
 
     internal string ConfirmText => DefaultCopies ? "钉住" : confirmText;
+    internal bool ConfirmOnRelease { get; private set; } = confirmOnRelease;
+    private bool scrolling;
+    internal void ToggleScrolling()
+    {
+        if (!ConfirmOnRelease || finished || dragWindow != null) return;
+        scrolling = !scrolling;
+        foreach (var window in windows) window.ShowScrollHint(scrolling);
+    }
+
+    internal void BeginAnnotation()
+    {
+        if (!ConfirmOnRelease || finished) return;
+        scrolling = false;
+        ConfirmOnRelease = false;
+        foreach (var window in windows) window.ShowAnnotationHint();
+    }
     internal bool DefaultCopies => confirmText == "截图";
     internal EditorTool Tool => tool;
     internal bool CanUndo => document?.CanUndo == true;
@@ -48,7 +87,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
     internal Color MarkColor => color;
     internal int LineWidth => lineWidth;
 
-    internal Task<PixelImage?> SelectAsync()
+    internal Task<DesktopCaptureResult?> SelectAsync()
     {
         try
         {
@@ -57,15 +96,17 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
                 var window = new DesktopCaptureWindow(this, frame);
                 windows.Add(window);
                 var handle = new WindowInteropHelper(window).EnsureHandle();
+                DesktopCapture.SetTransitionsDisabled(handle, true);
                 placeWindow(handle, frame);
                 window.Show();
             }
 
-            var active = GetCursorPos(out var cursor) ? WindowAt(cursor) : windows[0];
+            var active = GetPhysicalCursorPos(out var cursor) ? WindowAt(cursor) : windows[0];
             active.UpdateSelection(default, showToolbar: true);
             ready = true;
             active.Activate();
             active.FocusSurface();
+            if (GetPhysicalCursorPos(out cursor)) PreviewWindowAt(cursor);
         }
         catch (Exception error)
         {
@@ -77,7 +118,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
 
     internal bool BeginDrag(DesktopCaptureWindow window)
     {
-        if (!ready || finished || !GetCursorPos(out var cursor))
+        if (!ready || finished || !GetPhysicalCursorPos(out var cursor))
         {
             return false;
         }
@@ -101,8 +142,12 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         {
             resizeEdges = SelectionEdges(cursor);
             movingArea = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && Inside(area, cursor);
+            pressedWindowArea = area.Width <= 0 ? SelectWindowAt(cursor) : null;
+            ResetRegionTarget();
             Update(movingArea || resizeEdges != default ? area : default, null);
-            ShowMagnifier(cursor);
+            SetWindowPreview(pressedWindowArea);
+            if (pressedWindowArea is null) ShowMagnifier(cursor);
+            else HideMagnifier();
         }
         else
         {
@@ -115,11 +160,13 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
 
     internal void MoveDrag(DesktopCaptureWindow window)
     {
-        if (!ready || finished || !GetCursorPos(out var cursor)) return;
+        if (!ready || finished || !GetPhysicalCursorPos(out var cursor)) return;
         if (dragWindow == window)
         {
             if (tool == EditorTool.Selection)
             {
+                UpdatePressedWindow(window, cursor);
+                if (pressedWindowArea is not null) return;
                 Update(DraggedArea(cursor), null);
                 ShowMagnifier(cursor);
             }
@@ -131,8 +178,20 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         }
         else if (tool == EditorTool.Selection && dragWindow is null && area.Width <= 0)
         {
-            ShowMagnifier(cursor);
+            PreviewWindowAt(cursor);
+            if (hoverArea is null) ShowMagnifier(cursor);
+            else HideMagnifier();
         }
+    }
+
+    internal void LeaveSurface(DesktopCaptureWindow window)
+    {
+        if (!ready || finished || dragWindow is not null) return;
+        if (GetPhysicalCursorPos(out var cursor) && Covered(cursor.X, cursor.Y) && !window.Contains(cursor.X, cursor.Y))
+            return;
+        ResetRegionTarget();
+        SetWindowPreview(null);
+        HideMagnifier();
     }
 
     internal bool EndDrag(DesktopCaptureWindow window)
@@ -145,12 +204,21 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         dragWindow = null;
         HideMagnifier();
         window.ReleaseSelectionMouse();
-        if (GetCursorPos(out var cursor))
+        if (GetPhysicalCursorPos(out var cursor))
         {
             var active = WindowAt(cursor);
             if (tool == EditorTool.Selection)
             {
-                var next = DraggedArea(cursor);
+                UpdatePressedWindow(window, cursor);
+                var next = pressedWindowArea ?? DraggedArea(cursor);
+                pressedWindowArea = null;
+                SetWindowPreview(null);
+                if (ConfirmOnRelease && next.Width > 0 && next.Height > 0)
+                {
+                    area = next;
+                    Confirm();
+                    return true;
+                }
                 if (!movingArea && resizeEdges == default)
                 {
                     document = null;
@@ -169,9 +237,16 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
                 if (mark.HasPixels) CommitMark(mark, active);
                 else Update(area, active);
             }
+            if (active != window)
+            {
+                active.Activate();
+                active.FocusSurface();
+            }
         }
         else
         {
+            pressedWindowArea = null;
+            SetWindowPreview(null);
             Update(dragArea, window);
         }
         return true;
@@ -182,6 +257,8 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         if (dragWindow == window)
         {
             dragWindow = null;
+            pressedWindowArea = null;
+            SetWindowPreview(null);
             HideMagnifier();
             Update(dragArea, window);
         }
@@ -193,7 +270,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         else Confirm();
     }
 
-    internal void Confirm()
+    internal void Confirm(bool recognizeOnly = false)
     {
         if (finished || dragWindow is not null || area.Width <= 0 || area.Height <= 0)
         {
@@ -202,7 +279,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
 
         try
         {
-            Finish(FinalImage());
+            Finish(new DesktopCaptureResult(FinalImage(), recognizeOnly) { Bounds = area, Scrolling = scrolling });
         }
         catch (Exception error)
         {
@@ -214,8 +291,9 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
     {
         if (dragWindow is not null) return;
         tool = next;
+        ResetRegionTarget();
+        SetWindowPreview(null);
         HideMagnifier();
-        window.FocusSurface();
         Update(area, window);
     }
 
@@ -237,10 +315,22 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         var next = MoveWithinDesktop(area, dx, dy);
         if (next == area) return;
         ChangeDocumentBounds(area, next);
-        Update(next, windows.Find(candidate => candidate.Contains(next.X, next.Y)) ?? window);
+        var active = window.Intersects(next) ? window : windows.Find(candidate => candidate.Intersects(next)) ?? window;
+        Update(next, active);
+        if (active != window)
+        {
+            active.Activate();
+            active.FocusSurface();
+        }
     }
 
     internal void Copy(DesktopCaptureWindow window) => Output(window, image =>
+    {
+        CopyImage(image);
+        return true;
+    });
+
+    internal static void CopyImage(PixelImage image)
     {
         using var png = new MemoryStream();
         EditorDocument.WritePng(image, png);
@@ -249,17 +339,18 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         data.SetImage(DesktopStyle.BitmapFor(image));
         data.SetData("PNG", png, autoConvert: false);
         Clipboard.SetDataObject(data, copy: true);
-        return true;
-    });
+    }
 
-    internal void Save(DesktopCaptureWindow window) => Output(window, image =>
+    internal void Save(DesktopCaptureWindow window) => Output(window, image => SaveImage(window, image));
+
+    internal static bool SaveImage(Window window, PixelImage image)
     {
         var dialog = new SaveFileDialog { Filter = "PNG 图像 (*.png)|*.png", DefaultExt = ".png", AddExtension = true };
         if (dialog.ShowDialog(window) != true) return false;
         using var file = new FileStream(dialog.FileName, FileMode.Create, FileAccess.Write);
         EditorDocument.WritePng(image, file);
         return true;
-    });
+    }
 
     private void Output(DesktopCaptureWindow window, Func<PixelImage, bool> write)
     {
@@ -278,12 +369,30 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
 
     private PixelRect DraggedArea(PhysicalPoint cursor)
     {
-        if (movingArea) return MoveWithinDesktop(dragArea, cursor.X - dragStart.X, cursor.Y - dragStart.Y);
+        var dx = cursor.X - dragStart.X;
+        var dy = cursor.Y - dragStart.Y;
+        if (movingArea) return MoveWithinDesktop(dragArea, dx, dy);
         if (resizeEdges == default) return Between(dragStart, cursor);
-        var left = resizeEdges.X < 0 ? Math.Min(cursor.X, dragArea.Right - 1) : dragArea.X;
-        var top = resizeEdges.Y < 0 ? Math.Min(cursor.Y, dragArea.Bottom - 1) : dragArea.Y;
-        var right = resizeEdges.X > 0 ? Math.Max(ExclusiveEndX(cursor), left + 1) : dragArea.Right;
-        var bottom = resizeEdges.Y > 0 ? Math.Max(ExclusiveEndY(cursor), top + 1) : dragArea.Bottom;
+        var left = dragArea.X;
+        var top = dragArea.Y;
+        var right = dragArea.Right;
+        var bottom = dragArea.Bottom;
+        if (resizeEdges.X < 0 && dx != 0)
+            left = Math.Clamp(left + dx, frames.Min(frame => frame.X), right - 1);
+        if (resizeEdges.Y < 0 && dy != 0)
+            top = Math.Clamp(top + dy, frames.Min(frame => frame.Y), bottom - 1);
+        if (resizeEdges.X > 0 && dx != 0)
+        {
+            right += dx;
+            if (dx > 0 && right == cursor.X) right = ExclusiveEndX(cursor);
+            right = Math.Clamp(right, left + 1, frames.Max(frame => frame.X + frame.Image.Width));
+        }
+        if (resizeEdges.Y > 0 && dy != 0)
+        {
+            bottom += dy;
+            if (dy > 0 && bottom == cursor.Y) bottom = ExclusiveEndY(cursor);
+            bottom = Math.Clamp(bottom, top + 1, frames.Max(frame => frame.Y + frame.Image.Height));
+        }
         return new PixelRect(left, top, right - left, bottom - top);
     }
 
@@ -365,6 +474,212 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
     private DesktopCaptureWindow WindowAt(PhysicalPoint point) =>
         windows.Find(window => window.Contains(point.X, point.Y)) ?? windows[0];
 
+    private (PixelRect? Bounds, DesktopWindowTarget? Target) FindWindowAt(PhysicalPoint cursor)
+    {
+        try
+        {
+            var target = windowTargetAtCursor?.Invoke();
+            var bounds = windowTargetAtCursor is null ? windowBoundsAtCursor?.Invoke() : target?.Bounds;
+            if (bounds is not { } candidate || MainWindow.VisibleWindowBounds(frames, candidate) is not { } visible ||
+                !Inside(visible, cursor))
+                return default;
+            return (visible, target);
+        }
+        catch (Win32Exception)
+        {
+            // A failed native window lookup still allows freehand selection.
+            return default;
+        }
+    }
+
+    private static bool SameWindow(DesktopWindowTarget? first, DesktopWindowTarget? second) =>
+        first is { } a && second is { } b && a.Handle == b.Handle && a.Bounds == b.Bounds;
+
+    private PixelRect? SelectWindowAt(PhysicalPoint cursor)
+    {
+        var (bounds, target) = FindWindowAt(cursor);
+        return target?.X == cursor.X && target?.Y == cursor.Y && SameWindow(target, hoverTarget) &&
+            hoverRegion is { } region && Inside(region, cursor) ? region : bounds;
+    }
+
+    private void PreviewWindowAt(PhysicalPoint cursor)
+    {
+        var (bounds, target) = FindWindowAt(cursor);
+        if (target?.X != cursor.X || target?.Y != cursor.Y)
+            target = null;
+        if (chosenAt is { } chosen && SameWindow(target, hoverTarget) &&
+            Math.Abs(chosen.X - cursor.X) <= 4 && Math.Abs(chosen.Y - cursor.Y) <= 4 &&
+            hoverRegion is { } selected && Inside(selected, cursor)) return;
+        if (!SameWindow(target, hoverTarget) || hoverRegion is { } region && !Inside(region, cursor))
+            hoverRegion = null;
+        if (hoverTarget != target)
+        {
+            levels = [];
+            queuedSteps = 0;
+            chosenAt = null;
+            hoverTarget = target;
+            hoverRevision++;
+        }
+        SetWindowPreview(hoverRegion ?? bounds);
+        StartRegionProbe();
+    }
+
+    private void ResetRegionTarget()
+    {
+        levels = [];
+        queuedSteps = 0;
+        chosenAt = null;
+        hoverTarget = null;
+        hoverRegion = null;
+        hoverRevision++;
+    }
+
+    private void StartRegionProbe()
+    {
+        if (regionProbePending || requestedRevision == hoverRevision || hoverTarget is not { } target)
+            return;
+
+        var selection = new WeakReference<DesktopSelection>(this);
+        var dispatcher = windows[0].Dispatcher;
+        lock (RegionWorkerGate)
+        {
+            if (regionWorkerBusy)
+            {
+                regionWaiter = (selection, dispatcher);
+                return;
+            }
+            regionWorkerBusy = true;
+        }
+
+        regionProbePending = true;
+        requestedRevision = hoverRevision;
+        var revision = hoverRevision;
+        var frozenFrames = frames;
+        _ = Task.Run(() =>
+        {
+            PixelRect[] result = [];
+            try
+            {
+                result = DesktopCapture.FindWindowRegions(target);
+                if (result.Length == 0)
+                {
+                    foreach (var frame in frozenFrames)
+                    {
+                        if (VisualRegion.FindCard(frame, target.Bounds, target.X, target.Y) is not { } card) continue;
+                        result = [card];
+                        break;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // An inaccessible or unresponsive provider does not prevent whole-window selection.
+            }
+            finally
+            {
+                (WeakReference<DesktopSelection> Owner, Dispatcher Dispatcher)? waiter;
+                lock (RegionWorkerGate)
+                {
+                    regionWorkerBusy = false;
+                    waiter = regionWaiter;
+                    regionWaiter = null;
+                }
+                if (waiter is { } waiting && !waiting.Dispatcher.HasShutdownStarted)
+                    _ = waiting.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        if (waiting.Owner.TryGetTarget(out var owner))
+                            owner.StartRegionProbeAtCursor();
+                    }));
+            }
+
+            if (!dispatcher.HasShutdownStarted)
+                _ = dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    if (selection.TryGetTarget(out var owner))
+                        owner.RegionProbeCompleted(target, revision, result);
+                }));
+        });
+    }
+
+    private void StartRegionProbeAtCursor()
+    {
+        if (!finished && dragWindow is null && tool == EditorTool.Selection && area.Width <= 0 &&
+            hoverTarget is { } target && GetPhysicalCursorPos(out var cursor) && target.X == cursor.X && target.Y == cursor.Y)
+            StartRegionProbe();
+    }
+
+    private void RegionProbeCompleted(DesktopWindowTarget target, long revision, PixelRect[] result)
+    {
+        regionProbePending = false;
+        if (finished || dragWindow is not null || tool != EditorTool.Selection || area.Width > 0 ||
+            !GetPhysicalCursorPos(out var cursor))
+            return;
+
+        if (revision != hoverRevision)
+        {
+            StartRegionProbeAtCursor();
+            return;
+        }
+
+        if (target.X != cursor.X || target.Y != cursor.Y) return;
+        levels = result.Append(target.Bounds)
+            .Select(candidate => MainWindow.VisibleWindowBounds(frames, candidate))
+            .OfType<PixelRect>().Where(rect => Inside(rect, cursor)).Distinct().ToArray();
+        if (levels.Length == 0) return;
+        ShowLevel(queuedSteps);
+        if (queuedSteps != 0) chosenAt = cursor;
+        queuedSteps = 0;
+    }
+
+    private void ShowLevel(int index)
+    {
+        hoverRegion = levels[((index % levels.Length) + levels.Length) % levels.Length];
+        SetWindowPreview(hoverRegion);
+    }
+
+    internal bool CycleLevel(bool reverse)
+    {
+        if (!ready || finished || dragWindow is not null || tool != EditorTool.Selection || area.Width > 0 ||
+            !GetPhysicalCursorPos(out var cursor)) return false;
+        PreviewWindowAt(cursor);
+        int step = reverse ? -1 : 1;
+        if (levels.Length == 0)
+        {
+            if (hoverTarget is not null) queuedSteps += step;
+        }
+        else
+        {
+            var current = Array.IndexOf(levels, hoverRegion ?? default);
+            ShowLevel(current + step);
+            chosenAt = cursor;
+        }
+        return true;
+    }
+
+    internal bool RepeatArea()
+    {
+        if (!ready || finished || !ConfirmOnRelease || dragWindow is not null || area.Width > 0 ||
+            PreviousArea is not { } previous) return false;
+        area = previous;
+        Confirm();
+        return true;
+    }
+
+    private void SetWindowPreview(PixelRect? next)
+    {
+        if (hoverArea == next) return;
+        hoverArea = next;
+        foreach (var window in windows) window.SetWindowPreview(next);
+    }
+
+    private void UpdatePressedWindow(DesktopCaptureWindow window, PhysicalPoint cursor)
+    {
+        if (pressedWindowArea is null) return;
+        if (!window.CrossedDragThreshold(cursor.X - dragStart.X, cursor.Y - dragStart.Y)) return;
+        pressedWindowArea = null;
+        SetWindowPreview(null);
+    }
+
     private void ShowMagnifier(PhysicalPoint point)
     {
         var target = WindowAt(point);
@@ -388,7 +703,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         }
     }
 
-    private void Finish(PixelImage? image, Exception? error = null)
+    private void Finish(DesktopCaptureResult? result, Exception? error = null)
     {
         if (finished)
         {
@@ -396,6 +711,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
         }
 
         finished = true;
+        ResetRegionTarget();
         HideMagnifier();
         var captured = dragWindow;
         dragWindow = null;
@@ -411,7 +727,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
 
         if (error is null)
         {
-            completion.TrySetResult(image);
+            completion.TrySetResult(result);
         }
         else
         {
@@ -450,7 +766,7 @@ internal sealed class DesktopSelection(IReadOnlyList<MonitorFrame> frames, Actio
 
     [DllImport("user32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out PhysicalPoint point);
+    private static extern bool GetPhysicalCursorPos(out PhysicalPoint point);
 }
 
 internal sealed class DesktopCaptureWindow : Window
@@ -459,16 +775,20 @@ internal sealed class DesktopCaptureWindow : Window
     private readonly DesktopSelection selection;
     private readonly FrameSurface surface;
     private readonly Border toolbar;
-    private readonly TextBlock status = DesktopStyle.Label("拖动框选桌面", 13, DesktopStyle.Ink, emphasized: true);
+    private readonly Border hint;
+    private readonly TextBlock status = DesktopStyle.Label("", 12, DesktopStyle.Muted, emphasized: true);
     private readonly Button pin;
     private readonly Button undo = DesktopStyle.Action("撤销", "DesktopEditorUndoButton");
     private readonly Button redo = DesktopStyle.Action("重做", "DesktopEditorRedoButton");
     private readonly Button copy;
+    private readonly Button recognize = DesktopStyle.Action("识别", "DesktopCaptureRecognizeButton");
     private readonly Button save = DesktopStyle.Action("保存", "DesktopEditorSaveButton");
+    private readonly Button annotate = DesktopStyle.Action("标注", "DesktopEditorToolsButton");
     private readonly WrapPanel tools = new();
     private readonly List<(EditorTool Tool, Button Button)> toolButtons = new();
     private readonly ComboBox colorPicker = new();
     private readonly ComboBox widthPicker = new();
+    private bool toolsOpen;
     private static readonly (string Name, Color Value)[] ColorsPalette =
     {
         ("朱红", Colors.OrangeRed), ("深绿", Colors.SeaGreen), ("亮蓝", Colors.DodgerBlue),
@@ -481,7 +801,8 @@ internal sealed class DesktopCaptureWindow : Window
         this.frame = frame;
         pin = DesktopStyle.Action(selection.ConfirmText, "DesktopCaptureConfirmButton", primary: !selection.DefaultCopies);
         copy = DesktopStyle.Action("复制", "DesktopEditorCopyButton", primary: selection.DefaultCopies);
-        Title = "多多翻译 · 桌面框选";
+        Title = $"{CapinBrand.Name} · 桌面框选";
+        CapinBrand.SetWindowIcon(this);
         FontFamily = DesktopStyle.Font;
         WindowStartupLocation = WindowStartupLocation.Manual;
         WindowStyle = WindowStyle.None;
@@ -493,13 +814,32 @@ internal sealed class DesktopCaptureWindow : Window
         AutomationProperties.SetAutomationId(this, "DesktopCaptureWindow");
 
         surface = new FrameSurface(frame);
+        // Capture commands are not text entry. Keep letter shortcuts out of IME composition.
+        InputMethod.SetIsInputMethodEnabled(surface, false);
         surface.MouseLeftButtonDown += (_, e) => e.Handled = selection.BeginDrag(this);
         surface.MouseMove += (_, _) => selection.MoveDrag(this);
+        surface.MouseLeave += (_, _) => selection.LeaveSurface(this);
         surface.MouseLeftButtonUp += (_, e) => e.Handled = selection.EndDrag(this);
         surface.LostMouseCapture += (_, _) => selection.LostCapture(this);
 
         var contents = new Grid();
         contents.Children.Add(surface);
+        var followUp = selection.DefaultCopies ? "复制" : selection.ConfirmText;
+        const string selectionHint = "单击选中高亮区域，拖动可自由框选。Tab 切换范围，Shift+Tab 反向。";
+        var hintLabel = DesktopStyle.Label(selectionHint + (selection.ConfirmOnRelease
+            ? (selection.PreviousArea.HasValue ? "R 重截上次区域，" : "") + "松开即钉住，F2 标注，F3 长截图，Esc 取消。"
+            : $"按 Enter {followUp}，Esc 取消。"), 14, DesktopStyle.Ink, emphasized: true);
+        hintLabel.TextWrapping = TextWrapping.Wrap;
+        hintLabel.TextAlignment = TextAlignment.Center;
+        AutomationProperties.SetAutomationId(hintLabel, "DesktopCaptureHint");
+        hint = DesktopStyle.Card(hintLabel);
+        hint.Padding = new Thickness(14, 8, 14, 8);
+        hint.Margin = new Thickness(12, 22, 12, 0);
+        hint.HorizontalAlignment = HorizontalAlignment.Center;
+        hint.VerticalAlignment = VerticalAlignment.Top;
+        hint.IsHitTestVisible = false;
+        hint.Visibility = Visibility.Collapsed;
+        contents.Children.Add(hint);
         var floating = new Canvas();
         toolbar = CreateToolbar();
         floating.Children.Add(toolbar);
@@ -511,7 +851,21 @@ internal sealed class DesktopCaptureWindow : Window
         {
             var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
             if (colorPicker.IsDropDownOpen || widthPicker.IsDropDownOpen) return;
-            if (e.Key == Key.Escape)
+            if (e.Key == Key.Tab && Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+                e.Handled = selection.CycleLevel(Keyboard.Modifiers == ModifierKeys.Shift);
+            else if ((e.Key == Key.R || e.Key == Key.ImeProcessed && e.ImeProcessedKey == Key.R) && Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat)
+                e.Handled = selection.RepeatArea();
+            else if (e.Key == Key.F3 && Keyboard.Modifiers == ModifierKeys.None && selection.ConfirmOnRelease)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) selection.ToggleScrolling();
+            }
+            else if (e.Key == Key.F2 && Keyboard.Modifiers == ModifierKeys.None && selection.ConfirmOnRelease)
+            {
+                e.Handled = true;
+                selection.BeginAnnotation();
+            }
+            else if (e.Key == Key.Escape)
             {
                 e.Handled = true;
                 selection.Cancel();
@@ -542,10 +896,28 @@ internal sealed class DesktopCaptureWindow : Window
         };
     }
 
+    private string? normalHint;
+    internal void ShowScrollHint(bool enabled)
+    {
+        if (hint.Child is not TextBlock text) return;
+        normalHint ??= text.Text;
+        text.Text = enabled ? "长截图  ·  框选可滚动的正文，避开固定栏和滚动条。F3 返回普通截图，Esc 取消。" : normalHint;
+    }
+
+    internal void ShowAnnotationHint()
+    {
+        if (hint.Child is TextBlock text) text.Text = "框选后标注，Enter 钉住，Ctrl+C 复制，Ctrl+S 保存，Esc 取消。";
+        toolsOpen = true;
+        annotate.Content = "收起标注";
+    }
+
     internal bool IsClosed { get; private set; }
 
     internal bool Contains(int x, int y) => x >= frame.X && x < frame.X + frame.Image.Width &&
         y >= frame.Y && y < frame.Y + frame.Image.Height;
+
+    internal bool Intersects(PixelRect area) => area.Right > frame.X && area.X < frame.X + frame.Image.Width &&
+        area.Bottom > frame.Y && area.Y < frame.Y + frame.Image.Height;
 
     internal void FocusSurface() => surface.Focus();
 
@@ -557,24 +929,34 @@ internal sealed class DesktopCaptureWindow : Window
 
     internal void ReleaseSelectionMouse() => surface.ReleaseMouseCapture();
 
+    internal bool CrossedDragThreshold(int dx, int dy)
+    {
+        var dpi = VisualTreeHelper.GetDpi(surface);
+        return Math.Abs(dx) >= SystemParameters.MinimumHorizontalDragDistance * dpi.DpiScaleX ||
+            Math.Abs(dy) >= SystemParameters.MinimumVerticalDragDistance * dpi.DpiScaleY;
+    }
+
     internal void SetMagnifier(Int32Rect? location) => surface.SetMagnifier(location);
+
+    internal void SetWindowPreview(PixelRect? rectangle) => surface.SetWindowPreview(rectangle);
 
     internal void UpdateSelection(PixelRect area, bool showToolbar, BitmapSource? composite = null, EditorMark? preview = null)
     {
         var hasArea = area.Width > 0 && area.Height > 0;
-        surface.Update(area, composite, preview, showToolbar && selection.Tool == EditorTool.Selection);
-        pin.IsEnabled = copy.IsEnabled = save.IsEnabled = hasArea;
+        var showEditing = showToolbar && hasArea && !selection.ConfirmOnRelease;
+        surface.Update(area, composite, preview, showEditing && selection.Tool == EditorTool.Selection);
+        pin.IsEnabled = copy.IsEnabled = save.IsEnabled = recognize.IsEnabled = annotate.IsEnabled = hasArea;
         undo.IsEnabled = selection.CanUndo;
         redo.IsEnabled = selection.CanRedo;
-        status.Text = hasArea ? $"{area.Width} × {area.Height} 像素" : "拖动框选桌面";
-        tools.Visibility = hasArea ? Visibility.Visible : Visibility.Collapsed;
-        toolbar.Visibility = showToolbar ? Visibility.Visible : Visibility.Collapsed;
-        if (showToolbar)
+        status.Text = hasArea ? $"{area.Width} × {area.Height} 像素" : "";
+        hint.Visibility = showToolbar && !hasArea ? Visibility.Visible : Visibility.Collapsed;
+        tools.Visibility = hasArea && toolsOpen ? Visibility.Visible : Visibility.Collapsed;
+        toolbar.Visibility = showEditing ? Visibility.Visible : Visibility.Collapsed;
+        if (toolbar.Visibility == Visibility.Visible)
         {
             foreach (var (tool, button) in toolButtons)
             {
-                button.Background = tool == selection.Tool ? DesktopStyle.Accent : DesktopStyle.Pale;
-                button.Foreground = tool == selection.Tool ? DesktopStyle.White : DesktopStyle.Ink;
+                DesktopStyle.SetActionMode(button, tool == selection.Tool);
             }
             colorPicker.SelectedIndex = Array.FindIndex(ColorsPalette, entry => entry.Value == selection.MarkColor);
             widthPicker.SelectedItem = selection.LineWidth;
@@ -591,6 +973,7 @@ internal sealed class DesktopCaptureWindow : Window
             MinWidth = 240, Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 12),
             Background = DesktopStyle.Surface, Foreground = DesktopStyle.Ink, BorderBrush = DesktopStyle.Line
         };
+        DesktopStyle.Field(input, square: true);
         AutomationProperties.SetAutomationId(input, "DesktopEditorTextInput");
         AutomationProperties.SetName(input, "标注文字");
         var confirm = DesktopStyle.Action("放置文字", "DesktopEditorTextConfirmButton", primary: true);
@@ -606,11 +989,12 @@ internal sealed class DesktopCaptureWindow : Window
         panel.Children.Add(buttons);
         var dialog = new Window
         {
-            Owner = this, ShowInTaskbar = false, Topmost = true, Title = "添加文字", FontFamily = DesktopStyle.Font,
+            Owner = this, ShowInTaskbar = false, Topmost = true, Title = "添加文字",
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
-            SizeToContent = SizeToContent.WidthAndHeight, Background = DesktopStyle.Background,
+            SizeToContent = SizeToContent.WidthAndHeight,
             Content = DesktopStyle.Card(panel)
         };
+        DesktopStyle.Dialog(dialog);
         confirm.Click += (_, _) => dialog.DialogResult = true;
         dialog.Loaded += (_, _) => input.Focus();
         return dialog.ShowDialog() == true ? input.Text : null;
@@ -679,36 +1063,45 @@ internal sealed class DesktopCaptureWindow : Window
         AddCompact(tools, redo);
 
         var controls = new WrapPanel();
-        status.VerticalAlignment = VerticalAlignment.Center;
-        status.Margin = new Thickness(4, 0, 8, 0);
-        controls.Children.Add(status);
+        status.Margin = new Thickness(4, 0, 4, 3);
         pin.ToolTip = selection.DefaultCopies ? "钉住" : $"{selection.ConfirmText}（Enter）";
         pin.Click += (_, _) => selection.Confirm();
         copy.Click += (_, _) => selection.Copy(this);
         copy.ToolTip = selection.DefaultCopies ? "复制（Enter 或 Ctrl+C）" : "复制（Ctrl+C）";
         AddCompact(controls, selection.DefaultCopies ? copy : pin);
         AddCompact(controls, selection.DefaultCopies ? pin : copy);
+        recognize.ToolTip = "在本机识别选区文字";
+        recognize.Click += (_, _) => selection.Confirm(recognizeOnly: true);
+        AddCompact(controls, recognize);
+        annotate.Click += (_, _) =>
+        {
+            toolsOpen = !toolsOpen;
+            annotate.Content = toolsOpen ? "收起标注" : "标注";
+            if (toolsOpen)
+            {
+                tools.Visibility = Visibility.Visible;
+                PlaceToolbar();
+            }
+            else selection.ChooseTool(EditorTool.Selection, this);
+        };
+        AddCompact(controls, annotate);
         save.Click += (_, _) => selection.Save(this);
         save.ToolTip = "保存 PNG（Ctrl+S）";
         AddCompact(controls, save);
-        var cancel = DesktopStyle.Action("取消", "DesktopCaptureCancelButton");
+        var cancel = DesktopStyle.Action("取消", "DesktopCaptureCancelButton", quiet: true);
         cancel.ToolTip = "取消（Esc）";
         cancel.Click += (_, _) => selection.Cancel();
         AddCompact(controls, cancel);
 
         var rows = new StackPanel();
+        rows.Children.Add(status);
+        rows.Children.Add(controls);
+        tools.Margin = new Thickness(0, 4, 0, 0);
         rows.Children.Add(tools);
-        rows.Children.Add(new Border
-        {
-            BorderBrush = DesktopStyle.Line,
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(0, 4, 0, 0),
-            Margin = new Thickness(0, 4, 0, 0),
-            Child = controls
-        });
         var card = DesktopStyle.Card(rows);
+        card.CornerRadius = new CornerRadius(0);
         card.Padding = new Thickness(8);
-        card.CornerRadius = new CornerRadius(12);
+        card.BorderBrush = DesktopStyle.GlassFrame;
         card.Visibility = Visibility.Collapsed;
         AutomationProperties.SetAutomationId(card, "DesktopCaptureToolbar");
         return card;
@@ -725,6 +1118,7 @@ internal sealed class DesktopCaptureWindow : Window
 
     private static void AddCompact(Panel parent, Button button)
     {
+        DesktopStyle.UseSquareAction(button);
         button.Margin = new Thickness(2);
         button.MinHeight = 28;
         button.Padding = new Thickness(8, 0, 8, 0);
@@ -758,8 +1152,9 @@ internal sealed class DesktopCaptureWindow : Window
 
     private sealed class FrameSurface : FrameworkElement
     {
-        private static readonly Brush Shade = new SolidColorBrush(Color.FromArgb(130, 16, 30, 26));
-        private static readonly Pen Edge = new(DesktopStyle.Brush(0x8FE9BC), 2);
+        private static readonly Brush Shade = new SolidColorBrush(Color.FromArgb(120, 21, 30, 48));
+        private static readonly Pen Edge = new(
+            SystemParameters.HighContrast ? SystemColors.HighlightBrush : DesktopStyle.Brush(0xB5D5FFu), 1);
         private readonly MonitorFrame frame;
         private readonly BitmapSource bitmap;
         private PixelRect area;
@@ -767,6 +1162,7 @@ internal sealed class DesktopCaptureWindow : Window
         private EditorMark? preview;
         private bool showHandles;
         private Int32Rect? magnifier;
+        private PixelRect? windowPreview;
 
         internal FrameSurface(MonitorFrame frame)
         {
@@ -786,6 +1182,12 @@ internal sealed class DesktopCaptureWindow : Window
             InvalidateVisual();
         }
 
+        internal void SetWindowPreview(PixelRect? rectangle)
+        {
+            windowPreview = rectangle;
+            InvalidateVisual();
+        }
+
         internal void Update(PixelRect next, BitmapSource? rendered, EditorMark? pending, bool handles)
         {
             area = next;
@@ -795,20 +1197,15 @@ internal sealed class DesktopCaptureWindow : Window
             InvalidateVisual();
         }
 
-        internal Rect LocalSelection
-        {
-            get
-            {
-                if (area.Width <= 0 || area.Height <= 0)
-                {
-                    return Rect.Empty;
-                }
+        internal Rect LocalSelection => LocalBounds(area);
 
-                var scaleX = ActualWidth / frame.Image.Width;
-                var scaleY = ActualHeight / frame.Image.Height;
-                return new Rect((area.X - frame.X) * scaleX, (area.Y - frame.Y) * scaleY,
-                    area.Width * scaleX, area.Height * scaleY);
-            }
+        private Rect LocalBounds(PixelRect rectangle)
+        {
+            if (rectangle.Width <= 0 || rectangle.Height <= 0) return Rect.Empty;
+            var scaleX = ActualWidth / frame.Image.Width;
+            var scaleY = ActualHeight / frame.Image.Height;
+            return new Rect((rectangle.X - frame.X) * scaleX, (rectangle.Y - frame.Y) * scaleY,
+                rectangle.Width * scaleX, rectangle.Height * scaleY);
         }
 
         protected override AutomationPeer OnCreateAutomationPeer() => new SurfacePeer(this);
@@ -818,6 +1215,7 @@ internal sealed class DesktopCaptureWindow : Window
             base.OnRender(context);
             var full = new Rect(RenderSize);
             var selected = LocalSelection;
+            if (selected.IsEmpty && windowPreview is { } target) selected = LocalBounds(target);
             context.DrawImage(bitmap, full);
             if (selected.IsEmpty || !full.IntersectsWith(selected))
             {
@@ -850,7 +1248,8 @@ internal sealed class DesktopCaptureWindow : Window
                     new Point(selected.Left, midY), new Point(selected.Right, midY), selected.BottomLeft,
                     new Point(midX, selected.Bottom), selected.BottomRight })
                 {
-                    if (full.Contains(handle)) context.DrawEllipse(Edge.Brush, null, handle, 3, 3);
+                    if (full.Contains(handle))
+                        context.DrawRectangle(Edge.Brush, null, new Rect(handle.X - 3, handle.Y - 3, 6, 6));
                 }
             }
             context.Pop();
@@ -880,7 +1279,7 @@ internal sealed class DesktopCaptureWindow : Window
             left = Math.Clamp(left, 0, screen.Width - panelWidth);
             top = Math.Clamp(top, 0, screen.Height - panelHeight);
 
-            drawing.DrawRoundedRectangle(DesktopStyle.Banner, null, new Rect(left, top, panelWidth, panelHeight), 7, 7);
+            drawing.DrawRectangle(DesktopStyle.Banner, null, new Rect(left, top, panelWidth, panelHeight));
             var sampleLeft = left + padding;
             var sampleTop = top + padding;
             drawing.DrawImage(sample, new Rect(sampleLeft, sampleTop, width * cell, height * cell));
