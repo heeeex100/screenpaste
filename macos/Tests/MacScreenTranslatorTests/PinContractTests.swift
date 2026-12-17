@@ -2,6 +2,44 @@ import CoreGraphics
 import XCTest
 @testable import MacScreenTranslator
 
+final class ScreenCaptureTests: XCTestCase {
+    func testCropUsesTheSameRetinaGeometryAsScreenshotSelection() {
+        let image = solidImage(width: 2000, height: 1600, red: 1, green: 2, blue: 3)
+        let crop = ScreenCapture.crop(
+            displayImage: image,
+            selection: CGRect(x: 100, y: 200, width: 300, height: 100),
+            screenSize: CGSize(width: 1000, height: 800)
+        )
+        XCTAssertEqual(crop?.width, 600)
+        XCTAssertEqual(crop?.height, 200)
+    }
+
+    func testOnePixelSelectionProducesNoImage() {
+        let image = solidImage(width: 100, height: 100, red: 9, green: 9, blue: 9)
+        let screen = CGSize(width: 100, height: 100)
+        XCTAssertNil(ScreenCapture.crop(displayImage: image, selection: CGRect(x: 4, y: 4, width: 1, height: 8), screenSize: screen))
+        XCTAssertNil(ScreenCapture.crop(displayImage: image, selection: CGRect(x: 4, y: 4, width: 8, height: 1), screenSize: screen))
+    }
+
+    private func solidImage(width: Int, height: Int, red: UInt8, green: UInt8, blue: UInt8) -> CGImage {
+        let bytesPerRow = width * 4
+        var data = Data(count: height * bytesPerRow)
+        for pixel in 0..<(width * height) {
+            data[pixel * 4] = red
+            data[pixel * 4 + 1] = green
+            data[pixel * 4 + 2] = blue
+            data[pixel * 4 + 3] = 255
+        }
+        let provider = CGDataProvider(data: data as CFData)!
+        return CGImage(
+            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
+    }
+}
+
 final class PinContractTests: XCTestCase {
     func testHalfOpenRectExcludesFarEdges() {
         let rect = PixelRect(x: 10, y: 20, width: 2, height: 3)
@@ -217,6 +255,31 @@ final class PinBoardTests: XCTestCase {
         XCTAssertFalse(pin.panel.isVisible)
         board.close(pin)
         board.close(other)
+    }
+
+    func testRevealPlacesThePinAndRestoreSkipsAClosedOne() throws {
+        let board = PinBoard()
+        let image = solidImage(width: 4, height: 4, red: 4, green: 5, blue: 6)
+        let first = try board.pinImage(image)
+        let second = try board.pinText("甲")
+        let firstFrame = NSRect(x: -2400, y: -2400, width: 48, height: 32)
+        let secondFrame = NSRect(x: -2200, y: -2400, width: 90, height: 40)
+        board.reveal(first, at: firstFrame)
+        board.reveal(second, at: secondFrame)
+        XCTAssertEqual(first.panel.frame, firstFrame)
+        XCTAssertTrue(first.panel.isVisible)
+        XCTAssertTrue(second.panel.isVisible)
+
+        let suspended = board.suspendVisiblePins()
+        XCTAssertEqual(suspended.count, 2)
+        XCTAssertFalse(first.panel.isVisible)
+        XCTAssertFalse(second.panel.isVisible)
+        board.close(first)
+        board.restoreSuspended(suspended)
+        XCTAssertFalse(first.panel.isVisible)
+        XCTAssertTrue(second.panel.isVisible)
+        XCTAssertEqual(second.panel.frame, secondFrame)
+        board.close(second)
     }
 
     func testPinningDoesNotClearTheTranslationStore() throws {

@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var clipboardMenuItem: NSMenuItem?
     private var translationObserver: NSObjectProtocol?
     private let translationPanelController = TranslationResultPanelController()
+    private let pinBoard = PinBoard()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `swift run` 启动的是普通可执行文件，不一定会自动采用 GUI 应用的激活策略。
@@ -73,6 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         captureMenuItem = captureItem
         updateCaptureMenuTitle()
         menu.addItem(withTitle: "框选识别（自动复制）", action: #selector(startOCR), keyEquivalent: "")
+        menu.addItem(withTitle: "框选贴图", action: #selector(startPin), keyEquivalent: "")
+        menu.addItem(withTitle: "剪贴板贴图", action: #selector(pinClipboard), keyEquivalent: "")
         let clipboardItem = menu.addItem(withTitle: "", action: #selector(translateClipboard), keyEquivalent: "")
         clipboardMenuItem = clipboardItem
         updateClipboardMenuTitle()
@@ -116,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: store,
             capture: { [weak self] in self?.captureRequested() },
             recognize: { [weak self] in self?.captureRequested(mode: .ocr) },
+            pin: { [weak self] in self?.startPin() },
             setHotkeyEnabled: { [weak self] enabled in self?.setHotkeyEnabled(enabled) }
         )
     }
@@ -130,6 +134,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func startOCR() {
         captureRequested(mode: .ocr)
+    }
+
+    @objc private func startPin() {
+        pinRequested()
+    }
+
+    @objc private func pinClipboard() {
+        switch ClipboardInput.read(from: .general) {
+        case .image(let image):
+            placeClipboardPin(size: pointSize(for: image)) {
+                try self.pinBoard.pinImage(image)
+            }
+        case .text(let text):
+            placeClipboardPin(size: NSSize(width: 240, height: 80)) {
+                try self.pinBoard.pinText(text)
+            }
+        case .empty:
+            guard store.state == .idle else { return }
+            store.status = "剪贴板没有可以贴上的文字或图片。"
+        }
+    }
+
+    private func placeClipboardPin(size: NSSize, make: () throws -> ScreenPin) {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let visible = screen?.visibleFrame ?? NSRect(x: mouse.x, y: mouse.y, width: size.width, height: size.height)
+        var frame = NSRect(x: mouse.x + 12, y: mouse.y - size.height - 12, width: size.width, height: size.height)
+        frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        do {
+            let pin = try make()
+            pinBoard.reveal(pin, at: frame)
+        } catch {
+            AppLogger.shared.error("剪贴板贴图失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func pointSize(for image: CGImage) -> NSSize {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        let scale = screen?.backingScaleFactor ?? 2
+        return NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
     }
 
     @objc private func translateClipboard() {
@@ -255,6 +301,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !submitted { self.store.status = "框选已取消。" }
                 AppLogger.shared.info("框选结束或取消")
                 self.visibilityController.restoreMainWindowAfterCapture(wasVisible: mainWindowWasVisible)
+            }
+        )
+    }
+
+    /// 贴图确认后才截图，不调用 `prepareForCapture`，因此不会取消主窗口里正在进行的翻译。
+    private func pinRequested() {
+        guard selectionOverlay == nil else {
+            AppLogger.shared.info("忽略贴图请求：框选面板已经存在")
+            return
+        }
+        guard checkRequiredPermissions() else {
+            if store.state == .idle {
+                store.status = "框选贴图需要屏幕录制权限；授权后重试。"
+            }
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        guard let screen else {
+            AppLogger.shared.error("贴图失败：找不到当前屏幕")
+            return
+        }
+        let suspended = pinBoard.suspendVisiblePins()
+        let mainWindowWasVisible = visibilityController.hideMainWindowForCapture()
+        var pinnedFrame: NSRect?
+        var pinnedImage: CGImage?
+        selectionOverlay = SelectionOverlay.present(
+            on: screen,
+            completion: { rect in
+                guard let image = ScreenCapture.capture(selection: rect, screen: screen) else { return }
+                pinnedImage = image
+                pinnedFrame = NSRect(
+                    x: screen.frame.minX + rect.minX,
+                    y: screen.frame.minY + rect.minY,
+                    width: rect.width,
+                    height: rect.height
+                )
+            },
+            onDismiss: { [weak self] in
+                guard let self else { return }
+                self.selectionOverlay = nil
+                self.visibilityController.restoreMainWindowAfterCapture(wasVisible: mainWindowWasVisible)
+                self.pinBoard.restoreSuspended(suspended)
+                if let pinnedImage, let pinnedFrame {
+                    do {
+                        let pin = try self.pinBoard.pinImage(pinnedImage)
+                        self.pinBoard.reveal(pin, at: pinnedFrame)
+                    } catch {
+                        AppLogger.shared.error("贴图失败：\(error.localizedDescription)")
+                    }
+                }
+                AppLogger.shared.info("贴图框选结束或取消")
             }
         )
     }

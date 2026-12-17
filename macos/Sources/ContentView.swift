@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject var visibilityController: AppVisibilityController
     let capture: () -> Void
     let recognize: () -> Void
+    let pin: () -> Void
     let setHotkeyEnabled: (Bool) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settingsShown = false
@@ -152,6 +153,7 @@ struct ContentView: View {
         actionButton("框选翻译", detail: store.captureShortcutTitle, icon: "viewfinder", tint: AppTheme.accent) { capture() }
         actionButton("翻译剪贴板", detail: store.clipboardShortcutTitle, icon: "doc.on.clipboard", tint: AppTheme.caramel) { store.translateClipboard() }
         actionButton("仅识别", detail: "框选文字 · 自动复制", icon: "text.viewfinder", tint: AppTheme.cocoa) { recognize() }
+        actionButton("框选贴图", detail: "钉在屏幕上", icon: "pin", tint: AppTheme.caramel) { pin() }
     }
 
     private func actionButton(_ title: String, detail: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {

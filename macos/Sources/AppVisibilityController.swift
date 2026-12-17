@@ -27,6 +27,7 @@ final class AppVisibilityController: ObservableObject {
 
     func showMainWindow(store: TranslationStore, capture: @escaping () -> Void,
                         recognize: @escaping () -> Void,
+                        pin: @escaping () -> Void,
                         setHotkeyEnabled: @escaping (Bool) -> Void) {
         if mainWindow == nil {
             let window = NSWindow(
@@ -42,7 +43,7 @@ final class AppVisibilityController: ObservableObject {
             window.isReleasedWhenClosed = false
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.contentView = NSHostingView(rootView: ContentView(capture: capture,
-                                                recognize: recognize, setHotkeyEnabled: setHotkeyEnabled)
+                                                recognize: recognize, pin: pin, setHotkeyEnabled: setHotkeyEnabled)
                 .environmentObject(store)
                 .environmentObject(self))
             window.center()

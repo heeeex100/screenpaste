@@ -445,27 +445,8 @@ final class TranslationStore: ObservableObject {
     }
 
     private func screenshot(selection: NSRect, screen: NSScreen) -> CGImage? {
-        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-              let image = CGDisplayCreateImage(CGDirectDisplayID(number.uint32Value)) else {
-            AppLogger.shared.error("截图失败：无法创建显示器图像，屏幕录制权限或显示器 ID 无效")
-            return nil
-        }
-        // SelectionOverlay 的 contentView 使用屏幕本地坐标（左下角为 0,0）。
-        // 不要再次减去 NSScreen 的全局 origin，否则副屏上的选区会整体偏移。
-        guard let crop = ScreenshotGeometry.cropRect(
-            selection: selection,
-            screenSize: screen.frame.size,
-            imageSize: CGSize(width: image.width, height: image.height)
-        ) else {
-            AppLogger.shared.error("截图失败：选区裁剪为空，screen=\(screen.frame), selection=\(selection)")
-            return nil
-        }
-        guard let result = image.cropping(to: crop) else {
-            AppLogger.shared.error("截图失败：CGImage 裁剪失败，crop=\(crop)")
-            return nil
-        }
-        AppLogger.shared.info("截图完成：像素尺寸 \(result.width)x\(result.height)")
-        return result
+        // 选区是遮罩的屏幕本地坐标。裁剪规则集中在 ScreenCapture，贴图和翻译共用。
+        ScreenCapture.capture(selection: selection, screen: screen)
     }
 
     private func recognitionLanguages() -> [String] {
