@@ -72,6 +72,31 @@ internal static partial class DesktopStyle
         CapinBrand.TintCaption(window);
     }
 
+    internal static Border Preference(string title, TextBlock detail, ComboBox picker, string id)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(3, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star), MaxWidth = 196 });
+        var info = new StackPanel { Margin = new Thickness(0, 0, 18, 0) };
+        var label = Label(title, 15, Ink, true);
+        info.Children.Add(label);
+        detail.Margin = new Thickness(0, 4, 0, 0);
+        info.Children.Add(detail);
+        row.Children.Add(info);
+        Field(picker);
+        picker.VerticalAlignment = VerticalAlignment.Center;
+        AutomationProperties.SetLabeledBy(picker, label);
+        AutomationProperties.SetAutomationId(picker, id);
+        Grid.SetColumn(picker, 1);
+        row.Children.Add(picker);
+        return new Border
+        {
+            Background = Surface, BorderBrush = Line, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 15, 18, 15),
+            Margin = new Thickness(0, 14, 0, 0), Child = row
+        };
+    }
+
     internal static void Field(Control field, bool square = false)
     {
         field.FontFamily = Font;

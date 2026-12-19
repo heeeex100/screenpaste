@@ -11,10 +11,10 @@ internal sealed class TranslationSettingsWindow : Window
 {
     internal TranslationSettingsWindow(ITranslationSettings settings)
     {
-        Title = "翻译设置";
+        Title = "模型服务";
         DesktopStyle.Dialog(this);
         var workArea = SystemParameters.WorkArea;
-        Width = Math.Min(480, workArea.Width);
+        Width = Math.Min(624, workArea.Width);
         MaxHeight = Math.Max(240, workArea.Height - 36);
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -54,9 +54,8 @@ internal sealed class TranslationSettingsForm : DockPanel
 
         Margin = new Thickness(0, 0, dialog is null ? 4 : 12, 0);
         var form = new StackPanel();
-        if (dialog is null) form.Children.Add(DesktopStyle.Heading("翻译设置"));
-        var description = DesktopStyle.Description("文字翻译只发送原文。图片翻译会在你确认后发送整张贴图。");
-        form.Children.Add(description);
+        if (dialog is null) form.Children.Add(DesktopStyle.Heading("模型服务"));
+        form.Children.Add(DesktopStyle.Description("选择支持图片输入的模型。只有确认发送后，图片才会交给所选服务。"));
         AddField(form, "服务", "TranslationProviderInput", provider);
         AddField(form, "模型", "TranslationModelInput", model);
         AddField(form, "目标语言", "TranslationTargetLanguageInput", target);

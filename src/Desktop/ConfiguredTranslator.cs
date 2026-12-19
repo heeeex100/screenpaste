@@ -8,8 +8,16 @@ using Dodo.Windows;
 
 namespace Dodo.Desktop;
 
-internal sealed class ConfiguredTranslator(HttpClient client, TranslationSettings settings) : ITranslator
+internal sealed class ConfiguredTranslator(HttpClient client, TranslationSettings settings) : ITranslator, ILearningNotesProvider
 {
+    public Task<LearningNotes> GenerateAsync(string source, string translation, CancellationToken cancellationToken)
+    {
+        if (!PluginCatalog.Current.Learning.Enabled) throw new InvalidOperationException("深入理解已关闭。");
+        var profile = settings.Load();
+        return new ApiLearningNotes(PluginCatalog.Current.Learning.Module, client, profile, settings.ReadKey(profile.Provider), Guid.NewGuid())
+            .GenerateAsync(source, translation, cancellationToken);
+    }
+
     public Task<string> TranslateAsync(string text, CancellationToken cancellationToken) =>
         CreateTranslator().TranslateAsync(text, cancellationToken);
 
@@ -18,10 +26,12 @@ internal sealed class ConfiguredTranslator(HttpClient client, TranslationSetting
 
     internal Task<ImageTranslation> TranslateImageAsync(PixelImage image, TranslationProfile confirmed, CancellationToken token)
     {
+        if (!PluginCatalog.Current.Translation.Enabled) throw new InvalidOperationException("图片翻译已关闭。");
         // Use the exact destination shown beside the upload button.
         var key = settings.ReadKey(confirmed.Provider);
         return new ApiTranslator(client, confirmed, key, Guid.NewGuid())
-            .TranslateImageWithLayoutAsync(image, VisionSettings.EncodePng, token);
+            .ReadAndTranslateImageAsync(PluginCatalog.Current.Translation.Module, image, VisionSettings.EncodePng, token, ModelTranslationPage.Current,
+                PluginCatalog.Current.Scene.Enabled ? PluginCatalog.Current.Scene.Module : null);
     }
 
     private ApiTranslator CreateTranslator()

@@ -40,6 +40,9 @@ internal static class TranslationProviderCases
             Console.WriteLine($"PASS T01 {provider}: endpoint, authentication, model, target language, exact edited text");
         }
 
+        using var plugins = new PluginFixture();
+        var catalog = Dodo.Desktop.PluginCatalog.Current;
+        var module = catalog.Translation.Module;
         var image = new PixelImage(1, 1, [10, 20, 30, 255]);
         var png = Dodo.Windows.VisionSettings.EncodePng(image);
         int uploads = 0;
@@ -48,33 +51,37 @@ internal static class TranslationProviderCases
             uploads++;
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
             var messages = json.RootElement.GetProperty("messages");
+            var prompt = messages[0].GetProperty("content").GetString()!;
+            Require(prompt.Contains("Silently infer context") == (uploads == 4), "Scene prompt is opt-in");
             var parts = messages[1].GetProperty("content");
             Require(messages[0].GetProperty("content").GetString()!.Contains("日语") &&
-                messages[0].GetProperty("content").GetString()!.Contains("[[left,top,right,bottom]]") &&
+                messages[0].GetProperty("content").GetString()!.Contains("<<<TRANSLATION>>>") &&
+                messages[0].GetProperty("content").GetString()!.Contains(uploads == 1 ? "idiomatic" : uploads == 2 ? "UI labels" : "original wording") &&
                 parts[1].GetProperty("image_url").GetProperty("url").GetString() ==
                 "data:image/png;base64," + Convert.ToBase64String(png), "Image and target language");
-            return Reply(HttpStatusCode.OK, """{"choices":[{"message":{"content":"[[100,50,350,200]] 画像"},"finish_reason":"stop"}]}""");
+            return Reply(HttpStatusCode.OK, """{"choices":[{"message":{"content":"image\n<<<TRANSLATION>>>\n画像"},"finish_reason":"stop"}]}""");
         })))
         {
             var api = new ApiTranslator(vision, new TranslationProfile("DeepSeek", "test", "日语"), Key);
-            Require(await api.TranslateImageAsync(image, Dodo.Windows.VisionSettings.EncodePng, default) == "画像",
+            Require((await api.ReadAndTranslateImageAsync(module, image, Dodo.Windows.VisionSettings.EncodePng, default)).Text == "画像",
                 "Direct image translation");
-            await Failure<OperationCanceledException>(api.TranslateImageAsync(image,
+            await Failure<OperationCanceledException>(api.ReadAndTranslateImageAsync(module, image,
                 Dodo.Windows.VisionSettings.EncodePng, new CancellationToken(true)));
             Require(uploads == 1, "Cancelled image must not be uploaded");
-            Console.WriteLine("PASS direct PNG translation, target language and cancellation");
+            foreach (var style in new[]{TranslationStyle.Software, TranslationStyle.Faithful})
+                await api.ReadAndTranslateImageAsync(module, image, Dodo.Windows.VisionSettings.EncodePng, default, style);
+            Require(uploads == 3, "One request per style");
+            catalog.Scene.SetEnabled(true);
+            var result = await api.ReadAndTranslateImageAsync(module, image, Dodo.Windows.VisionSettings.EncodePng, default,
+                TranslationStyle.Faithful, scene: catalog.Scene.Module);
+            Require(uploads == 4 && result.Text == "画像", "Scene adaptation uses one request and existing parser");
+            Console.WriteLine("PASS opt-in scene prompt and one upload");
+            Console.WriteLine("PASS direct PNG translation, three style prompts, target language and cancellation");
         }
 
-        var adjacent = ImageTranslation.Parse("[[0,0,300,150]] A\n[[300,0,800,150]] B");
-        Require(adjacent.Blocks.Count == 2 && adjacent.Text == "A" + Environment.NewLine + "B", "Adjacent translation blocks");
-        foreach (var bad in new[] { "[[0,0,1001,30]]", "[[4,3,2,1]]", "[[0,0,100,100]]", "[[x,3,4,5]]" })
-        {
-            var fallback = ImageTranslation.Parse($"[[0,0,200,200]] A\n{bad} B");
-            Require(fallback.Blocks.Count == 0 && fallback.Text == "A" + Environment.NewLine + "B",
-                "Bad bounds keep the translation without overlays");
-        }
-        Console.WriteLine("PASS invalid, overlapping, adjacent and out-of-bounds translation coordinates");
-
+        var pair = module.Parse("Open settings\n<<<TRANSLATION>>>\n打开设置");
+        Require(pair.Source == "Open settings" && pair.Text == "打开设置", "Image translation text pair");
+        Require(module.Parse("仅译文").Source == "", "No fabricated source");
         const string ocr = "令 DeepSeek V4. 1 Flash updated t0 version V4.1-Flash-1017. Search and fetc h. 分\nC++ C:\\test\\file";
         int requests = 0;
         using (var client = new HttpClient(new Stub(async (request, token) =>

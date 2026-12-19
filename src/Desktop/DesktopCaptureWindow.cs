@@ -827,7 +827,7 @@ internal sealed class DesktopCaptureWindow : Window
         var followUp = selection.DefaultCopies ? "复制" : selection.ConfirmText;
         const string selectionHint = "单击选中高亮区域，拖动可自由框选。Tab 切换范围，Shift+Tab 反向。";
         var hintLabel = DesktopStyle.Label(selectionHint + (selection.ConfirmOnRelease
-            ? (selection.PreviousArea.HasValue ? "R 重截上次区域，" : "") + "松开即钉住，F2 标注，F3 长截图，Esc 取消。"
+            ? (selection.PreviousArea.HasValue ? "R 重截上次区域，" : "") + (selection.ConfirmText == "预览翻译" ? "松开预览图片，确认后发送，Esc 取消。" : "松开即钉住，F2 标注，F3 长截图，Esc 取消。")
             : $"按 Enter {followUp}，Esc 取消。"), 14, DesktopStyle.Ink, emphasized: true);
         hintLabel.TextWrapping = TextWrapping.Wrap;
         hintLabel.TextAlignment = TextAlignment.Center;
@@ -906,7 +906,7 @@ internal sealed class DesktopCaptureWindow : Window
 
     internal void ShowAnnotationHint()
     {
-        if (hint.Child is TextBlock text) text.Text = "框选后标注，Enter 钉住，Ctrl+C 复制，Ctrl+S 保存，Esc 取消。";
+        if (hint.Child is TextBlock text) text.Text = $"框选后标注，Enter {selection.ConfirmText}，Ctrl+C 复制，Ctrl+S 保存，Esc 取消。";
         toolsOpen = true;
         annotate.Content = "收起标注";
     }

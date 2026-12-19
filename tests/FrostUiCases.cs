@@ -36,7 +36,9 @@ internal static partial class TranslationWindowCases
         var settings = new MemorySettings();
         var pointer = System.Windows.Forms.Cursor.Position;
         var dir = Directory.CreateDirectory(Path.Combine("obj", "frost-ui")).FullName;
-        var ocr = (ITextRecognizer)Activator.CreateInstance(assembly.GetType("Dodo.Desktop.RecognitionOptions", true)!, true)!;
+        using var plugins = new PluginFixture();
+        var languageFile = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".txt");
+        var ocr = new RecognitionOptions(languageFile);
         var main = new MainWindow(() => [], (_, _) => {}, ocr, settings, new ControlledTranslator(settings));
         main.Topmost = true;
         main.Show();
@@ -47,9 +49,11 @@ internal static partial class TranslationWindowCases
         {
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             SaveVisual((FrameworkElement)main.Content, Path.Combine(dir, "general.png"));
-            Click(main, "RecognitionSettingsNav");
+            Require(!Elements(main).Any(e => System.Windows.Automation.AutomationProperties.GetAutomationId(e) == "RecognitionSettingsNav"), "No separate language navigation");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             var lang = Find<ComboBox>(main, "VisionLocalLanguage");
+            Require(lang.ActualWidth is >= 120 and <= 197, "Compact OCR language selector");
+            SaveVisual((FrameworkElement)main.Content, Path.Combine(dir, "ocr.png"));
             var langCenter = lang.PointToScreen(new Point(lang.ActualWidth / 2, lang.ActualHeight / 2));
             var mainHandle = new System.Windows.Interop.WindowInteropHelper(main).Handle;
             main.Activate();
@@ -78,13 +82,20 @@ internal static partial class TranslationWindowCases
             SendMouse(0, lastPoint);
             await Until(() => last.IsMouseOver, "Moving onto dropdown option");
             SendClick();
-            await Until(() => lang.SelectedIndex == 4 && !lang.IsDropDownOpen, "Option selected locally without saving");
+            await Until(() => lang.SelectedIndex == 4 && !lang.IsDropDownOpen, "Language chosen");
             await Task.Delay(250);
+            Require(new RecognitionOptions(languageFile).Language == Dodo.Core.OcrLanguage.Korean, "Local language saved immediately");
+            File.Delete(languageFile);
+            Directory.CreateDirectory(languageFile);
+            lang.SelectedIndex = 1;
+            Require(lang.SelectedIndex == 4 && Find<TextBlock>(main, "VisionSettingsStatus").Text.Length > 0, "Failed save restores language");
+            Directory.Delete(languageFile);
             Click(main, "TranslationSettingsNav");
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             SaveVisual((FrameworkElement)main.Content, Path.Combine(dir, "settings.png"));
             var page = Find<ScrollViewer>(main, "SettingsView");
             Require(page.ScrollableHeight < 1, "Translation page fits the standard window");
+            main.MinHeight = 0; // Simulate a work area below the normal desktop minimum.
             main.Height = 310;
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             Require(page.ScrollableHeight > 0, "Shortened page scrolls");

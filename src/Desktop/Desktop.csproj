@@ -11,8 +11,10 @@
     <Nullable>enable</Nullable>
     <AssemblyName>Capin</AssemblyName>
     <Product>Capin</Product>
+    <Version>1.3.0-preview.2</Version>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Offline" />
     <None Update="ZXing.NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <EmbeddedResource Include="Assets/Capin.ico" LogicalName="Capin.ico" />
@@ -20,4 +22,21 @@
     <ProjectReference Include="../Windows/Windows.csproj" />
     <ProjectReference Include="../Providers/Providers.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Plugins/*/*.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="CapinPackage" Private="false" />
+  </ItemGroup>
+  <Target Name="PreparePluginPackages" AfterTargets="ResolveProjectReferences" BeforeTargets="CoreCompile">
+    <GetFileHash Files="@(CapinPackage)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="TrustedPackage" />
+    </GetFileHash>
+    <Error Condition="'@(TrustedPackage)' == ''" Text="No Capin extensions were built." />
+    <WriteLinesToFile File="$(IntermediateOutputPath)PackageList.g.cs" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="@(TrustedPackage->'[assembly: System.Reflection.AssemblyMetadata(&quot;Capin.%(Filename)&quot;, &quot;%(FileHash)&quot;)]')" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)PackageList.g.cs" />
+      <ContentWithTargetPath Include="@(TrustedPackage)" TargetPath="Packages/%(TrustedPackage.Filename).capinplugin"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -50,7 +50,9 @@ internal static partial class TranslationWindowCases
         var frame = new MonitorFrame(17, 23, new PixelImage(320, 240, pixels));
         var bounds = new PixelRect(42, 64, 80, 40);
         var settings = new MemorySettings();
-        var translator = new ControlledTranslator(settings);
+        using var client = new System.Net.Http.HttpClient();
+        var translator = (ITranslator)Activator.CreateInstance(typeof(MainWindow).Assembly.GetType("Dodo.Desktop.ConfiguredTranslator", true)!,
+            BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,[client,new Dodo.Windows.TranslationSettings()],null)!;
         var recognizedImages = new List<PixelImage>();
         var ocr = new PinEdgeOcr(recognizedImages);
         DesktopWindowTarget? target = null;
@@ -207,7 +209,7 @@ internal static partial class TranslationWindowCases
             var selectionField = typeof(MainWindow).GetField("desktopSelection", instance)!;
             await Until(() => selectionField.GetValue(main) is not null, "Screenshot command opened selection");
             var selection = selectionField.GetValue(main)!;
-            if (command == "StartCapture") selection.GetType().GetMethod("BeginAnnotation", instance)!.Invoke(selection, null);
+            if (command == "StartCapture" || checkSquareControls) selection.GetType().GetMethod("BeginAnnotation", instance)!.Invoke(selection, null);
             var overlayType = desktop.GetType("Dodo.Desktop.DesktopCaptureWindow", true)!;
             var overlay = Application.Current.Windows.Cast<Window>().Single(overlayType.IsInstanceOfType);
             selection.GetType().GetField("area", instance)!.SetValue(selection, bounds);
@@ -319,51 +321,16 @@ internal static partial class TranslationWindowCases
             }
 
             await SelectAndClick("StartTranslate", "DesktopCaptureConfirmButton");
-            await Until(() => Pin()?.IsVisible == true && recognizedImages.Count > 0, "Translation capture pins the selection");
-            var recognizedPin = Pin()!;
-            var source = Find<TextBox>(recognizedPin, "PinnedRecognitionText");
-            await Until(() => source.IsVisible && source.Text == "unrevised OCR", "Translation capture shows the original text on the pin");
-            var recognizedImage = recognizedImages.Single();
-            VerifyPixels(recognizedImage.Width, recognizedImage.Height, recognizedImage.CopyPixels());
-            Require(!source.IsReadOnly, "Recognition must show an editable source");
-            await Until(() => translator.Requests.Count == 1, "Translation capture automatically submits the recognized source");
-            Require(translator.Requests[0].Text == source.Text && recognizedImages.Count == 1,
-                "Translation must submit the complete source without repeating OCR");
-            translator.Requests[0].Result.SetResult("已翻译");
-            var translation = Find<TextBox>(recognizedPin, "PinnedLiveTranslationText");
-            await Until(() => translation.IsVisible && translation.Text == "已翻译", "Pin translation result");
-            await recognizedPin.Dispatcher.InvokeAsync(() => recognizedPin.UpdateLayout(), DispatcherPriority.ContextIdle);
-            if (checkSquareControls)
-            {
-                foreach (var box in new[] { source, translation })
-                {
-                    box.ApplyTemplate();
-                    VerifySquareBorder((Border)VisualTreeHelper.GetChild(box, 0), AutomationProperties.GetAutomationId(box));
-                }
-                foreach (var button in Elements(recognizedPin).OfType<Button>().Where(b => b.IsVisible))
-                    VerifySquareButton(button, AutomationProperties.GetAutomationId(button));
-                var panel = (Border)Elements(recognizedPin).OfType<Border>().Single(b =>
-                    b.Child is ScrollViewer viewer && viewer.Content is StackPanel && Elements(viewer).Contains(source));
-                VerifySquareBorder(panel, "Translation panel");
-                Console.WriteLine("PASS square translation panel, fields and controls");
-            }
-            var photo = Find<Image>(recognizedPin, "PinnedImage");
-            Require(source.PointToScreen(new Point()).Y >= photo.PointToScreen(new Point(0, photo.ActualHeight)).Y &&
-                translation.PointToScreen(new Point()).Y >= source.PointToScreen(new Point(0, source.ActualHeight)).Y,
-                "The original must follow the image and the translation must follow the original");
-            SaveSquareEvidence((FrameworkElement)recognizedPin.Content, "pin-source-and-translation.png");
-            source.Text = "Edited original";
-            Require(!translation.IsVisible && translation.Text.Length == 0, "Editing the original invalidates its translation");
-            Click(recognizedPin, "TranslateRecognitionButton");
-            await Until(() => translator.Requests.Count == 2, "Edited original can be submitted again");
-            Require(translator.Requests[1].Text == "Edited original", "The second request uses the revised source");
-            Click(recognizedPin, "CancelLiveTranslationButton");
-            translator.Requests[1].Result.TrySetResult("Delayed translation");
-            await recognizedPin.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
-            Require(!translation.IsVisible && translation.Text.Length == 0, "A cancelled request cannot show its late translation");
-            Console.WriteLine("PASS RP04 fixture: selected pixels, original text and fixed translation shown in order");
-            if (checkSquareControls)
-                Console.WriteLine("PASS SQ01–SQ02 fixture: compact pin, editor toolbar, action buttons and magnifier use square corners");
+            Window? PreviewWindow()=>Application.Current.Windows.Cast<Window>().FirstOrDefault(w=>w.GetType().Name=="ImageTranslationWindow");
+            await Until(()=>PreviewWindow()!=null,"Translation hotkey opens preview");
+            var dialog=PreviewWindow()!;
+            Require(Pin()==null && Find<Button>(dialog,"ImageTranslationSubmit").Content.ToString()=="发送图片并翻译","No extra pin or auto-upload");
+            var bitmap=(BitmapSource)Find<Image>(dialog,"ImageTranslationPreview").Source;
+            var raw=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];
+            bitmap.CopyPixels(raw,bitmap.PixelWidth*4,0);
+            VerifyPixels(bitmap.PixelWidth,bitmap.PixelHeight,raw);
+            dialog.Close();
+            Console.WriteLine("PASS screenshot translation goes directly to local preview with exact original pixels");
         }
         finally { main.Close(); }
     }

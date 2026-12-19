@@ -459,16 +459,11 @@ internal static partial class TranslationWindowCases
                     await SelectNative(reverse: false, nearWord: false);
                     int beforeTranslation = translator.Requests.Count;
                     SendControlEnter(handle);
-                    await Until(() => translator.Requests.Count == beforeTranslation + 1, "Selected translation sent once");
-                    var sent = translator.Requests[^1];
-                    Require(sent.Text == clipboard[^1] &&
-                        sent.Text.Replace("\r\n", "\n") == "this page\nSave your", "Only selected words sent");
-                    sent.Result.SetResult("选区译文");
-                    await Until(() => Find<TextBox>(nativePin, "PinnedLiveTranslationText").Text == "选区译文",
-                        "Selection result appears below the image");
+                    await nativePin.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Require(translator.Requests.Count == beforeTranslation, "Local selection stays offline");
                     OpenPinTextFromMenu(nativePin);
                     Require(editor.Text == "edited full draft", "Viewing full text restores existing edits");
-                    Console.WriteLine("PASS selection-only Ctrl+Enter translation and draft preservation.");
+                    Console.WriteLine("PASS offline selection and draft preservation.");
                 }
             }
             finally

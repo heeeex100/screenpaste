@@ -116,7 +116,7 @@ internal static class EditorAndVisionCases
                 _ => """{"meaning":}"""
             });
         }));
-        var notes = new ApiLearningNotes(notesClient, TranslationProfile.Default, "notes-fixture-key");
+        var notes = new ApiLearningNotes(Dodo.Desktop.PluginCatalog.Current.Learning.Module, notesClient, TranslationProfile.Default, "notes-fixture-key");
         Task<LearningNotes> GenerateNotes() => notes.GenerateAsync("original", "译文", default);
         var complete = new LearningNotes("句意", "表达", "词汇");
         Verify(await GenerateNotes() == complete, "Notes parsing");

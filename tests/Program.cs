@@ -118,6 +118,7 @@ internal static class Program
         }
         if (args.SequenceEqual(new[] { "--pin-presentation" }))
         {
+            using var plugins = new PluginFixture();
             TranslationWindowCases.RunPinPresentation();
             return;
         }
@@ -154,6 +155,7 @@ internal static class Program
         }
         if (args is ["--pin-first-fixture"] or ["--pin-first-fixture", "--square-controls"])
         {
+            using var plugins = new PluginFixture();
             TranslationWindowCases.RunPinPresentation(fixtureOnly: true, checkSquareControls: args.Length == 2);
             return;
         }
