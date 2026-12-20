@@ -9,13 +9,34 @@ using Dodo.Core;
 
 namespace Dodo.Desktop;
 
-internal enum EditorTool { Selection, Rectangle, Arrow, Pen, Text, Mosaic, Redact }
+internal enum EditorTool { Selection, Rectangle, Arrow, Pen, Text, Mosaic, Redact, Crop }
 
 internal sealed record EditorMark(EditorTool Tool, Point[] Points, Color Color, int Width, string Text = "")
 {
     internal Rect Bounds => new(Points[0], Points[^1]);
     internal bool HasPixels => Tool is EditorTool.Pen or EditorTool.Text || (Tool == EditorTool.Arrow
         ? Points[0] != Points[^1] : Bounds.Width > 0 && Bounds.Height > 0);
+
+    internal static void DrawStroke(DrawingContext drawing, IReadOnlyList<Point> path, Color color, int width)
+    {
+        var brush = new SolidColorBrush(color);
+        if (path.Count == 1)
+        {
+            drawing.DrawEllipse(brush, null, path[0], width / 2d, width / 2d);
+            return;
+        }
+        var line = new StreamGeometry();
+        using (var context = line.Open())
+        {
+            context.BeginFigure(path[0], false, false);
+            for (int i = 1; i < path.Count; i++) context.LineTo(path[i], true, true);
+        }
+        line.Freeze();
+        drawing.DrawGeometry(null, new Pen(brush, width)
+        {
+            StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round
+        }, line);
+    }
 
     internal void Draw(DrawingContext drawing)
     {
@@ -41,11 +62,7 @@ internal sealed record EditorMark(EditorTool Tool, Point[] Points, Color Color, 
                 drawing.DrawLine(pen, end, neck - normal * head * 0.47);
                 break;
             case EditorTool.Pen:
-                drawing.DrawEllipse(brush, null, start, Width / 2d, Width / 2d);
-                for (var index = 1; index < Points.Length; index++)
-                {
-                    drawing.DrawLine(pen, Points[index - 1], Points[index]);
-                }
+                DrawStroke(drawing, Points, Color, Width);
                 break;
             case EditorTool.Text:
                 var text = new FormattedText(Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
@@ -69,6 +86,10 @@ internal sealed class EditorDocument(PixelImage source)
     private readonly List<EditorMark> marks = new();
     private readonly Stack<EditorMark> undone = new();
     private PixelImage? flattened;
+    // Cache only the last raster boundary. Subsequent annotations stay vector until export.
+    private PixelImage? raster;
+    private int rasterCount;
+    internal EditorMark? LastMark => marks.Count == 0 ? null : marks[^1];
 
     internal bool CanUndo => marks.Count > 0;
     internal bool CanRedo => undone.Count > 0;
@@ -85,6 +106,7 @@ internal sealed class EditorDocument(PixelImage source)
         if (!CanUndo) return;
         undone.Push(marks[^1]);
         marks.RemoveAt(marks.Count - 1);
+        if (marks.Count < rasterCount) ResetRaster();
         flattened = null;
     }
 
@@ -98,6 +120,7 @@ internal sealed class EditorDocument(PixelImage source)
     internal void ReplaceSource(PixelImage image, int offsetX, int offsetY)
     {
         source = image;
+        ResetRaster();
         flattened = null;
         if (offsetX == 0 && offsetY == 0) return;
         var offset = new Vector(offsetX, offsetY);
@@ -114,14 +137,24 @@ internal sealed class EditorDocument(PixelImage source)
         }
     }
 
-    internal PixelImage Flatten()
+    private void ResetRaster()
     {
-        if (flattened is not null) return flattened;
-        var result = source;
+        raster = null;
+        rasterCount = 0;
+    }
+
+    internal PixelImage PreviewBase()
+    {
+        int boundary = marks.Count;
+        while (boundary > rasterCount && marks[boundary - 1].Tool is not (EditorTool.Redact or EditorTool.Mosaic or EditorTool.Crop))
+            boundary--;
+        if (boundary == rasterCount) return raster ?? source;
+        var result = raster ?? source;
         var vectors = new List<EditorMark>();
-        foreach (var mark in marks)
+        for (int i = rasterCount; i < boundary; i++)
         {
-            if (mark.Tool is EditorTool.Redact or EditorTool.Mosaic)
+            var mark = marks[i];
+            if (mark.Tool is EditorTool.Redact or EditorTool.Mosaic or EditorTool.Crop)
             {
                 result = DrawVectors(result, vectors);
                 vectors.Clear();
@@ -132,8 +165,21 @@ internal sealed class EditorDocument(PixelImage source)
                 vectors.Add(mark);
             }
         }
-        flattened = DrawVectors(result, vectors);
-        return flattened;
+        raster = result;
+        rasterCount = boundary;
+        return result;
+    }
+
+    internal void DrawAnnotations(DrawingContext drawing)
+    {
+        for (int i = rasterCount; i < marks.Count; i++) marks[i].Draw(drawing);
+    }
+
+    internal PixelImage Flatten()
+    {
+        if (flattened is not null) return flattened;
+        var image = PreviewBase();
+        return flattened = DrawVectors(image, marks.GetRange(rasterCount, marks.Count - rasterCount));
     }
 
     internal static void WritePng(PixelImage image, Stream output)
@@ -169,6 +215,7 @@ internal sealed class EditorDocument(PixelImage source)
         var bottom = Math.Clamp((int)bounds.Bottom, 0, image.Height);
         if (right <= left || bottom <= top) return image;
 
+        if (mark.Tool == EditorTool.Crop) return image.Crop(new PixelRect(left, top, right - left, bottom - top));
         var pixels = image.CopyPixels();
         if (mark.Tool == EditorTool.Redact)
         {

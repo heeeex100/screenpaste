@@ -155,7 +155,70 @@ internal static partial class TranslationWindowCases
             Console.WriteLine($"PASS Light theme popup {width}x{height}, opaque interior, checked pin and settings picker");
             menu.IsOpen = false;
             await Task.Delay(250);
+            PixelImage copied = null, pinned = null;
+            var original = (PinWindow)pin;
+            original.ImageClipboard = image => copied = image;
+            original.PinEditedCopy = image => pinned = image;
+            pin.Activate();
+            await Task.Delay(150);
+            PinTextShortcut(window, 0x45);
+            await Until(() => pin.OwnedWindows.OfType<PinEditorWindow>().Any(), "Ctrl+E opens editor");
+            var first = pin.OwnedWindows.OfType<PinEditorWindow>().Single();
+            OpenPinTextFromMenu(pin, "PinEdit");
+            await Task.Delay(300);
+            var editor = pin.OwnedWindows.OfType<PinEditorWindow>().Single();
+            Require(ReferenceEquals(first, editor), "Ctrl+E and menu share editor");
+            try
+            {
+                var canvas = Find<Grid>(editor, "EditCanvas");
+                async Task Drag(Point from, Point to)
+                {
+                    var start = canvas.PointToScreen(from);
+                    var end = canvas.PointToScreen(to);
+                    Require(WindowFromPoint(new ScreenPoint((int)start.X, (int)start.Y)) ==
+                        new System.Windows.Interop.WindowInteropHelper(editor).Handle, "Editor foreground");
+                    SendMouse(0, start);
+                    await Task.Delay(100);
+                    SendPinTextMouse(2);
+                    try { await Task.Delay(100); SendMouse(0, end); await Task.Delay(120); }
+                    finally { SendPinTextMouse(4); }
+                    await Task.Delay(250);
+                }
+                Click(editor, "EditCrop");
+                await Drag(new Point(100,100), new Point(900,800));
+                Click(editor, "EditCopy");
+                Require(Math.Abs(copied.Width - 800) <= 3 && Math.Abs(copied.Height - 700) <= 3, "Crop maps to original pixels");
+                var cropped = copied;
+                Click(editor, "EditRedact");
+                await Drag(new Point(50,50), new Point(250,250));
+                Click(editor, "EditPin");
+                Require(pinned.GetArgb(100,100) == unchecked((int)0xff000000) && original.Snapshot.CopyPixels().SequenceEqual(pixels),
+                    "Redacted copy independent of original");
+                Click(editor, "EditUndo");
+                Click(editor, "EditCopy");
+                Require(copied.SamePixels(cropped), "Undo redaction");
+                Click(editor, "EditUndo");
+                Click(editor, "EditCopy");
+                Require(copied.SamePixels(original.Snapshot), "Undo crop");
+                Click(editor, "EditRedo");
+                Click(editor, "EditCopy");
+                Require(copied.SamePixels(cropped), "Redo crop");
+                Click(editor, "EditArrow");
+                await Drag(new Point(250,300), new Point(450,480));
+                Click(editor, "EditCopy");
+                Require(!copied.SamePixels(cropped), "Arrow drawn on cropped pixels");
+                Click(editor, "EditText");
+                Find<TextBox>(editor, "EditCaption").Text = "Capin";
+                var beforeText = copied;
+                await Drag(new Point(80,100), new Point(80,100));
+                Click(editor, "EditCopy");
+                Require(!copied.SamePixels(beforeText), "Text placed on cropped pixels");
+                SaveVisual((FrameworkElement)editor.Content, Path.Combine(dir, "editor.png"));
+                Console.WriteLine("PASS pin menu, mouse crop, redact, undo/redo, copy and pin callbacks, intact original");
+            }
+            finally { Click(editor, "EditCopy"); editor.Close(); System.Windows.Forms.Cursor.Position = pointer; }
         }
         finally { pin.Close(); main.Close(); }
+        await ExerciseEditorViewport(dir);
     }
 }

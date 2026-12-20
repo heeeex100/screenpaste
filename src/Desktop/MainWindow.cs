@@ -731,6 +731,8 @@ public sealed class MainWindow : Window
 
     private void ShowPinAt(PinWindow pinWindow, bool activate, RecentPin? previous)
     {
+        pinWindow.PinEditedCopy = image => ShowPin(
+            new PinWindow(image, recognizer, liveTranslator, settings, ++nextPinNumber), activate: true);
         pinWindow.ClickThroughEnabled += number => NotifyPinClickThrough?.Invoke(number);
         pinWindow.WindowStartupLocation = WindowStartupLocation.Manual;
         pinWindow.ShowActivated = activate;

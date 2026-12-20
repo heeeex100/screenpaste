@@ -73,6 +73,42 @@ internal static class EditorAndVisionCases
         }
         var exported = Decode(output.ToArray());
         Verify(exported.SequenceEqual(expected), "Exported PNG differs from redacted image");
+        var refreshed = new Dodo.Desktop.EditorDocument(new PixelImage(width, height, bytes));
+        var operations = new[]
+        {
+            new Dodo.Desktop.EditorMark(Dodo.Desktop.EditorTool.Arrow, [new(2, 3), new(27, 19)], Colors.Red, 3),
+            new Dodo.Desktop.EditorMark(Dodo.Desktop.EditorTool.Redact, [new(4, 2), new(19, 13)], Colors.Black, 2),
+            new Dodo.Desktop.EditorMark(Dodo.Desktop.EditorTool.Rectangle, [new(8, 5), new(27, 23)], Colors.Blue, 2),
+            new Dodo.Desktop.EditorMark(Dodo.Desktop.EditorTool.Crop, [new(28, 24), new(6, 3)], Colors.Black, 2),
+            new Dodo.Desktop.EditorMark(Dodo.Desktop.EditorTool.Mosaic, [new(2, 2), new(21, 15)], Colors.Black, 2),
+            new Dodo.Desktop.EditorMark(Dodo.Desktop.EditorTool.Pen, [new(2, 1), new(19, 19)], Colors.Green, 2)
+        };
+        var states = new List<PixelImage> { refreshed.Flatten() };
+        var direct = new Dodo.Desktop.EditorDocument(states[0]);
+        foreach (var operation in operations)
+        {
+            direct.Add(operation);
+            refreshed.Add(operation);
+            refreshed.PreviewBase();
+            states.Add(refreshed.Flatten());
+        }
+        Verify(direct.Flatten().SamePixels(states[^1]), "Raster cache preserves operation order");
+        for (int i = states.Count - 2; i >= 0; --i)
+        {
+            refreshed.Undo();
+            Verify(refreshed.Flatten().SamePixels(states[i]), "Undo at raster boundary");
+        }
+        foreach (var restored in states.Skip(1))
+        {
+            refreshed.Redo();
+            Verify(refreshed.Flatten().SamePixels(restored), "Redo at raster boundary");
+        }
+        refreshed.Undo();
+        refreshed.Undo();
+        refreshed.Undo();
+        refreshed.Add(operations[1]);
+        Verify(!refreshed.CanRedo && refreshed.Flatten().Width == width, "New annotation after undo discards crop");
+        Console.WriteLine("PASS raster and vector cache order, crop, undo and redo branches");
         int httpCalls = 0;
         using var client = new HttpClient(new Handler(async request =>
         {

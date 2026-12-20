@@ -34,6 +34,7 @@ internal sealed class PinWindow : Window
 
     internal event Action<int>? ClickThroughEnabled;
     internal int Number { get; }
+    internal Action<PixelImage>? PinEditedCopy { get; set; }
     internal PixelImage? Snapshot { get; }
     private Button? hoverClose;
     internal Action<PixelImage> ImageClipboard { get; set; } = DesktopSelection.CopyImage;
@@ -334,6 +335,26 @@ internal sealed class PinWindow : Window
                 else { if (dialog.WindowState == WindowState.Minimized) dialog.WindowState = WindowState.Normal; dialog.Activate(); }
             };
         }
+        PinEditorWindow? editor = null;
+        Closing += (_, e) =>
+        {
+            if (editor is not { IsVisible: true }) return;
+            editor.Close();
+            if (editor is { IsVisible: true }) e.Cancel = true;
+        };
+        void EditImage()
+        {
+            if (snapshot == null) return;
+            if (editor != null)
+            {
+                if (editor.WindowState == WindowState.Minimized) editor.WindowState = WindowState.Normal;
+                editor.Activate();
+                return;
+            }
+            editor = new PinEditorWindow(snapshot, ImageClipboard, PinEditedCopy) { Owner = this };
+            editor.Closed += (_, _) => editor = null;
+            editor.Show();
+        }
         var menu = CreateOptions(snapshot is null ? null : CopyImage, SaveImage, clipboardText,
             setClipboard ?? Clipboard.SetText, settings, openRecognition, translateImage);
         if (snapshot is not null)
@@ -348,6 +369,10 @@ internal sealed class PinWindow : Window
             });
             menu.Items.Remove(item);
             menu.Items.Insert(2, item);
+            var edit = MenuAction(menu, "编辑图片…", "PinEdit", EditImage);
+            edit.InputGestureText = "Ctrl+E";
+            menu.Items.Remove(edit);
+            menu.Items.Insert(2, edit);
         }
         var copyEntry = snapshot is null ? null : menu.Items.OfType<MenuItem>()
             .First(item => AutomationProperties.GetAutomationId(item) == "PinCopy");
@@ -432,11 +457,12 @@ internal sealed class PinWindow : Window
                 else if (imageText?.ClearSelection() != true) Close();
             }
             else if (snapshot is not null && Keyboard.Modifiers == ModifierKeys.Control &&
-                e.Key is Key.C or Key.S && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+                e.Key is Key.C or Key.S or Key.E && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
             {
                 e.Handled = true;
                 if (e.IsRepeat) return;
-                if (e.Key == Key.S) SaveImage();
+                if (e.Key == Key.E) EditImage();
+                else if (e.Key == Key.S) SaveImage();
                 else if (imageText?.GetFocusedSelection() is { } selected) CopySelection(selected);
                 else if (imageText?.IsSelectingRegion == true) ShowCopyStatus("正在局部识别…");
                 else CopyImage();
