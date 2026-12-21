@@ -154,6 +154,74 @@ final class PinEditorTests: XCTestCase {
         XCTAssertEqual(PinTool.crop.constrain(CGPoint(x: 28,y: 9), from: .zero), CGPoint(x: 9,y: 9))
     }
 
+    func testHoverToolbarTargetsToolsAndPreservesEdits() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        defer { for pin in board.pins { pin.editor?.confirmDiscard = { true }; board.close(pin) } }
+        let pin = try board.pinImage(sample())
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let frame = CGRect(x: screen.minX + 120, y: screen.minY + 120, width: 400, height: 240)
+        board.reveal(pin, at: frame)
+        let host = try XCTUnwrap(pin.panel.contentView)
+        host.layoutSubtreeIfNeeded()
+        let bar = try XCTUnwrap(host.subviews.compactMap { $0 as? PinEditToolbar }.first)
+        let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil))
+        host.mouseExited(with: event)
+        XCTAssertTrue(bar.isHidden)
+        host.mouseEntered(with: event)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertEqual(bar.frame.midX, host.bounds.midX, accuracy: 0.5)
+        let stack = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSStackView }.first)
+        let tools = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(tools.count, PinTool.allCases.count)
+        for (button, tool) in zip(tools, PinTool.allCases) {
+            XCTAssertEqual(button.toolTip, tool.rawValue)
+            XCTAssertNotNil(button.image)
+            let centre = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: host)
+            XCTAssertTrue(host.hitTest(centre) === button, tool.rawValue)
+        }
+        let optionMove = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: .zero,
+            modifierFlags: .option, timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 0, pressure: 0))
+        host.mouseMoved(with: optionMove)
+        XCTAssertTrue(bar.isHidden)
+        host.mouseEntered(with: event)
+        try XCTUnwrap(tools.first).performClick(nil)
+        let editor = try XCTUnwrap(pin.editor)
+        XCTAssertEqual(editor.model.tool, .crop)
+        try XCTUnwrap(tools.first { $0.toolTip == "文字" }).performClick(nil)
+        XCTAssertTrue(pin.editor === editor)
+        XCTAssertEqual(editor.model.tool, .text)
+        editor.model.caption = "未定位文字"
+        try XCTUnwrap(tools.last).performClick(nil)
+        XCTAssertEqual(editor.model.tool, .text)
+        XCTAssertEqual(editor.model.caption, "未定位文字")
+        editor.model.cancelText()
+        try XCTUnwrap(tools.last).performClick(nil)
+        XCTAssertEqual(editor.model.tool, .blackout)
+        XCTAssertEqual(pin.contentFrame, frame)
+        board.hideAll()
+        XCTAssertTrue(bar.isHidden)
+        board.showAll()
+        pin.panel.setContentSize(CGSize(width: 130, height: 100))
+        host.layoutSubtreeIfNeeded()
+        host.mouseEntered(with: event)
+        XCTAssertFalse(bar.isHidden)
+        XCTAssertTrue(stack.isHidden)
+        XCTAssertTrue(host.bounds.contains(bar.frame))
+        let compact = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSButton }.first)
+        XCTAssertTrue(host.hitTest(CGPoint(x: bar.frame.midX, y: bar.frame.midY)) === compact)
+        pin.panel.setContentSize(frame.size)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(stack.isHidden)
+        let text = try board.pinText("文字")
+        let textView = try XCTUnwrap(text.panel.contentView)
+        XCTAssertFalse(textView.subviews.contains { $0 is PinEditToolbar })
+    }
+
     func testEditorReuseCopyDuplicateAndClose() throws {
         _ = NSApplication.shared
         let board = PinBoard()

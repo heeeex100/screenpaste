@@ -26,6 +26,11 @@ final class PinEditor: ObservableObject {
         self.output = output
     }
 
+    func select(_ next: PinTool) {
+        guard next != tool, canvas?.draft == nil, commitText() else { return }
+        tool = next
+    }
+
     func mark(at point: CGPoint) -> PinMark {
         PinMark(tool: tool, start: point, color: Self.colors[color].1, width: width, caption: caption)
     }
@@ -100,7 +105,7 @@ struct PinEditorView: View {
                     ForEach(PinTool.allCases, id: \.self) { tool in
                         let selected = model.tool == tool
                         Button {
-                            if model.tool != tool && model.commitText() { model.tool = tool }
+                            model.select(tool)
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: tool.icon).font(.system(size: 15))

@@ -32,7 +32,8 @@ final class PinGlassTests: XCTestCase {
         root.image = backdrop
         root.wantsLayer = true
         window.contentView = root
-        let content = CGRect(x: 85, y: 69, width: 340, height: 122)
+        let content = CGRect(x: (size.width - image.size.width) / 2, y: (size.height - image.size.height) / 2,
+                             width: image.size.width, height: image.size.height)
         let glass = PinGlass(image: image, frame: content)
         root.addSubview(glass)
         window.center()
@@ -97,22 +98,22 @@ final class PinGlassTests: XCTestCase {
         let event = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
         for dark in [false, true] {
-            let size = CGSize(width: 340, height: 122)
+            let size = CGSize(width: 400, height: 178)
             let image = NSImage(size: size, flipped: false) { bounds in
                 (dark ? NSColor(srgbRed: 0.11, green: 0.13, blue: 0.17, alpha: 1) : .white).setFill()
                 bounds.fill()
-                for x in stride(from: 24, through: 320, by: 24) {
+                for x in stride(from: 24, through: 380, by: 24) {
                     NSColor.systemTeal.withAlphaComponent(0.65).setFill()
                     CGRect(x: x, y: 0, width: 4, height: 14).fill()
                 }
                 let color: NSColor = dark ? .white : .black
                 ("清晨的光线 · Morning light  08:30" as NSString).draw(
-                    at: CGPoint(x: 24, y: 17), withAttributes: [.font: NSFont.systemFont(ofSize: 10),
+                    at: CGPoint(x: 24, y: 72), withAttributes: [.font: NSFont.systemFont(ofSize: 10),
                                                                .foregroundColor: color])
-                ("A quiet morning" as NSString).draw(at: CGPoint(x: 23, y: 75), withAttributes: [
+                ("A quiet morning" as NSString).draw(at: CGPoint(x: 23, y: 130), withAttributes: [
                     .font: NSFont.boldSystemFont(ofSize: 19), .foregroundColor: color])
                 ("The first light fell across the valley,\nturning the mist a pale blue." as NSString).draw(
-                    at: CGPoint(x: 23, y: 34), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: color])
+                    at: CGPoint(x: 23, y: 89), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: color])
                 return true
             }
             if let path = ProcessInfo.processInfo.environment["CAPIN_GLASS_PREVIEW_DIR"] {

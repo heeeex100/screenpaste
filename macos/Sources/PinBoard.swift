@@ -80,7 +80,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
 
     @objc private func enablePassThrough(_ item: NSMenuItem) {
         guard let pin = item.representedObject as? ScreenPin else { return }
-        (pin.panel.contentView as? PinSurface)?.closeButton.isHidden = true
+        (pin.panel.contentView as? PinSurface)?.hideControls()
         pin.panel.ignoresMouseEvents = true
     }
 
@@ -90,7 +90,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
             pin.editor?.orderOut(nil)
             pin.restoreDetail = pin.detail?.isVisible == true
             pin.detail?.orderOut(nil)
-            (pin.panel.contentView as? PinSurface)?.closeButton.isHidden = true
+            (pin.panel.contentView as? PinSurface)?.hideControls()
             pin.panel.orderOut(nil)
         }
     }
@@ -167,7 +167,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     func suspendVisiblePins() -> [ScreenPin] {
         let visible = pins.filter { $0.panel.isVisible }
         for pin in visible {
-            (pin.panel.contentView as? PinSurface)?.closeButton.isHidden = true
+            (pin.panel.contentView as? PinSurface)?.hideControls()
             pin.panel.orderOut(nil)
         }
         return visible
@@ -209,6 +209,9 @@ final class PinBoard: NSObject, NSMenuDelegate {
         (panel.contentView as? PinSurface)?.onClose = { [weak self, weak pin] in
             if let pin { self?.close(pin) }
         }
+        (panel.contentView as? PinSurface)?.toolbar?.edit = { [weak self, weak pin] tool in
+            if let pin { self?.edit(pin, tool: tool) }
+        }
         panel.acceptsImageShortcuts = content.image != nil
         panel.copySelection = { [weak self, weak panel] in
             guard let self, let surface = panel?.contentView as? PinSurface,
@@ -248,9 +251,13 @@ final class PinBoard: NSObject, NSMenuDelegate {
         if let pin = sender.representedObject as? ScreenPin { edit(pin) }
     }
 
-    func edit(_ pin: ScreenPin) {
+    func edit(_ pin: ScreenPin, tool: PinTool? = nil) {
         guard pins.contains(where: { $0 === pin }), let image = pin.content.image else { return }
-        if let editor = pin.editor { editor.showEditor(); return }
+        if let editor = pin.editor {
+            editor.showEditor()
+            if let tool { editor.model.select(tool) }
+            return
+        }
         let model = PinEditor(image) { [weak self, weak pin] output, result in
             guard let self, let pin, !pin.lifetime.isCancellationRequested else { return false }
             switch output {
@@ -265,6 +272,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
                 return true
             }
         }
+        if let tool { model.tool = tool }
         let editor = PinEditorWindow(model: model)
         editor.onClose = { [weak pin] in pin?.editor = nil }
         pin.editor = editor
@@ -412,19 +420,44 @@ private final class PinSurface: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         addTrackingArea(NSTrackingArea(rect: .zero,
-            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
+            options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
             owner: self, userInfo: nil))
     }
 
     required init?(coder: NSCoder) { nil }
 
     override func mouseEntered(with event: NSEvent) {
+        bypassToolbar = event.modifierFlags.contains(.option)
         closeButton.isHidden = window?.ignoresMouseEvents != false
+        updateToolbar()
         if !closeButton.isHidden { prepareTextSelection() }
     }
 
-    override func mouseExited(with event: NSEvent) { closeButton.isHidden = true }
-    override func viewDidHide() { super.viewDidHide(); closeButton.isHidden = true }
+    private var bypassToolbar = false
+
+    override func mouseMoved(with event: NSEvent) {
+        let bypass = event.modifierFlags.contains(.option)
+        if bypass != bypassToolbar {
+            bypassToolbar = bypass
+            updateToolbar()
+        }
+        super.mouseMoved(with: event)
+    }
+
+    override func mouseExited(with event: NSEvent) { hideControls() }
+    override func viewDidHide() { super.viewDidHide(); hideControls() }
+
+    private(set) var toolbar: PinEditToolbar?
+
+    func hideControls() {
+        closeButton.isHidden = true
+        toolbar?.isHidden = true
+    }
+
+    private func updateToolbar() {
+        toolbar?.isHidden = closeButton.isHidden || bypassToolbar || dragOrigin != nil
+            || bounds.width < 56 || bounds.height < 80
+    }
 
     private var glass: PinGlass?
 
@@ -443,6 +476,9 @@ private final class PinSurface: NSView {
         glass = overlay
         sourceImage = image
         addSubview(overlay)
+        let bar = PinEditToolbar(frame: .zero)
+        toolbar = bar
+        addSubview(bar)
     }
 
     private func prepareTextSelection() {
@@ -455,7 +491,7 @@ private final class PinSurface: NSView {
             overlay.autoresizingMask = [.width, .height]
             overlay.preferredInteractionTypes = .textSelection
             overlay.isSupplementaryInterfaceHidden = true
-            self.addSubview(overlay, positioned: .below, relativeTo: self.closeButton)
+            self.addSubview(overlay, positioned: .below, relativeTo: self.toolbar)
             overlay.trackingImageView = glass.picture
             overlay.analysis = analysis
             self.liveText = overlay
@@ -463,6 +499,7 @@ private final class PinSurface: NSView {
     }
 
     func stopInteraction() {
+        hideControls()
         dragOrigin = nil
         analysisTask?.cancel()
         analysisTask = nil
@@ -478,12 +515,15 @@ private final class PinSurface: NSView {
         let inset = max(0, min(3, floor((side-size)/2)))
         let origin = CGPoint(x: inset, y: bounds.maxY-size-inset)
         closeButton.frame = NSRect(origin: origin, size: CGSize(width: size, height: size))
+        toolbar?.position(in: bounds)
+        updateToolbar()
     }
 
     // Keep the background material out of dragging, double-click and context menu handling.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
         if hit === closeButton || hit.isDescendant(of: closeButton) { return closeButton }
+        if let toolbar, hit === toolbar || hit.isDescendant(of: toolbar) { return hit }
         if dragOrigin == nil, let liveText, NSApp.currentEvent?.type != .rightMouseDown,
            NSApp.currentEvent?.modifierFlags.contains(.control) != true {
             // VisionKit tests against the top-left of the image. AppKit hitTest receives
@@ -516,6 +556,7 @@ private final class PinSurface: NSView {
         liveText?.resetSelection()
         if event.clickCount == 2 { copyImage?(); return }
         dragOrigin = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        updateToolbar()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -529,6 +570,7 @@ private final class PinSurface: NSView {
     override func mouseUp(with event: NSEvent) {
         guard glass != nil else { super.mouseUp(with: event); return }
         dragOrigin = nil
+        updateToolbar()
     }
 
     override var mouseDownCanMoveWindow: Bool { glass == nil }
