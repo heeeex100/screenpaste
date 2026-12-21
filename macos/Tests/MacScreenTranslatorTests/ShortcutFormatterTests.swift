@@ -3,6 +3,15 @@ import XCTest
 @testable import MacScreenTranslator
 
 final class ShortcutFormatterTests: XCTestCase {
+    @MainActor
+    func testDefaultScreenshotPinsWithShiftCommandX() {
+        let store = TranslationStore(apiKey: "")
+        XCTAssertEqual(store.screenshotShortcut.keyCode, UInt32(kVK_ANSI_X))
+        XCTAssertEqual(store.screenshotShortcut.modifiers, UInt32(shiftKey | cmdKey))
+        XCTAssertEqual(store.screenshotShortcutTitle, "⇧⌘X")
+        XCTAssertEqual(store.pinShortcutTitle, "⌃⇧X")
+    }
+
     func testDefaultCaptureShortcut() {
         XCTAssertEqual(ShortcutFormatter.title(keyCode: UInt32(kVK_ANSI_T),
                                               modifiers: UInt32(controlKey | shiftKey)), "⌃⇧T")
@@ -10,7 +19,7 @@ final class ShortcutFormatterTests: XCTestCase {
 
     func testModifierSymbolsHaveStableDisplayOrder() {
         XCTAssertEqual(ShortcutFormatter.title(keyCode: UInt32(kVK_ANSI_V),
-                                              modifiers: UInt32(shiftKey | cmdKey | controlKey | optionKey)), "⌘⌥⌃⇧V")
+                                              modifiers: UInt32(shiftKey | cmdKey | controlKey | optionKey)), "⌃⌥⇧⌘V")
     }
 
     func testUnrelatedModifierBitsDoNotAppear() {

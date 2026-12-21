@@ -181,8 +181,8 @@ final class TranslationStore: ObservableObject {
     @AppStorage("clipboardHotKeyCode") private var clipboardHotKeyCode = Int(kVK_ANSI_V)
     @AppStorage("clipboardHotKeyModifiers") private var clipboardHotKeyModifiers = Int(controlKey | shiftKey)
 
-    @AppStorage("screenshotHotKeyCode") private var screenshotKey = Int(kVK_ANSI_S)
-    @AppStorage("screenshotHotKeyModifiers") private var screenshotModifiers = Int(controlKey | shiftKey)
+    @AppStorage("screenshotHotKeyCode") private var screenshotKey = Int(kVK_ANSI_X)
+    @AppStorage("screenshotHotKeyModifiers") private var screenshotModifiers = Int(cmdKey | shiftKey)
     var screenshotShortcut: (keyCode: UInt32, modifiers: UInt32) {
         (UInt32(screenshotKey), UInt32(screenshotModifiers))
     }
@@ -691,10 +691,10 @@ final class TranslationStore: ObservableObject {
 enum ShortcutFormatter {
     static func title(keyCode: UInt32, modifiers: UInt32) -> String {
         var title = ""
-        if modifiers & UInt32(cmdKey) != 0 { title += "⌘" }
-        if modifiers & UInt32(optionKey) != 0 { title += "⌥" }
         if modifiers & UInt32(controlKey) != 0 { title += "⌃" }
+        if modifiers & UInt32(optionKey) != 0 { title += "⌥" }
         if modifiers & UInt32(shiftKey) != 0 { title += "⇧" }
+        if modifiers & UInt32(cmdKey) != 0 { title += "⌘" }
         return title + keyTitle(for: keyCode)
     }
 
