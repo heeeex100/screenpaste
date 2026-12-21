@@ -159,7 +159,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     /// 把已钉的内容显示在给定的屏幕坐标。不在板上的贴图会被忽略。
     func reveal(_ pin: ScreenPin, at frame: NSRect) {
         guard pins.contains(where: { $0 === pin }) else { return }
-        pin.panel.setFrame(frame.insetBy(dx: -pin.margin, dy: -pin.margin), display: true)
+        pin.panel.setFrame(frame, display: true)
         pin.panel.orderFrontRegardless()
     }
 
@@ -261,8 +261,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
                 let bounds = pin.panel.screen?.visibleFrame ?? pin.panel.frame
                 let size = CGSize(width: CGFloat(result.width) * pin.contentFrame.width / CGFloat(image.width),
                                   height: CGFloat(result.height) * pin.contentFrame.height / CGFloat(image.height))
-                let area = bounds.insetBy(dx: copy.margin, dy: copy.margin)
-                self.reveal(copy, at: PinPlacement.beside(pin.panel.frame, size: size, in: area))
+                self.reveal(copy, at: PinPlacement.beside(pin.panel.frame, size: size, in: bounds))
                 return true
             }
         }
@@ -312,10 +311,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
 
     private static func makePanel(for content: PinContent, pasteboard: NSPasteboard) -> PinPanel {
         let size = panelSize(for: content)
-        let margin = content.image == nil ? 0 : PinGlass.margin
-        let outerSize = CGSize(width: size.width+2*margin, height: size.height+2*margin)
         let panel = PinPanel(
-            contentRect: NSRect(origin: .zero, size: outerSize),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -328,7 +325,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let surface = PinSurface(frame: NSRect(origin: .zero, size: outerSize))
+        let surface = PinSurface(frame: NSRect(origin: .zero, size: size))
         surface.autoresizingMask = [.width, .height]
         if let image = content.image {
             panel.isOpaque = false
@@ -369,8 +366,7 @@ final class ScreenPin: NSObject, NSWindowDelegate {
     let lifetime: PinLifetime
     private(set) var job: TranslationJob
     let panel: NSPanel
-    var margin: CGFloat { content.image == nil ? 0 : PinGlass.margin }
-    var contentFrame: CGRect { panel.frame.insetBy(dx: margin, dy: margin) }
+    var contentFrame: CGRect { panel.frame }
 
     fileprivate init(content: PinContent, panel: NSPanel) {
         self.content = content
@@ -475,31 +471,12 @@ private final class PinSurface: NSView {
         liveText = nil
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didMoveNotification, object: nil)
-        if let window {
-            NotificationCenter.default.addObserver(self, selector: #selector(repositionClose),
-                name: NSWindow.didMoveNotification, object: window)
-        }
-    }
-
-    @objc private func repositionClose() { needsLayout = true }
-
     override func layout() {
         super.layout()
         let side = min(bounds.width, bounds.height)
         let size = min(side, max(14, min(24, floor(side * 0.5))))
         let inset = max(0, min(3, floor((side-size)/2)))
-        var origin = CGPoint(x: inset, y: bounds.maxY-size-inset)
-        if let window, let screen = window.screen {
-            // A capture can start against the screen edge, leaving the outer margin offscreen.
-            let visible = window.frame.intersection(screen.visibleFrame)
-            if visible.width >= size, visible.height >= size {
-                origin.x += min(PinGlass.margin, visible.minX - window.frame.minX)
-                origin.y -= min(PinGlass.margin, window.frame.maxY - visible.maxY)
-            }
-        }
+        let origin = CGPoint(x: inset, y: bounds.maxY-size-inset)
         closeButton.frame = NSRect(origin: origin, size: CGSize(width: size, height: size))
     }
 

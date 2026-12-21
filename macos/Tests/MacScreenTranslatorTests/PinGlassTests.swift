@@ -33,8 +33,7 @@ final class PinGlassTests: XCTestCase {
         root.wantsLayer = true
         window.contentView = root
         let content = CGRect(x: 85, y: 69, width: 340, height: 122)
-        let frame = content.insetBy(dx: -PinGlass.margin, dy: -PinGlass.margin)
-        let glass = PinGlass(image: image, frame: frame)
+        let glass = PinGlass(image: image, frame: content)
         root.addSubview(glass)
         window.center()
         window.orderFrontRegardless()
@@ -70,6 +69,10 @@ final class PinGlassTests: XCTestCase {
             let image = NSImage(size: size, flipped: false) { bounds in
                 (dark ? NSColor(srgbRed: 0.11, green: 0.13, blue: 0.17, alpha: 1) : .white).setFill()
                 bounds.fill()
+                for x in stride(from: 24, through: 320, by: 24) {
+                    NSColor.systemTeal.withAlphaComponent(0.65).setFill()
+                    CGRect(x: x, y: 0, width: 4, height: 14).fill()
+                }
                 let color: NSColor = dark ? .white : .black
                 ("A quiet morning" as NSString).draw(at: CGPoint(x: 23, y: 75), withAttributes: [
                     .font: NSFont.boldSystemFont(ofSize: 19), .foregroundColor: color])
@@ -89,13 +92,13 @@ final class PinGlassTests: XCTestCase {
             surface.layoutSubtreeIfNeeded()
             XCTAssertEqual(pin.contentFrame, frame)
             let glass = try XCTUnwrap(surface.subviews.compactMap { $0 as? PinGlass }.first)
-            XCTAssertEqual(glass.picture.frame, glass.bounds.insetBy(dx: 4, dy: 4))
+            XCTAssertEqual(glass.picture.frame, glass.bounds)
             XCTAssertEqual(glass.picture.frame.size, size)
             #if compiler(>=6.2)
             if #available(macOS 26, *) {
                 let material = try XCTUnwrap(glass.subviews.first as? NSGlassEffectView)
                 XCTAssertEqual(material.style, .clear)
-                XCTAssertEqual(material.alphaValue, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.8)
+                XCTAssertEqual(material.alphaValue, 1)
             }
             #endif
             let button = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }.first)

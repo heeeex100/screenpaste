@@ -2,30 +2,22 @@ import AppKit
 
 /// Keep the image above the system material so it never blurs the captured pixels.
 final class PinGlass: NSView {
-    static let margin: CGFloat = 4
-    static let radius: CGFloat = 12
-    let picture = NSImageView()
+    static let radius: CGFloat = 10
+    let picture: NSImageView = RefractingPicture()
 
     init(image: NSImage, frame: CGRect) {
         super.init(frame: frame)
         autoresizingMask = [.width, .height]
         let material = Self.material(in: bounds)
         material.autoresizingMask = [.width, .height]
-        let reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        material.alphaValue = reduceTransparency ? 1 : 0.8
         addSubview(material)
-        if !reduceTransparency {
-            let glint = PinEdgeHighlight(frame: bounds)
-            glint.autoresizingMask = [.width, .height]
-            addSubview(glint)
-        }
         picture.wantsLayer = true
-        picture.layer?.cornerRadius = Self.radius - Self.margin
+        picture.layer?.cornerRadius = Self.radius
         picture.layer?.cornerCurve = .continuous
         picture.layer?.masksToBounds = true
         picture.image = image
         picture.imageScaling = .scaleAxesIndependently
-        picture.frame = bounds.insetBy(dx: Self.margin, dy: Self.margin)
+        picture.frame = bounds
         picture.autoresizingMask = [.width, .height]
         addSubview(picture)
     }
@@ -54,20 +46,45 @@ final class PinGlass: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// One soft reflection on the outside of the material. Never sample the screenshot.
-private final class PinEdgeHighlight: NSView {
+/// Keep the source image intact for Live Text. Only the display bends near the edge.
+private final class RefractingPicture: NSImageView {
+    override var isFlipped: Bool { false }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        let width: CGFloat = 0.8
-        let rect = bounds.insetBy(dx: width / 2, dy: width / 2)
-        let radius = min(PinGlass.radius - width / 2, rect.width / 2, rect.height / 2)
-        context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        context.setLineWidth(width)
-        context.replacePathWithStrokedPath()
-        context.clip()
-        let white = NSColor.white
-        NSGradient(colors: [white.withAlphaComponent(0.40), white.withAlphaComponent(0.08),
-                            white.withAlphaComponent(0.02), white.withAlphaComponent(0.22)])?
-            .draw(in: bounds, angle: -55)
+        guard let source = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let context = NSGraphicsContext.current?.cgContext,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+              min(bounds.width, bounds.height) >= 24 else {
+            super.draw(dirtyRect)
+            return
+        }
+        let scale = window?.backingScaleFactor ?? 1
+        let depth: CGFloat = 6
+        let steps = Int(depth * scale)
+        // Disjoint pixel-aligned bands avoid seams and keep the centre at its original scale.
+        context.saveGState()
+        context.setShouldAntialias(false)
+        let reflection = NSGradient(colors: [.white, .white.withAlphaComponent(0), .white.withAlphaComponent(0),
+                                              .white.withAlphaComponent(0.6)])
+        for i in 0...steps {
+            let inset = CGFloat(i) / scale
+            let outer = bounds.insetBy(dx: inset, dy: inset)
+            guard outer.intersects(dirtyRect) else { continue }
+            context.saveGState()
+            context.addRect(outer)
+            if i < steps { context.addRect(outer.insetBy(dx: 1 / scale, dy: 1 / scale)) }
+            context.clip(using: .evenOdd)
+            let t = max(0, 1 - (inset + 0.5 / scale) / depth)
+            let bend = 2.6 * t * t
+            context.interpolationQuality = i == steps ? .default : .low
+            context.setAlpha(1 - 0.82 * t * t * t)
+            context.draw(source, in: bounds.insetBy(dx: -bend, dy: -bend))
+            if i < steps {
+                context.setAlpha(0.36 * pow(t, 5))
+                reflection?.draw(in: bounds, angle: -55)
+            }
+            context.restoreGState()
+        }
+        context.restoreGState()
     }
 }
