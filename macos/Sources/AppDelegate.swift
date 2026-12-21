@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKeyRegistry: HotKeyRegistry<EventHotKeyRef>?
     private var eventHandler: EventHandlerRef?
     private var selectionOverlay: SelectionOverlay?
+    private let dockCapture = DockCaptureDelay()
     private var freezing = false
     private let statusMenu = NSMenu()
     private var screenshotItem: NSMenuItem?
@@ -61,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         configureGlobalHotkey()
-        DispatchQueue.main.async { [weak self] in self?.startScreenshot() }
+        scheduleDockCapture(.launch)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             selectionOverlay.makeKeyAndOrderFront(nil)
             return false
         }
-        if hotkeyEnabled && store.preview == nil { startScreenshot() }
+        if hotkeyEnabled && store.preview == nil { scheduleDockCapture(.reopen) }
         else { showMainWindow() }
         return false
     }
@@ -88,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        dockCapture.cancel()
         _ = hotKeyRegistry?.setEnabled(false)
         if let eventHandler { RemoveEventHandler(eventHandler) }
         if let translationObserver { NotificationCenter.default.removeObserver(translationObserver) }
@@ -133,12 +135,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func statusClicked(_ button: NSStatusBarButton) {
+        dockCapture.cancel()
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 2), in: button)
         } else {
             startScreenshot()
         }
+    }
+
+    private func scheduleDockCapture(_ entry: DockCaptureDelay.Entry) {
+        guard !freezing, selectionOverlay == nil else { return }
+        dockCapture.schedule(entry) { [weak self] in self?.startScreenshot() }
     }
 
     @objc private func startScreenshot() {
@@ -162,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showMainWindow() {
+        dockCapture.cancel()
         visibilityController.showMainWindow(
             store: store,
             capture: { [weak self] in self?.captureRequested(mode: .translate) },
@@ -240,6 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc fileprivate func translateClipboard() {
+        dockCapture.cancel()
         store.translateClipboard()
         if store.preview != nil { showMainWindow() }
     }
@@ -332,6 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func captureRequested(mode: OutputKind = .pinImage) {
+        dockCapture.cancel()
         guard mode != .translate || store.plugins.enabled(.image) else { return }
         guard selectionOverlay == nil, !freezing, hotkeyEnabled, store.preview == nil else { return }
         let previousApp = NSWorkspace.shared.frontmostApplication
