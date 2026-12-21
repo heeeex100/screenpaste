@@ -67,6 +67,6 @@ MAC_TRANSLATOR_LIVE_OCR_TEST=1 swift test
 CODESIGN_IDENTITY='Apple Development: Your Name (TEAMID)' ./Scripts/build-app.sh
 ```
 
-带环境变量的测试额外使用两张合成图片验证 Apple Vision。签名后的应用位于 `dist/Capin.app`。如需更新图标，替换 `Packaging/AppIcon.png` 后运行 `./Scripts/build-icon.sh`。历史文档保留了旧版名称、图标和界面。
+带环境变量的测试额外使用两张合成图片验证 Apple Vision。签名后的应用位于 `dist/Capin.app`。更新[应用图标](../docs/design/capin-mac-icon.png)时，用 Xcode 26 或更新版编译。替换 `Packaging/AppIcon.png` 后按源图尺寸调整 `Packaging/icon.json` 中的缩放值，运行 `./Scripts/build-icon.sh` 更新兼容用的 ICNS。打包脚本自动生成原生图标资源，缺少 Icon Composer 工具时使用预编译 ICNS。历史文档保留了旧版名称、图标和界面。
 
 [整合说明](../docs/Capin整合.md) · [历史测试说明](docs/单元测试说明.md) · [MIT 许可](LICENSE)

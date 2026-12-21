@@ -112,3 +112,9 @@ Release 构建、应用常规验签、ZIP 解压严格验签和插件比对均�
 验收预期为图片内没有文字的位置和边缘均可拖动，拖到文字上不切换为选字。命中文字从原位开始选择，关闭按钮保持独立，双击空白处仍复制图片。只使用本机实况文本，不上传或自动复制；识别不可用或尚未完成时保留整图拖动。
 
 在 macOS arm64 上使用 420 × 180 合成图 Morning light 和独立剪贴板，通过 NSWindow.sendEvent 模拟从图片内部、玻璃边缘、文字下方起拖，核对连续移动三次的窗口坐标和剪贴板。VisionKit 命中判断需要从上方起算，原先使用向上递增的 y 值会把文字下方误判成文字。在 PinBoard.swift 的 PinSurface.hitTest 中转换后，模拟从文字处拖选及 ⌘C 复制 Morning 成功，贴图位置保持不变。MAC_TRANSLATOR_LIVE_OCR_TEST=1 swift test --package-path macos 共 113 项通过。日志中有系统联系人服务连接错误，未影响测试断言。Release 构建、ZIP 解压严格验签、应用常规验签、插件比对和 git diff --check 通过。未在最终包上实测物理鼠标和跨屏拖动。
+
+## Capin 应用图标
+
+验收预期为系统搜索和 Finder 只显示一层圆角外形，保持 Windows 版蓝色取景框标记、原 Bundle ID 和单一安装路径。分别读取更新前后系统图标服务提供的 64、256 像素图标，验证图标资源、打包和签名。
+
+实测使用 NSWorkspace.icon(forFile:) 在原应用路径读回图标，旧版出现系统灰色底板套透明圆角图。保留 Windows 取景框图形，使用 Icon Composer 的图层缩放铺满画布，资源编译器生成 Assets.car 和 ICNS。更新后 64、256 像素均仅一层外框，Spotlight 只返回一份应用。未实点启动台或验证旧系统。113 项测试通过，Release 构建及 ZIP 解压严格验签通过。

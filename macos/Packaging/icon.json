@@ -1,0 +1,18 @@
+{
+  "fill" : { "solid" : "srgb:0.77255,0.88627,0.99608,1.00000" },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "Capin.png",
+          "name" : "Capin",
+          "position" : { "scale" : 4.78, "translation-in-points" : [0, 0] }
+        }
+      ],
+      "glass" : false,
+      "shadow" : { "kind" : "neutral", "opacity" : 0 },
+      "translucency" : { "enabled" : false, "value" : 0 }
+    }
+  ],
+  "supported-platforms" : { "squares" : [ "macOS" ] }
+}

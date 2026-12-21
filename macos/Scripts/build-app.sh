@@ -40,7 +40,12 @@ fi
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BIN_DIR}/${EXECUTABLE_NAME}" "${MACOS_DIR}/${EXECUTABLE_NAME}"
 cp "${PROJECT_DIR}/Packaging/Info.plist" "${CONTENTS_DIR}/Info.plist"
-cp "${PROJECT_DIR}/Packaging/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+if xcrun --find ictool >/dev/null 2>&1; then
+    "${SCRIPT_DIR}/build-icon.sh" "${RESOURCES_DIR}"
+    /usr/libexec/PlistBuddy -c 'Add :CFBundleIconName string AppIcon' "${CONTENTS_DIR}/Info.plist"
+else
+    cp "${PROJECT_DIR}/Packaging/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
+fi
 cp "${PROJECT_DIR}/Packaging/AppIcon.png" "${RESOURCES_DIR}/AppIcon.png"
 ditto "${PROJECT_DIR}/Packaging/Packages" "${RESOURCES_DIR}/Packages"
 chmod 755 "${MACOS_DIR}/${EXECUTABLE_NAME}"
