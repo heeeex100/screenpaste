@@ -56,6 +56,38 @@ final class PinGlassTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
     }
 
+    func testSheenKeepsSinglePixelStrokesSharp() throws {
+        _ = NSApplication.shared
+        let size = CGSize(width: 160, height: 48)
+        // Explicit 1x input avoids downsampling a Retina NSImage into the 1x test bitmap.
+        let pixels = Data((0..<(160 * 48)).map { UInt8($0.isMultiple(of: 2) ? 0 : 255) })
+        let provider = try XCTUnwrap(CGDataProvider(data: pixels as CFData))
+        let source = try XCTUnwrap(CGImage(width: 160, height: 48, bitsPerComponent: 8, bitsPerPixel: 8,
+            bytesPerRow: 160, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [],
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent))
+        let image = NSImage(cgImage: source, size: size)
+        let glass = PinGlass(image: image, frame: CGRect(origin: .zero, size: size))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 160, pixelsHigh: 48,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        glass.picture.draw(glass.picture.bounds)
+        func green(_ x: Int) throws -> CGFloat {
+            try XCTUnwrap(bitmap.colorAt(x: x, y: 24)?.usingColorSpace(.sRGB)).greenComponent
+        }
+        var minimumContrast: CGFloat = 1
+        for x in stride(from: 8, to: 152, by: 2) {
+            minimumContrast = try min(minimumContrast, green(x + 1) - green(x))
+        }
+        XCTAssertGreaterThanOrEqual(minimumContrast, 0.90)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            XCTAssertLessThan(minimumContrast, 0.96)
+        }
+    }
+
     func testCloseButtonAndBorderPreservePinGeometry() throws {
         _ = NSApplication.shared
         let board = PinBoard()
@@ -74,10 +106,13 @@ final class PinGlassTests: XCTestCase {
                     CGRect(x: x, y: 0, width: 4, height: 14).fill()
                 }
                 let color: NSColor = dark ? .white : .black
+                ("清晨的光线 · Morning light  08:30" as NSString).draw(
+                    at: CGPoint(x: 24, y: 17), withAttributes: [.font: NSFont.systemFont(ofSize: 10),
+                                                               .foregroundColor: color])
                 ("A quiet morning" as NSString).draw(at: CGPoint(x: 23, y: 75), withAttributes: [
                     .font: NSFont.boldSystemFont(ofSize: 19), .foregroundColor: color])
                 ("The first light fell across the valley,\nturning the mist a pale blue." as NSString).draw(
-                    at: CGPoint(x: 23,y: 27), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: color])
+                    at: CGPoint(x: 23, y: 34), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: color])
                 return true
             }
             if let path = ProcessInfo.processInfo.environment["CAPIN_GLASS_PREVIEW_DIR"] {

@@ -86,5 +86,24 @@ private final class RefractingPicture: NSImageView {
             context.restoreGState()
         }
         context.restoreGState()
+        drawSheen(in: context)
+    }
+
+    // A broad reflection on the surface, with no resampling of the text underneath.
+    private func drawSheen(in context: CGContext) {
+        let light = NSColor.white
+        let shade = NSColor(srgbRed: 0.16, green: 0.34, blue: 0.54, alpha: 1)
+        let reflection = NSGradient(colorsAndLocations:
+            (light.withAlphaComponent(0.09), 0),
+            (light.withAlphaComponent(0.025), 0.15),
+            (light.withAlphaComponent(0.095), 0.32),
+            (shade.withAlphaComponent(0.075), 0.41),
+            (shade.withAlphaComponent(0.015), 0.66),
+            (light.withAlphaComponent(0.055), 0.88),
+            (shade.withAlphaComponent(0.08), 1))
+        context.saveGState()
+        context.setBlendMode(.sourceAtop)
+        reflection?.draw(in: bounds, angle: -32)
+        context.restoreGState()
     }
 }
