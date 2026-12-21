@@ -291,16 +291,18 @@ final class CapinIntegrationTests: XCTestCase {
     func testThreeShortcutsKeepOriginalIDsAndConflictIsolation() {
         XCTAssertEqual(HotKeyAction.capture.id, 1)
         XCTAssertEqual(HotKeyAction.clipboard.id, 2)
+        XCTAssertEqual(HotKeyAction.screenshot.id, 4)
+        XCTAssertNil(HotKeyAction(rawValue: 3))
         var active = Set<HotKeyAction>()
         let shortcuts = [HotKeyAction.capture: HotKeyShortcut(keyCode: 17, modifiers: 1),
-                         .clipboard: .init(keyCode: 9, modifiers: 1), .pin: .init(keyCode: 7, modifiers: 1)]
+                         .clipboard: .init(keyCode: 9, modifiers: 1), .screenshot: .init(keyCode: 7, modifiers: 1)]
         let registry = HotKeyRegistry<HotKeyAction>(shortcuts: shortcuts, register: { action, _ in
-            guard action != .pin else { return nil }
+            guard action != .screenshot else { return nil }
             active.insert(action)
             return action
         }, unregister: { active.remove($0) })
         XCTAssertEqual(registry.setEnabled(true).count, 1)
-        XCTAssertNotNil(registry.update(.pin, to: shortcuts[.capture]!))
+        XCTAssertNotNil(registry.update(.screenshot, to: shortcuts[.capture]!))
         XCTAssertEqual(active, [.capture, .clipboard])
     }
 

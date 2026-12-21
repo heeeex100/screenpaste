@@ -512,9 +512,6 @@ struct SettingsView: View {
                 shortcutRow("截图钉住", title: store.screenshotShortcutTitle) { keyCode, modifiers in
                     store.setScreenshotShortcut(keyCode: keyCode, modifiers: modifiers)
                 }
-                shortcutRow("截图钉住（备用）", title: store.pinShortcutTitle) { keyCode, modifiers in
-                    store.setPinShortcut(keyCode: keyCode, modifiers: modifiers)
-                }
                 if store.plugins.enabled(.image) {
                     shortcutRow("框选翻译", title: store.captureShortcutTitle) { keyCode, modifiers in
                         store.setCaptureShortcut(keyCode: keyCode, modifiers: modifiers)

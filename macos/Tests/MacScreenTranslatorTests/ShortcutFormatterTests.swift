@@ -9,7 +9,6 @@ final class ShortcutFormatterTests: XCTestCase {
         XCTAssertEqual(store.screenshotShortcut.keyCode, UInt32(kVK_ANSI_X))
         XCTAssertEqual(store.screenshotShortcut.modifiers, UInt32(shiftKey | cmdKey))
         XCTAssertEqual(store.screenshotShortcutTitle, "⇧⌘X")
-        XCTAssertEqual(store.pinShortcutTitle, "⌃⇧X")
     }
 
     func testDefaultCaptureShortcut() {

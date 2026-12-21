@@ -15,7 +15,7 @@ struct CaptureTools: View {
             Button(action: pin) {
                 Label("截图钉住", systemImage: "viewfinder").padding(.horizontal, 4)
             }.controlSize(.large).buttonStyle(.borderedProminent)
-                .help("松手钉住  " + store.screenshotShortcutTitle + " / " + store.pinShortcutTitle)
+                .help("松手钉住  " + store.screenshotShortcutTitle)
             Menu {
                 Button("截图后选择操作…") { visibility.captureOptions?() }
                 Button("钉住剪贴板", action: pinClipboard)

@@ -1,13 +1,12 @@
 import Foundation
 
 enum HotKeyAction: UInt32, CaseIterable {
-    case capture = 1, clipboard, pin, screenshot
+    case capture = 1, clipboard = 2, screenshot = 4
     var title: String {
         switch self {
         case .screenshot: return "截图"
         case .capture: return "框选翻译"
         case .clipboard: return "翻译剪贴板"
-        case .pin: return "框选钉住"
         }
     }
     var id: UInt32 { rawValue }

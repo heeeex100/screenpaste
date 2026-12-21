@@ -14,7 +14,7 @@ final class AppEntryTests: XCTestCase {
             delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
         }
         let menu = try XCTUnwrap(delegate.statusItem?.menu)
-        XCTAssertTrue(menu.items.first?.title.hasPrefix("截图钉住") == true)
+        XCTAssertEqual(menu.items.first?.title, "截图钉住  " + delegate.store.screenshotShortcutTitle)
         XCTAssertNotNil(menu.item(withTitle: "贴图管理")?.submenu)
         XCTAssertNil(visibility.settingsWindow)
         XCTAssertFalse(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: false))

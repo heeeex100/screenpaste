@@ -196,21 +196,6 @@ final class TranslationStore: ObservableObject {
         objectWillChange.send()
     }
 
-    @AppStorage("pinHotKeyCode") private var pinHotKeyCode = Int(kVK_ANSI_X)
-    @AppStorage("pinHotKeyModifiers") private var pinHotKeyModifiers = Int(controlKey | shiftKey)
-    var pinShortcut: (keyCode: UInt32, modifiers: UInt32) {
-        (UInt32(pinHotKeyCode), UInt32(pinHotKeyModifiers))
-    }
-    var pinShortcutTitle: String {
-        ShortcutFormatter.title(keyCode: pinShortcut.keyCode, modifiers: pinShortcut.modifiers)
-    }
-    func setPinShortcut(keyCode: UInt32, modifiers: UInt32) {
-        guard acceptShortcut(.pin, keyCode: keyCode, modifiers: modifiers) else { return }
-        pinHotKeyCode = Int(keyCode)
-        pinHotKeyModifiers = Int(modifiers)
-        objectWillChange.send()
-    }
-
     init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(), learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
          imageRecognitionOperation: ImageRecognitionOperation? = nil,
@@ -324,7 +309,7 @@ final class TranslationStore: ObservableObject {
 
     private func acceptShortcut(_ action: HotKeyAction, keyCode: UInt32, modifiers: UInt32) -> Bool {
         let shortcuts: [HotKeyAction: (keyCode: UInt32, modifiers: UInt32)] =
-            [.capture: captureShortcut, .clipboard: clipboardShortcut, .pin: pinShortcut, .screenshot: screenshotShortcut]
+            [.capture: captureShortcut, .clipboard: clipboardShortcut, .screenshot: screenshotShortcut]
         if shortcuts.contains(where: { $0.key != action && $0.value == (keyCode, modifiers) }) {
             shortcutError = "两个快捷键不能设置为同一组合键，已保留原配置。"
         } else if let registerShortcut {

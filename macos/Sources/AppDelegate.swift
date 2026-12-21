@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateCaptureMenuTitle() {
-        screenshotItem?.title = "截图钉住  " + store.screenshotShortcutTitle + " / " + store.pinShortcutTitle
+        screenshotItem?.title = "截图钉住  " + store.screenshotShortcutTitle
         captureMenuItem?.isHidden = !store.plugins.enabled(.image)
         captureMenuItem?.title = "框选翻译  \(store.captureShortcutTitle)"
     }
@@ -270,11 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let screenshot = store.screenshotShortcut
             let capture = store.captureShortcut
             let clipboard = store.clipboardShortcut
-            let pin = store.pinShortcut
             hotKeyRegistry = HotKeyRegistry(shortcuts: [
                 .screenshot: HotKeyShortcut(keyCode: screenshot.keyCode, modifiers: screenshot.modifiers),
                 .capture: HotKeyShortcut(keyCode: capture.keyCode, modifiers: capture.modifiers),
-                .pin: HotKeyShortcut(keyCode: pin.keyCode, modifiers: pin.modifiers),
                 .clipboard: HotKeyShortcut(keyCode: clipboard.keyCode, modifiers: clipboard.modifiers)
             ], register: { action, shortcut in
                 var handle: EventHotKeyRef?
@@ -388,7 +386,7 @@ private func hotKeyHandler(_ nextHandler: EventHandlerCallRef?, _ event: EventRe
                             nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID) == noErr else { return noErr }
     DispatchQueue.main.async {
         switch HotKeyAction(rawValue: hotKeyID.id) {
-        case .screenshot, .pin: delegate.captureRequested()
+        case .screenshot: delegate.captureRequested()
         case .clipboard: delegate.translateClipboard()
         case .capture: delegate.captureRequested(mode: .translate)
         case nil: break
