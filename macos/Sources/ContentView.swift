@@ -74,7 +74,7 @@ struct ContentView: View {
             detectedLanguage = language.flatMap { Locale(identifier: "zh_CN").localizedString(forLanguageCode: $0.rawValue) }
         }
         .onChange(of: store.sourceImage.map(ObjectIdentifier.init), initial: true) { _, _ in
-            showImage = store.activeCaptureMode != .ocr
+            showImage = true
         }
         .onChange(of: store.targetLanguage) { _, _ in showNotes = false }
         .sheet(item: $store.preview, onDismiss: {
@@ -261,7 +261,7 @@ struct ContentView: View {
                     store.prepareForCapture()
                     if mode == .ocr { recognize() } else { capture() }
                 }.capinButton()
-            } else if store.state == .failed && (store.failedImage != nil || !store.source.isEmpty) {
+            } else if store.activeCaptureMode != .ocr && store.state == .failed && (store.failedImage != nil || !store.source.isEmpty) {
                 Button(store.failedImage == nil ? "重试" : "重新预览") { store.retryLastTranslation() }.capinButton()
             }
             if store.state == .failed || store.learningError != nil || store.apiKey.isEmpty {
@@ -399,7 +399,7 @@ struct SettingsView: View {
 
     private var translationSettings: some View {
         HStack(alignment: .top, spacing: 14) {
-            settingsSection("文字翻译与学习", icon: "bubble.left.and.bubble.right") {
+            settingsSection(store.plugins.enabled(.notes) ? "文字翻译与学习" : "文字翻译", icon: "bubble.left.and.bubble.right") {
                 Picker("服务商", selection: Binding(get: { store.providerRaw }, set: { raw in
                     guard let provider = APIProvider(rawValue: raw), provider != store.provider else { return }
                     guard !editedTranslationKey || store.saveAPIKey() else {
@@ -435,26 +435,32 @@ struct SettingsView: View {
                     }.capinButton().disabled(!editedTranslationKey)
                 }
             }
-            settingsSection("图片翻译", icon: "photo") {
-                Text("图片服务 Base URL").font(.caption.weight(.medium))
-                TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
-                Text("图片翻译模型").font(.caption.weight(.medium))
-                TextField("支持图片输入的模型名称", text: $store.visionModel)
-                Text("图片翻译 API Key").font(.caption.weight(.medium))
-                SecureField("输入图片服务密钥", text: Binding(get: { store.visionAPIKey }, set: {
-                    store.visionAPIKey = $0
-                    editedVisionKey = true
-                }))
-                if let error = store.visionKeyStorageError {
-                    Text(error).font(.caption).foregroundStyle(.red)
-                }
-                Text("仅确认后才向此服务发送图片。模型需支持 Chat Completions 图片输入。")
-                    .font(.caption).foregroundStyle(AppTheme.secondary)
-                Button("保存图片密钥") {
-                    editedVisionKey = !store.saveVisionAPIKey()
-                    saveFeedback = editedVisionKey ? "保存失败，请检查上方提示" : "图片密钥已保存"
-                }.capinButton().disabled(!editedVisionKey)
+            if store.plugins.enabled(.image) {
+                imageServiceSettings
             }
+        }
+    }
+
+    private var imageServiceSettings: some View {
+        settingsSection("图片翻译", icon: "photo") {
+            Text("图片服务 Base URL").font(.caption.weight(.medium))
+            TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
+            Text("图片翻译模型").font(.caption.weight(.medium))
+            TextField("支持图片输入的模型名称", text: $store.visionModel)
+            Text("图片翻译 API Key").font(.caption.weight(.medium))
+            SecureField("输入图片服务密钥", text: Binding(get: { store.visionAPIKey }, set: {
+                store.visionAPIKey = $0
+                editedVisionKey = true
+            }))
+            if let error = store.visionKeyStorageError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            Text("仅确认后才向此服务发送图片。模型需支持 Chat Completions 图片输入。")
+                .font(.caption).foregroundStyle(AppTheme.secondary)
+            Button("保存图片密钥") {
+                editedVisionKey = !store.saveVisionAPIKey()
+                saveFeedback = editedVisionKey ? "保存失败，请检查上方提示" : "图片密钥已保存"
+            }.capinButton().disabled(!editedVisionKey)
         }
     }
 

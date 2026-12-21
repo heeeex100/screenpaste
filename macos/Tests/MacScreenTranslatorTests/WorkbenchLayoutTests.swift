@@ -89,6 +89,30 @@ final class WorkbenchLayoutTests: XCTestCase {
     }
 
 
+    func testModelSettingsFollowImagePlugin() throws {
+        _ = NSApplication.shared
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(installed: false))
+        let view = SettingsView(setHotkeyEnabled: { _ in }, selection: SettingsSelection(.translation))
+            .environmentObject(store).environmentObject(AppearanceController())
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 860, height: 570),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func secureFields(_ view: NSView) -> Int {
+            (view is NSSecureTextField ? 1 : 0) + view.subviews.map(secureFields).reduce(0, +)
+        }
+        for (name, change, count) in [("default", nil, 1), ("installed", PluginCatalog.Change.install(), 2),
+                                      ("disabled", .enable(false), 1), ("enabled", .enable(true), 2)] {
+            if let change { try store.changePlugin(.image, change) }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(secureFields(host), count, name)
+            try preview(window, name: "models-\(name).png")
+        }
+    }
+
     func testSettingsPages() throws {
         _ = NSApplication.shared
         let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
@@ -113,7 +137,7 @@ final class WorkbenchLayoutTests: XCTestCase {
         let pin = try board.pinText("The mountains are calling and I must go.")
         defer { board.close(pin) }
         let services = PinServices(recognize: { _ in "" }, translate: { _ in "群山在召唤，我得出发了。" })
-        await pin.inspector.run(services, recognize: false)?.value
+        await pin.inspector.run(services)?.value
         let host = NSHostingView(rootView: PinInspectorView(model: pin.inspector, services: { services }, pinText: { _ in }))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 450), styleMask: [.titled,.closable],
                               backing: .buffered, defer: false)

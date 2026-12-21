@@ -236,8 +236,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc fileprivate func translateClipboard() {
-        store.translateClipboard()
-        if store.preview != nil { showMainWindow() }
+        let task = store.translateClipboard()
+        if task == nil { showMainWindow() }
     }
 
     @objc private func openSettings() {

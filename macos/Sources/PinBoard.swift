@@ -237,7 +237,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         if imageTranslationEnabled && pin.content.image != nil {
             add("图片翻译…", #selector(previewPinned(_:)))
         }
-        add(pin.content.image == nil ? "打开翻译…" : "本地识别与翻译…", #selector(inspectPinned(_:)))
+        add(pin.content.image == nil ? "打开翻译…" : "本地取字…", #selector(inspectPinned(_:)))
         menu.addItem(.separator())
         add("鼠标穿透（在菜单栏「贴图管理」恢复）", #selector(enablePassThrough(_:)))
         add("关闭贴图", #selector(closePinned(_:)))
@@ -289,7 +289,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
             let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 430, height: 450),
                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.minSize = NSSize(width: 340, height: 360)
-            window.title = "Capin · 贴图翻译"
+            window.title = model.isImage ? "Capin · 本地取字" : "Capin · 贴图翻译"
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
             window.level = .floating
@@ -305,7 +305,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         pin.detail?.makeKeyAndOrderFront(nil)
         if pin.content.image != nil && model.source.isEmpty && !model.busy {
-            model.run(services(), recognize: true)
+            model.run(services())
         }
     }
 

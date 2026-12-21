@@ -26,7 +26,7 @@ final class SelectionOverlay: NSPanel {
         selectionView.frozen = NSImage(cgImage: snapshot, size: screen.frame.size)
         contentView = selectionView
         selectionView.hint = switch action {
-        case .pinImage: "松手钉住，右键贴图可翻译"
+        case .pinImage: allowTranslation ? "松手钉住，右键贴图可翻译" : "松手钉住，右键贴图可取字"
         case .translate: "拖动框选，松手预览翻译"
         case .recognizeOnly: "拖动框选，回车识别并复制"
         default: "拖动框选，回车复制图片"

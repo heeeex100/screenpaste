@@ -21,9 +21,11 @@ final class PinInspector: ObservableObject {
     @Published private(set) var busy = false
     private var task: Task<Void, Never>?
     private weak var pin: ScreenPin?
+    let isImage: Bool
 
     init(pin: ScreenPin) {
         self.pin = pin
+        isImage = pin.content.image != nil
         source = pin.content.text ?? ""
     }
 
@@ -37,11 +39,12 @@ final class PinInspector: ObservableObject {
     }
 
     @discardableResult
-    func run(_ services: PinServices, recognize: Bool) -> Task<Void, Never>? {
+    func run(_ services: PinServices) -> Task<Void, Never>? {
         guard let pin, !pin.lifetime.isCancellationRequested else { return nil }
         let image = pin.content.image
+        let recognize = image != nil
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard recognize ? image != nil : !text.isEmpty else { return nil }
+        guard recognize || !text.isEmpty else { return nil }
         cancel()
         pin.job.dispose()
         let job = pin.nextAttempt()
@@ -52,7 +55,7 @@ final class PinInspector: ObservableObject {
             do {
                 try Task.checkCancellation()
                 let value: String
-                if recognize, let image { value = try await services.recognize(image) }
+                if let image { value = try await services.recognize(image) }
                 else { value = try await services.translate(text) }
                 guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw TranslationError.message(recognize ? "未识别到文字。" : "未收到译文。")
@@ -85,7 +88,7 @@ struct PinInspectorView: View {
         VStack(spacing: 12) {
             VStack(spacing: 9) {
                 HStack {
-                    ReaderHeading(symbol: "text.viewfinder", title: "原文")
+                    ReaderHeading(symbol: "text.viewfinder", title: model.isImage ? "本地取字" : "原文")
                     Spacer()
                     if !model.source.isEmpty {
                         CopyTextButton(text: model.source, label: "复制原文", iconOnly: true)
@@ -96,8 +99,8 @@ struct PinInspectorView: View {
                     .font(.system(size: fontSize-1)).lineSpacing(4)
                     .scrollContentBackground(.hidden).padding(.horizontal, -5)
                     .onKeyPress(.return, phases: .down) { press in
-                        guard press.modifiers.contains(.command) else { return .ignored }
-                        if !model.busy { model.run(services(), recognize: false) }
+                        guard !model.isImage, press.modifiers.contains(.command) else { return .ignored }
+                        if !model.busy { model.run(services()) }
                         return .handled
                     }
             }.padding(.horizontal, 17).padding(.vertical, 12)
@@ -109,29 +112,33 @@ struct PinInspectorView: View {
                 if model.busy {
                     ProgressView().controlSize(.small)
                     Button("取消") { model.cancel() }.capinButton()
+                } else if model.isImage {
+                    Button("重新识别") { model.run(services()) }.capinButton()
                 } else {
-                    Button("翻译  ⌘ ↩") { model.run(services(), recognize: false) }
+                    Button("翻译  ⌘ ↩") { model.run(services()) }
                         .buttonStyle(ReaderPrimary())
                         .disabled(model.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }.padding(.horizontal, 3)
-            VStack(spacing: 9) {
-                HStack(spacing: 6) {
-                    ReaderHeading(symbol: "character.bubble", title: "译文", accent: true)
-                    Spacer()
-                    if !model.translation.isEmpty {
-                        Button { pinText(model.translation) } label: { Image(systemName: "pin") }.readingIcon("钉住译文")
-                        CopyTextButton(text: model.translation, iconOnly: true)
+            if !model.isImage {
+                VStack(spacing: 9) {
+                    HStack(spacing: 6) {
+                        ReaderHeading(symbol: "character.bubble", title: "译文", accent: true)
+                        Spacer()
+                        if !model.translation.isEmpty {
+                            Button { pinText(model.translation) } label: { Image(systemName: "pin") }.readingIcon("钉住译文")
+                            CopyTextButton(text: model.translation, iconOnly: true)
+                        }
+                    }.frame(height: 30)
+                    ScrollView {
+                        Text(model.translation.isEmpty ? "译文将在这里显示" : model.translation)
+                            .foregroundStyle(model.translation.isEmpty ? Reader.muted : Reader.ink)
+                            .font(.system(size: fontSize,weight: .medium)).lineSpacing(5)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                }.frame(height: 30)
-                ScrollView {
-                    Text(model.translation.isEmpty ? "译文将在这里显示" : model.translation)
-                        .foregroundStyle(model.translation.isEmpty ? Reader.muted : Reader.ink)
-                        .font(.system(size: fontSize,weight: .medium)).lineSpacing(5)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }.padding(.horizontal, 17).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).readingPaper(Reader.result)
+                }.padding(.horizontal, 17).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).readingPaper(Reader.result)
+            }
         }
         .padding(15).foregroundStyle(Reader.ink).background(Reader.canvas).tint(Reader.accent)
     }

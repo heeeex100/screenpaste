@@ -42,28 +42,25 @@ final class ImageInputTests: XCTestCase {
         XCTAssertEqual(text, "Hello")
     }
 
-    func testClipboardImageRecognizesThenTranslates() async {
+    func testClipboardImageNeverFallsBackToTextWhenPluginUnavailable() throws {
         let board = pasteboard(); defer { board.releaseGlobally() }
         writeImage(image(), to: board)
-        let store = TranslationStore(apiKey: "test", translationOperation: { text, _, _, _, _ in
-            XCTAssertEqual(text, "image text")
-            return "图片译文"
-        }, imageRecognitionOperation: { image, configuration in
-            XCTAssertEqual(image.width, 8)
-            guard case .local(let languages) = configuration else { XCTFail(); return "" }
-            XCTAssertEqual(languages, ["en-US"])
-            return " image text\n"
-        }, recognitionConfiguration: { .local(languages: ["en-US"]) })
-        await store.translateClipboard(from: board)?.value
-        XCTAssertEqual(store.source, "image text")
-        XCTAssertEqual(store.translation, "图片译文")
-        XCTAssertEqual(store.sourceImage?.width, 8)
-        store.source = "校对"
-        XCTAssertNotNil(store.sourceImage)
-        store.dismissSourceImage()
-        XCTAssertNil(store.sourceImage)
-        XCTAssertEqual(store.source, "校对")
-        XCTAssertEqual(store.state, .succeeded)
+        board.setString("do not send", forType: .string)
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(installed: false),
+            translationOperation: { _,_,_,_,_ in XCTFail(); return "" },
+            imageRecognitionOperation: { _,_ in XCTFail(); return "" })
+        store.source = "保留草稿"
+        for installed in [false, true] {
+            if installed {
+                try store.changePlugin(.image, .install())
+                try store.changePlugin(.image, .enable(false))
+            }
+            XCTAssertNil(store.translateClipboard(from: board))
+            XCTAssertNil(store.preview)
+            XCTAssertEqual(store.source, "保留草稿")
+            XCTAssertTrue(store.status.contains("图片翻译"))
+            XCTAssertFalse(store.isTranslating)
+        }
     }
 
     func testClipboardTextBypassesImageRecognition() async {
@@ -83,56 +80,47 @@ final class ImageInputTests: XCTestCase {
         XCTAssertTrue(store.status.contains("文字或图片"))
     }
 
-    func testMissingTranslationKeyStillPreservesRecognizedText() async {
-        let store = TranslationStore(apiKey: "", translationOperation: { _, _, _, _, _ in XCTFail(); return "" },
-                                     imageRecognitionOperation: { _, _ in "recognized text" })
-        await store.translateImage(image()).value
-        XCTAssertEqual(store.source, "recognized text")
-        XCTAssertEqual(store.state, .idle)
+    func testLocalExtractionCopiesOnlyAndPreservesWorkbench() async {
+        let board = pasteboard(); defer { board.releaseGlobally() }
+        let store = TranslationStore(apiKey: "test", translationOperation: { _,_,_,_,_ in XCTFail(); return "" },
+                                     imageRecognitionOperation: { _, config in
+            guard case .local = config else { XCTFail(); return "" }
+            return " recognized text "
+        })
+        store.source = "草稿"
+        store.translation = "已有译文"
+        await store.processCapture(image(), mode: .ocr, pasteboard: board)?.value
+        XCTAssertEqual(board.string(forType: .string), "recognized text")
+        XCTAssertEqual(store.source, "草稿")
+        XCTAssertEqual(store.translation, "已有译文")
+        XCTAssertNil(store.sourceImage)
+        XCTAssertEqual(store.state, .succeeded)
         XCTAssertFalse(store.isTranslating)
     }
 
     func testNoRecognizedTextDoesNotCallTranslation() async {
+        let board = pasteboard(); defer { board.releaseGlobally() }
         let store = TranslationStore(apiKey: "test", translationOperation: { _, _, _, _, _ in XCTFail(); return "" },
-                                     imageRecognitionOperation: { _, _ in " \n " })
-        await store.translateImage(image()).value
+                                     imageRecognitionOperation: { _, _ in " " })
+        await store.processCapture(image(), mode: .ocr, pasteboard: board)?.value
         XCTAssertEqual(store.state, .failed)
         XCTAssertEqual(store.status, "没有识别到文字。")
     }
 
-    func testImageRequestUsesSettingsSnapshotAndRejectsLateRecognition() async {
-        let started = expectation(description: "image started")
-        var pending: CheckedContinuation<String, Error>?
-        var settings = VisionModelSettings(baseURL: "https://example.com/v1", model: "vision-a", apiKey: "vision-test")
-        let store = TranslationStore(apiKey: "translation-test", translationOperation: { text, key, _, _, _ in
-            XCTAssertEqual(key, text == "new text" ? "changed-key" : "translation-test")
-            return text
-        }, imageRecognitionOperation: { _, configuration in
-            guard case .model(let snapshot) = configuration else { XCTFail(); return "" }
-            XCTAssertEqual(snapshot.model, "vision-a")
-            XCTAssertEqual(snapshot.apiKey, "vision-test")
-            return try await withCheckedThrowingContinuation { pending = $0; started.fulfill() }
-        }, recognitionConfiguration: { .model(settings) })
-        let old = store.translateImage(image())
-        settings = VisionModelSettings(baseURL: "https://other.example/v1", model: "vision-b", apiKey: "changed")
-        store.apiKey = "changed-key"
-        await fulfillment(of: [started], timeout: 2)
-        // The translation key must also remain the one captured before recognition.
-        pending?.resume(returning: "image text")
-        await old.value
-        XCTAssertEqual(store.translation, "image text")
-        // Start another image, then replace it with text before recognition returns.
+    func testNewTextRejectsLateLocalRecognition() async {
+        let board = pasteboard(); defer { board.releaseGlobally() }
         let lateStarted = expectation(description: "late image started")
         var late: CheckedContinuation<String, Error>?
         let other = TranslationStore(apiKey: "test", translationOperation: { text, _, _, _, _ in text },
                                      imageRecognitionOperation: { _, _ in
             try await withCheckedThrowingContinuation { late = $0; lateStarted.fulfill() }
         })
-        let stale = other.translateImage(image())
+        let stale = other.processCapture(image(), mode: .ocr, pasteboard: board)
         await fulfillment(of: [lateStarted], timeout: 2)
         await other.translateInput("new text")?.value
         late?.resume(returning: "old image")
-        await stale.value
+        await stale?.value
+        XCTAssertNil(board.string(forType: .string))
         XCTAssertEqual(other.source, "new text")
         XCTAssertEqual(other.translation, "new text")
         XCTAssertEqual(other.state, .succeeded)

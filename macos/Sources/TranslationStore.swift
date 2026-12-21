@@ -161,7 +161,6 @@ final class TranslationStore: ObservableObject {
     typealias LearningOperation = (String, String, String, String, APIProvider) async throws -> LearningNote
     typealias TranslationOperation = (String, String, String, String, APIProvider) async throws -> String
     typealias ImageRecognitionOperation = (CGImage, ImageRecognitionConfiguration) async throws -> String
-    private let recognitionConfiguration: (() -> ImageRecognitionConfiguration)?
     private let imageRecognitionOperation: ImageRecognitionOperation
     private let translationOperation: TranslationOperation
     @Published private(set) var activeCaptureMode: CaptureOperation?
@@ -198,9 +197,7 @@ final class TranslationStore: ObservableObject {
 
     init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(), learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
-         imageRecognitionOperation: ImageRecognitionOperation? = nil,
-         recognitionConfiguration: (() -> ImageRecognitionConfiguration)? = nil) {
-        self.recognitionConfiguration = recognitionConfiguration
+         imageRecognitionOperation: ImageRecognitionOperation? = nil) {
         self.imageRecognitionOperation = imageRecognitionOperation ?? { image, configuration in
             try await ImageRecognition.recognize(image, configuration: configuration)
         }
@@ -322,9 +319,9 @@ final class TranslationStore: ObservableObject {
     }
 
     @discardableResult
-    func processCapture(_ image: CGImage, mode: CaptureOperation) -> Task<Void, Never>? {
+    func processCapture(_ image: CGImage, mode: CaptureOperation, pasteboard: NSPasteboard = .general) -> Task<Void, Never>? {
         if mode == .translation { previewImage(image); return nil }
-        return beginImageRecognition(image, translate: false, captureMode: mode)
+        return copyRecognizedText(image, to: pasteboard)
     }
 
     /// 只把当前配置和服务交给贴图。贴图的编辑、取消和结果与工作台隔离。
@@ -344,26 +341,13 @@ final class TranslationStore: ObservableObject {
         })
     }
 
-    @discardableResult
-    func translateImage(_ image: CGImage) -> Task<Void, Never> {
-        beginImageRecognition(image, translate: true)
-    }
-
-    @discardableResult
-    private func beginImageRecognition(_ image: CGImage, translate: Bool,
-                                       captureMode: CaptureOperation? = nil) -> Task<Void, Never> {
-        beginRequest(.recognizing, captureMode: captureMode)
-        sourceImage = image
-        source = ""
-        translation = ""
-        let configuration = recognitionConfiguration?() ?? .local(languages: recognitionLanguages())
-        switch configuration {
-        case .local: status = "正在使用本地 OCR 识别文字…"
-        case .model: status = "正在使用大模型识别图片文字…"
-        }
+    // Local extraction never supplies the workbench's translation input.
+    private func copyRecognizedText(_ image: CGImage, to pasteboard: NSPasteboard) -> Task<Void, Never> {
+        beginRequest(.recognizing, captureMode: .ocr)
+        let configuration = ImageRecognitionConfiguration.local(languages: recognitionLanguages())
+        status = "正在本地取字…"
         let requestID = activeRequestID
         let operation = imageRecognitionOperation
-        let translationSettings = (apiKey, model, targetLanguage, provider)
         let task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -371,25 +355,14 @@ final class TranslationStore: ObservableObject {
                 try Task.checkCancellation()
                 guard self.activeRequestID == requestID else { return }
                 guard !text.isEmpty else { throw TranslationError.message("没有识别到文字。") }
-                self.source = text
-                if !translate {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    self.status = "文字识别完成，结果已复制"
-                    self.isTranslating = false
-                    self.state = .succeeded
-                    NotificationCenter.default.post(name: .ocrCompleted, object: OCRDisplayResult(text: text))
-                    return
+                pasteboard.clearContents()
+                guard pasteboard.setString(text, forType: .string) else {
+                    throw TranslationError.message("无法复制文字，请重试。")
                 }
-                guard !translationSettings.0.isEmpty else {
-                    self.status = "已识别原文；请先在设置中填写 \(translationSettings.3.title) API Key 以翻译。"
-                    self.isTranslating = false
-                    self.state = .idle
-                    return
-                }
-                self.state = .translating
-                self.status = "正在翻译图片文字…"
-                try await self.translateRecognizedText(text, requestID: requestID, settings: translationSettings)
+                self.status = "文字识别完成，结果已复制"
+                self.isTranslating = false
+                self.state = .succeeded
+                NotificationCenter.default.post(name: .ocrCompleted, object: OCRDisplayResult(text: text))
             } catch is CancellationError {
                 guard self.activeRequestID == requestID else { return }
                 self.cancelled()
@@ -423,7 +396,7 @@ final class TranslationStore: ObservableObject {
         let requestID = activeRequestID
         let task = Task { [weak self] in
             guard let self else { return }
-            do { try await self.translateRecognizedText(text, requestID: requestID) }
+            do { try await self.translateText(text, requestID: requestID) }
             catch is CancellationError { guard self.activeRequestID == requestID else { return }; self.cancelled() }
             catch { guard self.activeRequestID == requestID else { return }; self.fail(error.localizedDescription) }
         }
@@ -435,8 +408,8 @@ final class TranslationStore: ObservableObject {
     func translateClipboard(from pasteboard: NSPasteboard = .general) -> Task<Void, Never>? {
         switch ClipboardInput.read(from: pasteboard) {
         case .image(let image):
-            if plugins.enabled(.image) { previewImage(image); return nil }
-            return translateImage(image)
+            previewImage(image)
+            return nil
         case .text(let text):
             dismissSourceImage()
             return beginTextTranslation(text, status: "正在翻译剪贴板文字…")
@@ -505,14 +478,13 @@ final class TranslationStore: ObservableObject {
         AppLogger.shared.error("翻译流程失败：\(message)")
     }
 
-    private func translateRecognizedText(_ text: String, requestID: UUID,
-                                         settings: (String, String, String, APIProvider)? = nil) async throws {
+    private func translateText(_ text: String, requestID: UUID) async throws {
         AppLogger.shared.info("开始翻译：原文长度 \(text.count)，模型 \(model)，目标语言 \(targetLanguage)")
-        let selected = settings ?? (apiKey, model, targetLanguage, provider)
-        guard !selected.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        let language = targetLanguage
+        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranslationError.message("请在设置中填写翻译模型名称。")
         }
-        let result = try await translationOperation(text, selected.0, selected.1, selected.2, selected.3)
+        let result = try await translationOperation(text, apiKey, model, language, provider)
         try Task.checkCancellation()
         guard activeRequestID == requestID else { return }
         guard source == text else {
@@ -520,7 +492,7 @@ final class TranslationStore: ObservableObject {
             status = "原文已修改，请重新翻译。"
             return
         }
-        translatedLanguage = selected.2
+        translatedLanguage = language
         translation = result
         status = "翻译完成"
         showsStatus = false

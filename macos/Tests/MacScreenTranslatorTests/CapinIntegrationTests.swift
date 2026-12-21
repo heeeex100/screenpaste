@@ -39,7 +39,13 @@ final class CapinIntegrationTests: XCTestCase {
         XCTAssertEqual(pin.contentFrame, CGRect(x: screen.frame.minX+100, y: screen.frame.minY+100, width: 200, height: 100))
         let surface = try XCTUnwrap(pin.panel.contentView)
         XCTAssertNotNil(surface.menu?.item(withTitle: "保存图片…"))
-        XCTAssertNotNil(surface.menu?.item(withTitle: "本地识别与翻译…"))
+        XCTAssertNotNil(surface.menu?.item(withTitle: "本地取字…"))
+        XCTAssertNil(surface.menu?.item(withTitle: "本地识别与翻译…"))
+        XCTAssertNil(surface.menu?.item(withTitle: "图片翻译…"))
+        board.imageTranslationEnabled = true
+        XCTAssertNotNil(surface.menu?.item(withTitle: "图片翻译…"))
+        board.imageTranslationEnabled = false
+        XCTAssertNil(surface.menu?.item(withTitle: "图片翻译…"))
         XCTAssertNil(pasteboard.data(forType: .png))
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
@@ -198,34 +204,29 @@ final class CapinIntegrationTests: XCTestCase {
         return try XCTUnwrap(context.makeImage())
     }
 
-    func testPinOCRIsLocalAndOnlyEditedTextIsTranslated() async throws {
+    func testPinOCRRemainsLocalEvenOnRetry() async throws {
         let board = PinBoard()
         let pin = try board.pinImage(sample())
         let inspector = pin.inspector
-        var submitted = [String]()
-        let store = TranslationStore(apiKey: "fixture", translationOperation: { text, _, _, _, _ in
-            submitted.append(text)
-            return "已校对"
+        var attempts = 0
+        let store = TranslationStore(apiKey: "fixture", translationOperation: { _,_,_,_,_ in
+            XCTFail("取字不应发送文字"); return ""
         }, imageRecognitionOperation: { _, config in
             guard case .local = config else { XCTFail("Unexpected upload"); return "" }
+            attempts += 1
             return "mistkae"
-        }, recognitionConfiguration: { .model(.init(baseURL: "", model: "", apiKey: "")) })
+        })
         store.source = "工作台"
         store.translation = "保留原译文"
-        await inspector.run(store.pinServices(), recognize: true)?.value
+        await inspector.run(store.pinServices())?.value
         XCTAssertEqual(inspector.source, "mistkae")
-        XCTAssertTrue(submitted.isEmpty)
         inspector.source = "corrected"
-        await inspector.run(store.pinServices(), recognize: false)?.value
-        XCTAssertEqual(submitted, ["corrected"])
-        let pinned = try board.pinText(inspector.translation)
-        inspector.source = "next draft"
+        await inspector.run(store.pinServices())?.value
+        XCTAssertEqual(attempts, 2)
         XCTAssertEqual(inspector.translation, "")
         board.close(pin)
-        XCTAssertEqual(pinned.content.text, "已校对")
         XCTAssertEqual(store.source, "工作台")
         XCTAssertEqual(store.translation, "保留原译文")
-        board.close(pinned)
     }
 
     func testConcurrentPinsRejectClosedAndEditedResults() async throws {
@@ -241,14 +242,14 @@ final class CapinIntegrationTests: XCTestCase {
                 started.fulfill()
             }
         })
-        let oldA = a.run(service, recognize: false)
-        let oldB = b.run(service, recognize: false)
+        let oldA = a.run(service)
+        let oldB = b.run(service)
         await fulfillment(of: [started], timeout: 2)
         board.close(first)
         XCTAssertTrue(oldA?.isCancelled == true)
         XCTAssertFalse(second.job.isCancellationRequested)
         b.source = "corrected"
-        await b.run(PinServices(recognize: { _ in "" }, translate: { _ in "新结果" }), recognize: false)?.value
+        await b.run(PinServices(recognize: { _ in "" }, translate: { _ in "新结果" }))?.value
         pending.values.forEach { $0.resume(returning: "迟到") }
         await oldA?.value
         await oldB?.value
@@ -265,7 +266,7 @@ final class CapinIntegrationTests: XCTestCase {
         let store = TranslationStore(apiKey: "", translationOperation: { _, _, _, _, _ in
             XCTFail("No request without credentials"); return ""
         })
-        await model.run(store.pinServices(), recognize: false)?.value
+        await model.run(store.pinServices())?.value
         XCTAssertEqual(model.source, "copy me")
         XCTAssertTrue(model.message.contains("密钥"))
         let pasteboard = NSPasteboard.withUniqueName()
