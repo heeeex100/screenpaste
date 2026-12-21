@@ -89,13 +89,13 @@ final class PinGlassTests: XCTestCase {
             surface.layoutSubtreeIfNeeded()
             XCTAssertEqual(pin.contentFrame, frame)
             let glass = try XCTUnwrap(surface.subviews.compactMap { $0 as? PinGlass }.first)
-            XCTAssertEqual(glass.picture.frame, glass.bounds.insetBy(dx: 8, dy: 8))
+            XCTAssertEqual(glass.picture.frame, glass.bounds.insetBy(dx: 4, dy: 4))
             XCTAssertEqual(glass.picture.frame.size, size)
             #if compiler(>=6.2)
             if #available(macOS 26, *) {
                 let material = try XCTUnwrap(glass.subviews.first as? NSGlassEffectView)
                 XCTAssertEqual(material.style, .clear)
-                XCTAssertEqual(material.alphaValue, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.6)
+                XCTAssertEqual(material.alphaValue, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 1 : 0.8)
             }
             #endif
             let button = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }.first)

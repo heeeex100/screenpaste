@@ -267,7 +267,7 @@ final class PinBoardTests: XCTestCase {
         board.reveal(first, at: firstFrame)
         board.reveal(second, at: secondFrame)
         XCTAssertEqual(first.contentFrame, firstFrame)
-        XCTAssertEqual(first.panel.frame, firstFrame.insetBy(dx: -8, dy: -8))
+        XCTAssertEqual(first.panel.frame, firstFrame.insetBy(dx: -PinGlass.margin, dy: -PinGlass.margin))
         XCTAssertTrue(first.panel.isVisible)
         XCTAssertTrue(second.panel.isVisible)
 
