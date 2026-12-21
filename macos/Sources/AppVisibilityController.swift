@@ -1,10 +1,45 @@
 import AppKit
 import SwiftUI
 
+enum MainWindowClose: String, CaseIterable {
+    case hide = "隐藏到菜单栏", ask = "询问", exit = "退出"
+}
+
 /// 持有唯一主窗口，关闭后仍可通过菜单栏恢复。
 @MainActor
-final class AppVisibilityController: ObservableObject {
+final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegate {
+    @AppStorage("capinMainWindowClose") private var closeBehavior = MainWindowClose.hide
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        switch closeBehavior {
+        case .hide: hideToMenuBar()
+        case .exit: NSApp.terminate(nil)
+        case .ask:
+            let alert = NSAlert()
+            alert.messageText = "关闭工作台后要继续运行 Capin 吗？"
+            alert.informativeText = "隐藏后仍可使用快捷键。退出会关闭所有贴图。"
+            for title in ["隐藏到菜单栏", "退出", "取消"] { alert.addButton(withTitle: title) }
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: hideToMenuBar()
+            case .alertSecondButtonReturn: NSApp.terminate(nil)
+            default: break
+            }
+        }
+        return false
+    }
+
+    let appearance = AppearanceController()
     private var mainWindow: NSWindow?
+    var captureOptions: (() -> Void)?
+    var floatResult: (() -> Void)?
+    var isReadingInWorkbench: Bool { NSApp.isActive && mainWindow?.isKeyWindow == true }
+
+    static func styleWorkbench(_ window: NSWindow) {
+        window.styleMask.insert(.fullSizeContentView)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+    }
 
     func hideToMenuBar() {
         mainWindow?.orderOut(nil)
@@ -28,16 +63,18 @@ final class AppVisibilityController: ObservableObject {
     func showMainWindow(store: TranslationStore, capture: @escaping () -> Void,
                         recognize: @escaping () -> Void,
                         pin: @escaping () -> Void, pinClipboard: @escaping () -> Void,
-                        pinText: @escaping (String) -> Void,
+                        pinImage: @escaping (CGImage) -> Void, pinText: @escaping (String) -> Void,
                         setHotkeyEnabled: @escaping (Bool) -> Void) {
         if mainWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 880, height: 690),
+                contentRect: NSRect(x: 0, y: 0, width: 900, height: 510),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
-            window.minSize = NSSize(width: 560, height: 620)
+            Self.styleWorkbench(window)
+            window.delegate = self
+            window.minSize = NSSize(width: 560, height: 450)
             window.setFrameAutosaveName("translatorMainWindow")
             window.title = "Capin"
             window.identifier = NSUserInterfaceItemIdentifier("translatorMainWindow")
@@ -45,8 +82,9 @@ final class AppVisibilityController: ObservableObject {
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.contentView = NSHostingView(rootView: ContentView(capture: capture,
                                                 recognize: recognize, pin: pin, pinClipboard: pinClipboard,
-                                                pinText: pinText, setHotkeyEnabled: setHotkeyEnabled)
+                                                pinImage: pinImage, pinText: pinText, setHotkeyEnabled: setHotkeyEnabled)
                 .environmentObject(store)
+                .environmentObject(appearance)
                 .environmentObject(self))
             window.center()
             mainWindow = window

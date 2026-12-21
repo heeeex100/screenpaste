@@ -11,7 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventHandler: EventHandlerRef?
     private var selectionOverlay: SelectionOverlay?
     private var freezing = false
-    private var pinMenuItem: NSMenuItem?
+    private let statusMenu = NSMenu()
+    private var screenshotItem: NSMenuItem?
     private var hotkeyEnabled = true
     private var statusItem: NSStatusItem?
     private var captureMenuItem: NSMenuItem?
@@ -24,9 +25,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `swift run` 启动的是普通可执行文件，不一定会自动采用 GUI 应用的激活策略。
         // 显式设置后，输入框才能稳定接收键盘事件，而不是把输入继续发送给 Terminal。
         // 保留 Dock 图标，关闭或隐藏窗口后仍可从 Dock 重新打开。
+        visibilityController.appearance.apply()
         NSApp.setActivationPolicy(.regular)
         pinBoard.services = { [store] in store.pinServices() }
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
+        pinBoard.previewImage = { [weak self] image in
+            self?.showMainWindow()
+            self?.store.previewImage(image)
+        }
+        store.pluginsChanged = { [weak self] in
+            guard let self else { return }
+            self.pinBoard.imageTranslationEnabled = self.store.plugins.enabled(.image)
+            self.updateCaptureMenuTitle()
+            self.configureGlobalHotkey()
+        }
+        pinBoard.imageTranslationEnabled = store.plugins.enabled(.image)
+        visibilityController.floatResult = { [weak self] in
+            guard let self, self.store.hasCurrentTranslation else { return }
+            let result = TranslationDisplayResult(source: self.store.source, translation: self.store.translation)
+            self.translationPanelController.show(result, store: self.store) { [weak self] in self?.pinText($0) }
+        }
+        visibilityController.captureOptions = { [weak self] in self?.captureOptions() }
         setupStatusItem()
         translationObserver = NotificationCenter.default.addObserver(
             forName: .translationCompleted, object: nil, queue: .main
@@ -34,11 +53,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let result = notification.object as? TranslationDisplayResult else { return }
             MainActor.assumeIsolated {
                 guard let self, self.selectionOverlay == nil, !self.freezing else { return }
+                if self.visibilityController.isReadingInWorkbench {
+                    self.translationPanelController.hide()
+                    return
+                }
                 self.translationPanelController.show(result, store: self.store) { [weak self] in self?.pinText($0) }
             }
         }
         configureGlobalHotkey()
-        showMainWindow()
+        DispatchQueue.main.async { [weak self] in self?.startScreenshot() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -52,9 +75,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             selectionOverlay.makeKeyAndOrderFront(nil)
             return false
         }
-        // 无论其他面板是否可见，都恢复应用自己持有的主窗口。
-        showMainWindow()
+        if hotkeyEnabled && store.preview == nil { startScreenshot() }
+        else { showMainWindow() }
         return false
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for pin in pinBoard.pins {
+            if let editor = pin.editor, !editor.windowShouldClose(editor) { return .terminateCancel }
+        }
+        return .terminateNow
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -70,14 +100,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = item.button {
             button.image = Self.makeStatusIcon()
             button.imagePosition = .imageOnly
-            button.toolTip = "Capin"
+            button.target = self
+            button.action = #selector(statusClicked(_:))
+            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
 
-        let menu = NSMenu()
-        menu.addItem(withTitle: "显示主窗口", action: #selector(showMainWindow), keyEquivalent: "")
+        statusItem = item
+        let menu = statusMenu
+        screenshotItem = menu.addItem(withTitle: "截图", action: #selector(startScreenshot), keyEquivalent: "")
+        menu.addItem(withTitle: "翻译工作台", action: #selector(showMainWindow), keyEquivalent: "")
         menu.addItem(.separator())
-        pinMenuItem = menu.addItem(withTitle: "", action: #selector(startPin), keyEquivalent: "")
+        menu.addItem(withTitle: "截图后选择操作…", action: #selector(captureOptions), keyEquivalent: "")
         menu.addItem(withTitle: "钉住剪贴板", action: #selector(pinClipboard), keyEquivalent: "")
+        menu.addItem(.separator())
+        let management = menu.addItem(withTitle: "贴图管理", action: nil, keyEquivalent: "")
+        let pinMenu = NSMenu()
+        pinMenu.delegate = pinBoard
+        management.submenu = pinMenu
         menu.addItem(.separator())
         let captureItem = menu.addItem(withTitle: "", action: #selector(startCapture), keyEquivalent: "")
         captureMenuItem = captureItem
@@ -91,16 +130,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 Capin", action: #selector(terminate), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
-        item.menu = menu
-        statusItem = item
+    }
+
+    @objc private func statusClicked(_ button: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 2), in: button)
+        } else {
+            startScreenshot()
+        }
+    }
+
+    @objc private func startScreenshot() {
+        guard hotkeyEnabled, store.preview == nil else { showMainWindow(); return }
+        captureRequested()
     }
 
     private static func makeStatusIcon() -> NSImage? {
-        NSImage(systemSymbolName: "pin.square", accessibilityDescription: "Capin")
+        NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "Capin")
     }
 
     private func updateCaptureMenuTitle() {
-        pinMenuItem?.title = "框选钉住  \(store.pinShortcutTitle)"
+        screenshotItem?.title = "截图钉住  " + store.screenshotShortcutTitle + " / " + store.pinShortcutTitle
+        statusItem?.button?.toolTip = "单击截图钉住 · 右键打开菜单"
+        captureMenuItem?.isHidden = !store.plugins.enabled(.image)
         captureMenuItem?.title = "框选翻译  \(store.captureShortcutTitle)"
     }
 
@@ -111,10 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func showMainWindow() {
         visibilityController.showMainWindow(
             store: store,
-            capture: { [weak self] in self?.captureRequested() },
+            capture: { [weak self] in self?.captureRequested(mode: .translate) },
             recognize: { [weak self] in self?.captureRequested(mode: .recognizeOnly) },
-            pin: { [weak self] in self?.startPin() },
+            pin: { [weak self] in self?.startScreenshot() },
             pinClipboard: { [weak self] in self?.pinClipboard() },
+            pinImage: { [weak self] in self?.pinImage($0) },
             pinText: { [weak self] in self?.pinText($0) },
             setHotkeyEnabled: { [weak self] enabled in self?.setHotkeyEnabled(enabled) }
         )
@@ -125,27 +179,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func startCapture() {
-        captureRequested()
+        captureRequested(mode: .translate)
     }
 
     @objc private func startOCR() {
         captureRequested(mode: .recognizeOnly)
     }
 
-    @objc private func startPin() {
-        captureRequested(mode: .pinImage)
+    @objc private func captureOptions() {
+        captureRequested(mode: .copyImage)
     }
 
     @objc private func pinClipboard() {
         switch ClipboardInput.read(from: .general) {
         case .image(let image):
-            placeClipboardPin(size: pointSize(for: image)) {
-                try self.pinBoard.pinImage(image)
-            }
+            pinImage(image)
         case .text(let text):
             pinText(text)
         case .empty:
             showProblem("剪贴板没有可以钉住的文字或图片。")
+        }
+    }
+
+    private func pinImage(_ image: CGImage) {
+        placeClipboardPin(size: pointSize(for: image)) {
+            try self.pinBoard.pinImage(image)
         }
     }
 
@@ -181,8 +239,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
     }
 
-    @objc private func translateClipboard() {
+    @objc fileprivate func translateClipboard() {
         store.translateClipboard()
+        if store.preview != nil { showMainWindow() }
     }
 
     @objc private func openSettings() {
@@ -212,10 +271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store.shortcutError = "快捷键事件处理器安装失败，请重启应用。"
                 return
             }
+            let screenshot = store.screenshotShortcut
             let capture = store.captureShortcut
             let clipboard = store.clipboardShortcut
             let pin = store.pinShortcut
             hotKeyRegistry = HotKeyRegistry(shortcuts: [
+                .screenshot: HotKeyShortcut(keyCode: screenshot.keyCode, modifiers: screenshot.modifiers),
                 .capture: HotKeyShortcut(keyCode: capture.keyCode, modifiers: capture.modifiers),
                 .pin: HotKeyShortcut(keyCode: pin.keyCode, modifiers: pin.modifiers),
                 .clipboard: HotKeyShortcut(keyCode: clipboard.keyCode, modifiers: clipboard.modifiers)
@@ -239,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return error
             }
         }
+        hotKeyRegistry?.setCaptureAvailable(store.plugins.enabled(.image))
         let errors = hotKeyRegistry?.setEnabled(hotkeyEnabled) ?? []
         if !errors.isEmpty {
             store.shortcutError = errors.joined(separator: "\n")
@@ -248,17 +310,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func checkRequiredPermissions() -> Bool {
         // ScreenCaptureKit 受“屏幕录制”权限保护；OCR 本身不需要额外权限。
-        let screenRecordingGranted = CGPreflightScreenCaptureAccess()
+        let screenRecordingGranted = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
 
         guard !screenRecordingGranted else { return true }
 
         let alert = NSAlert()
-        alert.messageText = "需要系统权限"
+        alert.messageText = "需要屏幕录制权限才能截图"
         alert.informativeText = "要进行截图和文字识别，请在“系统设置 → 隐私与安全性 → 屏幕录制”中允许此应用。"
         alert.addButton(withTitle: "打开系统设置")
-        alert.addButton(withTitle: "稍后处理")
+        alert.addButton(withTitle: "打开翻译工作台")
+        alert.addButton(withTitle: "取消")
 
-        if alert.runModal() == .alertFirstButtonReturn {
+        let choice = alert.runModal()
+        if choice == .alertSecondButtonReturn { showMainWindow() }
+        if choice == .alertFirstButtonReturn {
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                 NSWorkspace.shared.open(url)
             }
@@ -266,21 +331,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
-    func captureRequested(mode: OutputKind = .translate) {
-        guard selectionOverlay == nil, !freezing, checkRequiredPermissions() else { return }
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+    func captureRequested(mode: OutputKind = .pinImage) {
+        guard mode != .translate || store.plugins.enabled(.image) else { return }
+        guard selectionOverlay == nil, !freezing, hotkeyEnabled, store.preview == nil else { return }
+        let previousApp = NSWorkspace.shared.frontmostApplication
         freezing = true
+        guard checkRequiredPermissions() else { freezing = false; return }
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { freezing = false; return }
         Task {
             defer { freezing = false }
             do {
                 let snapshot = try await ScreenCapture.freeze(screen)
                 let wasVisible = visibilityController.hideMainWindowForCapture()
                 let overlay = SelectionOverlay(screen: screen, snapshot: snapshot, action: mode,
-                                               usesCloudOCR: store.imageRecognitionMode == .model) { [weak self] result, frame in
+                                               allowTranslation: store.plugins.enabled(.image)) { [weak self] result, frame in
                     guard let self else { return }
                     self.selectionOverlay = nil
+                    let needsWorkbench = result?.kind == .recognizeOnly || result?.kind == .translate
                     self.visibilityController.restoreMainWindowAfterCapture(wasVisible: wasVisible)
+                    defer {
+                        if !needsWorkbench, NSApp.isActive, let previousApp,
+                           previousApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                           !previousApp.isTerminated {
+                            previousApp.activate(options: [])
+                        }
+                    }
                     guard let result else { return }
                     switch result.kind {
                     case .copyImage, .savePNG: break
@@ -316,9 +392,9 @@ private func hotKeyHandler(_ nextHandler: EventHandlerCallRef?, _ event: EventRe
                             nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID) == noErr else { return noErr }
     DispatchQueue.main.async {
         switch HotKeyAction(rawValue: hotKeyID.id) {
-        case .clipboard: delegate.store.translateClipboard()
-        case .capture: delegate.captureRequested()
-        case .pin: delegate.captureRequested(mode: .pinImage)
+        case .screenshot, .pin: delegate.captureRequested()
+        case .clipboard: delegate.translateClipboard()
+        case .capture: delegate.captureRequested(mode: .translate)
         case nil: break
         }
     }

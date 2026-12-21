@@ -14,6 +14,26 @@ final class TranslationRequestTests: XCTestCase {
         }
     }
 
+    func testTargetChangeMarksExistingResultStaleUntilExplicitTranslation() async {
+        var requests = 0
+        let store = TranslationStore(apiKey: "fixture", translationOperation: { _,_,_,language,_ in
+            requests += 1
+            return language
+        })
+        let original = store.targetLanguage
+        defer { store.targetLanguage = original }
+        await store.translateInput("Test")?.value
+        XCTAssertTrue(store.hasCurrentTranslation)
+        XCTAssertFalse(store.showsStatus)
+        store.targetLanguage = original == "English" ? "日本語" : "English"
+        XCTAssertFalse(store.hasCurrentTranslation)
+        XCTAssertEqual(requests, 1)
+        await store.translateInput(store.source)?.value
+        XCTAssertTrue(store.hasCurrentTranslation)
+        XCTAssertEqual(store.translation, store.targetLanguage)
+        XCTAssertEqual(requests, 2)
+    }
+
     func testNewTranslationReplacesPendingRequestAndRejectsLateSuccess() async {
         let a = Gate(), b = Gate()
         let store = TranslationStore(apiKey: "test", translationOperation: { text, _, _, _, _ in

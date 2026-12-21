@@ -79,39 +79,60 @@ struct PinInspectorView: View {
     let services: () -> PinServices
     let pinText: (String) -> Void
 
+    @AppStorage("readerSize") private var fontSize = 18.0
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 12) {
+            VStack(spacing: 9) {
+                HStack {
+                    ReaderHeading(symbol: "text.viewfinder", title: "原文")
+                    Spacer()
+                    if !model.source.isEmpty {
+                        CopyTextButton(text: model.source, label: "复制原文", iconOnly: true)
+                    }
+                }.frame(height: 30)
+                TextEditor(text: $model.source)
+                    .accessibilityLabel("贴图原文")
+                    .font(.system(size: fontSize-1)).lineSpacing(4)
+                    .scrollContentBackground(.hidden).padding(.horizontal, -5)
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.command) else { return .ignored }
+                        if !model.busy { model.run(services(), recognize: false) }
+                        return .handled
+                    }
+            }.padding(.horizontal, 17).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).readingPaper()
             HStack {
-                Text("原文").font(.headline)
-                Spacer()
-                if !model.source.isEmpty { CopyTextButton(text: model.source, label: "复制原文") }
-            }
-            TextEditor(text: $model.source).font(.body).padding(6)
-                .scrollContentBackground(.hidden).background(AppTheme.input).frame(minHeight: 72)
-            HStack {
-                Text(model.message).font(.caption).foregroundStyle(AppTheme.secondary).lineLimit(3)
+                Text(model.message).font(.callout).foregroundStyle(Reader.muted)
+                    .lineLimit(2).help(model.message)
                 Spacer()
                 if model.busy {
-                    Button("取消") { model.cancel() }
+                    ProgressView().controlSize(.small)
+                    Button("取消") { model.cancel() }.capinButton()
                 } else {
-                    Button("翻译原文") { model.run(services(), recognize: false) }
-                        .buttonStyle(CapinButtonStyle(prominent: true))
+                    Button("翻译  ⌘ ↩") { model.run(services(), recognize: false) }
+                        .buttonStyle(ReaderPrimary())
                         .disabled(model.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-            }
-            Divider()
-            HStack {
-                Text("译文").font(.headline)
-                Spacer()
-                if !model.translation.isEmpty {
-                    Button("钉住译文") { pinText(model.translation) }
-                    CopyTextButton(text: model.translation)
+            }.padding(.horizontal, 3)
+            VStack(spacing: 9) {
+                HStack(spacing: 6) {
+                    ReaderHeading(symbol: "character.bubble", title: "译文", accent: true)
+                    Spacer()
+                    if !model.translation.isEmpty {
+                        Button { pinText(model.translation) } label: { Image(systemName: "pin") }.readingIcon("钉住译文")
+                        CopyTextButton(text: model.translation, iconOnly: true)
+                    }
+                }.frame(height: 30)
+                ScrollView {
+                    Text(model.translation.isEmpty ? "译文将在这里显示" : model.translation)
+                        .foregroundStyle(model.translation.isEmpty ? Reader.muted : Reader.ink)
+                        .font(.system(size: fontSize,weight: .medium)).lineSpacing(5)
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            ScrollView {
-                Text(model.translation).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(minHeight: 68)
+            }.padding(.horizontal, 17).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity).readingPaper(Reader.result)
         }
-        .padding(16).background(AppTheme.background)
+        .padding(15).foregroundStyle(Reader.ink).background(Reader.canvas).tint(Reader.accent)
     }
 }

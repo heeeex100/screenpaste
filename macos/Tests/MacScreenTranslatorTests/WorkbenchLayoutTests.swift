@@ -4,31 +4,189 @@ import XCTest
 
 @MainActor
 final class WorkbenchLayoutTests: XCTestCase {
+    // Liquid Glass 由窗口服务器合成，离屏缓存无法呈现。只截取本测试的样例窗口。
+    private func preview(_ window: NSWindow, name: String) throws {
+        if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
+            let host = try XCTUnwrap(window.contentView)
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.32))
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: path).appendingPathComponent(name))
+        }
+        guard let path = ProcessInfo.processInfo.environment["CAPIN_WINDOW_PREVIEW_DIR"] else { return }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.title = "Capin"
+        window.animationBehavior = .none
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        capture.arguments = ["-x", "-o", "-l", String(window.windowNumber),
+                             URL(fileURLWithPath: path).appendingPathComponent(name).path]
+        try capture.run()
+        capture.waitUntilExit()
+        XCTAssertEqual(capture.terminationStatus, 0)
+    }
+
+    func testLiveAppearanceSwitchAndRelaunch() throws {
+        let app = NSApplication.shared
+        let oldAppearance = app.appearance
+        let suite = "Capin.AppearanceTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            app.appearance = oldAppearance
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let controller = AppearanceController(defaults: defaults)
+        XCTAssertEqual(controller.mode, .system)
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
+        let source = "Light moves across the valley, tracing each ridge in a different shade of blue."
+        let translation = "光线掠过山谷，为每一道山脊勾勒出深浅不一的蓝。"
+        store.source = source
+        store.translation = translation
+        let view = ContentView(capture: {}, recognize: {}, pin: {}, pinClipboard: {}, pinImage: { _ in },
+                               pinText: { _ in }, setHotkeyEnabled: { _ in })
+            .environmentObject(store).environmentObject(AppVisibilityController()).environmentObject(controller)
+        let window = NSWindow(contentRect: CGRect(x: 0,y: 0,width: 900,height: 510), styleMask: [.titled,.closable],
+                              backing: .buffered, defer: false)
+        AppVisibilityController.styleWorkbench(window)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        let panel = NSPanel(contentRect: CGRect(x: 0,y: 0,width: 490,height: 282),
+                            styleMask: [.titled,.closable,.utilityWindow], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.titlebarAppearsTransparent = true
+        panel.contentView = NSHostingView(rootView: FloatingTranslationView(
+            result: .init(source: source, translation: translation), store: store, pinText: { _ in }))
+        defer { window.close(); panel.close() }
+        for mode in [AppearanceMode.day, .night] {
+            controller.select(mode)
+            let expected: NSAppearance.Name = mode == .day ? .aqua : .darkAqua
+            XCTAssertEqual(AppearanceController(defaults: defaults).mode, mode)
+            XCTAssertEqual(window.effectiveAppearance.bestMatch(from: [.aqua,.darkAqua]), expected)
+            XCTAssertEqual(panel.effectiveAppearance.bestMatch(from: [.aqua,.darkAqua]), expected)
+            try preview(window, name: "reader-\(mode.rawValue).png")
+            try preview(panel, name: "float-\(mode.rawValue).png")
+            let settings = NSWindow(contentRect: CGRect(x: 0,y: 0,width: 860,height: 570),
+                                    styleMask: [.titled,.closable], backing: .buffered, defer: false)
+            settings.isReleasedWhenClosed = false
+            settings.contentView = NSHostingView(rootView: SettingsView(setHotkeyEnabled: { _ in })
+                .environmentObject(store).environmentObject(controller))
+            XCTAssertEqual(settings.effectiveAppearance.bestMatch(from: [.aqua,.darkAqua]), expected)
+            try preview(settings, name: "general-\(mode.rawValue).png")
+            settings.close()
+            XCTAssertEqual(store.source, source)
+            XCTAssertEqual(store.translation, translation)
+        }
+        controller.select(.system)
+        XCTAssertNil(app.appearance)
+        defaults.set("invalid", forKey: AppearanceController.key)
+        XCTAssertEqual(AppearanceController(defaults: defaults).mode, .system)
+    }
+
+
+    func testSettingsPages() throws {
+        _ = NSApplication.shared
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
+        for page in SettingsView.Page.allCases {
+            let view = SettingsView(setHotkeyEnabled: { _ in }, page: page).environmentObject(store).environmentObject(AppearanceController())
+            let host = NSHostingView(rootView: view)
+            let frame = CGRect(x: 0, y: 0, width: 860, height: 570)
+            let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(host.fittingSize, frame.size)
+            try preview(window, name: "settings-\(page).png")
+            window.close()
+        }
+    }
+
+    func testPinTranslationAndImagePreview() async throws {
+        _ = NSApplication.shared
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
+        let board = PinBoard()
+        let pin = try board.pinText("The mountains are calling and I must go.")
+        defer { board.close(pin) }
+        let services = PinServices(recognize: { _ in "" }, translate: { _ in "群山在召唤，我得出发了。" })
+        await pin.inspector.run(services, recognize: false)?.value
+        let host = NSHostingView(rootView: PinInspectorView(model: pin.inspector, services: { services }, pinText: { _ in }))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 430, height: 450), styleMask: [.titled,.closable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 430)
+        try preview(window, name: "pin-reader.png")
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let pending = TranslationStore.Preview(image: try XCTUnwrap(bitmap.cgImage))
+        let view = ImageUploadPreview(pending: pending, configure: {}).environmentObject(store)
+        window.contentView = NSHostingView(rootView: view)
+        window.setContentSize(NSSize(width: 810, height: 450))
+        try preview(window, name: "confirm.png")
+        window.close()
+    }
+
+    func testPictureFitsAtNativeScaleOrShrinksToAvailableArea() {
+        let available = CGSize(width: 424, height: 324)
+        XCTAssertEqual(PicturePane.fit(CGSize(width: 800, height: 600), scale: 2, available: available), 1)
+        XCTAssertEqual(PicturePane.fit(CGSize(width: 800, height: 600), scale: 1, available: available), 0.5)
+        XCTAssertEqual(PicturePane.fit(CGSize(width: 200, height: 1200), scale: 2, available: available), 0.5)
+    }
+
+    func testEmptyAndFloatingReader() throws {
+        _ = NSApplication.shared
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(installed: false))
+        let window = NSWindow(contentRect: CGRect(x: 0,y: 0,width: 900,height: 510), styleMask: [.titled,.closable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        AppVisibilityController.styleWorkbench(window)
+        let content = ContentView(capture: {}, recognize: {}, pin: {}, pinClipboard: {}, pinImage: { _ in },
+                                  pinText: { _ in }, setHotkeyEnabled: { _ in })
+            .environmentObject(store).environmentObject(AppVisibilityController()).environmentObject(AppearanceController())
+        window.contentView = NSHostingView(rootView: content)
+        try preview(window, name: "empty.png")
+        window.close()
+        let result = TranslationDisplayResult(source: "The mountains are calling and I must go.", translation: "群山在召唤，我得出发了。")
+        let panel = NSPanel(contentRect: CGRect(x: 0,y: 0,width: 490,height: 270),
+                            styleMask: [.titled,.utilityWindow,.closable,.resizable], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.titlebarAppearsTransparent = true
+        let host = NSHostingView(rootView: FloatingTranslationView(result: result, store: store, pinText: { _ in }))
+        panel.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 490)
+        try preview(panel, name: "floating.png")
+        panel.close()
+    }
+
     func testWorkbenchAtCompactAndRegularWidths() throws {
         _ = NSApplication.shared
-        let store = TranslationStore(apiKey: "fixture")
-        store.source = "Pin a screenshot to keep it visible while you work."
-        store.translation = "把截图钉在屏幕上，工作时就能随时参考。"
-        store.status = "翻译完成"
-        let content = ContentView(capture: {}, recognize: {}, pin: {}, pinClipboard: {}, pinText: { _ in },
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
+        store.source = "At dusk, the last light slipped behind the mountains. For a few minutes, the whole valley seemed to hold its breath."
+        store.translation = "暮色降临，最后一缕阳光隐入群山。那几分钟里，整座山谷仿佛都屏住了呼吸。"
+        let content = ContentView(capture: {}, recognize: {}, pin: {}, pinClipboard: {}, pinImage: { _ in }, pinText: { _ in },
                                   setHotkeyEnabled: { _ in })
             .environmentObject(store)
-            .environmentObject(AppVisibilityController())
-        for width in [560, 880] {
-            let frame = CGRect(x: 0, y: 0, width: width, height: 720)
-            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            .environmentObject(AppVisibilityController()).environmentObject(AppearanceController())
+        for width in [560, 810, 880, 1100] {
+            let frame = CGRect(x: 0, y: 0, width: width, height: width == 560 ? 600 : 510)
+            let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
+            AppVisibilityController.styleWorkbench(window)
+            window.setFrame(frame, display: false)
             let host = NSHostingView(rootView: content)
             window.contentView = host
             host.layoutSubtreeIfNeeded()
             XCTAssertLessThanOrEqual(host.fittingSize.width, frame.width)
             XCTAssertEqual(host.bounds.size, frame.size)
-            if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("mac-\(width).png"))
-            }
+            if width == 1100 { window.appearance = NSAppearance(named: .darkAqua) }
+            try preview(window, name: "mac-\(width).png")
             window.close()
         }
     }

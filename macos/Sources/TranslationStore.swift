@@ -43,6 +43,97 @@ enum APIProvider: String, CaseIterable, Identifiable {
 /// 保存界面状态，并串联截图、Vision OCR 和可切换的翻译服务。
 @MainActor
 final class TranslationStore: ObservableObject {
+    struct Preview: Identifiable {
+        let id = UUID()
+        let image: CGImage
+    }
+    @Published var preview: Preview?
+    @Published private(set) var plugins: PluginCatalog
+    @Published private(set) var uploading = false
+    private var previousImage: CGImage?
+    private(set) var failedImage: CGImage?
+    @AppStorage("capinTranslationStyle") var style = TranslationStyle.natural
+    var pluginsChanged: (() -> Void)?
+
+    func changePlugin(_ plugin: CapinPlugin, _ change: PluginCatalog.Change) throws {
+        defer { refreshPlugins() }
+        try plugins.change(plugin, change)
+    }
+
+    func refreshPlugins() {
+        plugins.refresh()
+        if !plugins.enabled(.image) {
+            preview = nil
+            failedImage = nil
+            if uploading { cancelTranslation() }
+        }
+        if !plugins.enabled(.notes) { invalidateLearningNote() }
+        pluginsChanged?()
+    }
+
+    func previewImage(_ image: CGImage) {
+        refreshPlugins()
+        guard plugins.enabled(.image) else {
+            status = "请在设置的插件页安装并启用图片翻译。"
+            return
+        }
+        preview = Preview(image: image)
+    }
+
+    @discardableResult
+    func confirmImage(_ id: UUID) -> Task<Void, Never>? {
+        refreshPlugins()
+        guard let pending = preview, pending.id == id else { return nil }
+        preview = nil
+        let instruction: String
+        let language = targetLanguage
+        do { instruction = try plugins.prompt(language: language, style: style) }
+        catch { status = error.localizedDescription; return nil }
+        let settings = VisionModelSettings(baseURL: visionBaseURL, model: visionModel,
+                                           apiKey: visionAPIKey, instruction: instruction)
+        beginRequest(.translating, captureMode: .translation)
+        uploading = true
+        previousImage = sourceImage
+        sourceImage = pending.image
+        status = "正在翻译图片…"
+        let requestID = activeRequestID
+        let operation = imageRecognitionOperation
+        let task = Task { [weak self] in
+            do {
+                try Task.checkCancellation()
+                let response = try await operation(pending.image, .model(settings))
+                try Task.checkCancellation()
+                guard let self, requestID == self.activeRequestID else { return }
+                let result = try PluginCatalog.parse(response)
+                self.uploading = false
+                self.previousImage = nil
+                self.source = result.source
+                self.translatedLanguage = language
+                self.translatedSource = result.source
+                self.translation = result.translation
+                self.isTranslating = false
+                self.state = .succeeded
+                self.status = "图片翻译完成"
+                self.showsStatus = false
+                NotificationCenter.default.post(name: .translationCompleted, object: result)
+            } catch {
+                guard let self, requestID == self.activeRequestID else { return }
+                self.finishAbortedUpload()
+                if error is CancellationError { self.cancelled() }
+                else {
+                    self.failedImage = pending.image
+                    self.fail(error.localizedDescription)
+                }
+            }
+        }
+        activeTask = task
+        return task
+    }
+
+    @Published private(set) var sourceImage: CGImage?
+
+    func dismissSourceImage() { sourceImage = nil; failedImage = nil }
+
     @Published var source = "" {
         didSet { if source != oldValue { invalidateLearningNote() } }
     }
@@ -50,11 +141,17 @@ final class TranslationStore: ObservableObject {
         didSet { if translation != oldValue { translatedSource = source; invalidateLearningNote() } }
     }
     private var translatedSource = ""
-    var hasCurrentTranslation: Bool { !translation.isEmpty && translatedSource == source }
+    private var translatedLanguage: String?
+    var hasCurrentTranslation: Bool {
+        !translation.isEmpty && translatedSource == source && (translatedLanguage == nil || translatedLanguage == targetLanguage)
+    }
     @Published var learningError: String?
     @Published var learningNote: LearningNote?
     @Published var isLoadingLearningNote = false
-    @Published var status = "拖动框选，松手钉住。右键贴图可识别和翻译。"
+    @Published var status = "" {
+        didSet { showsStatus = !status.isEmpty }
+    }
+    @Published private(set) var showsStatus = false
     @Published var isTranslating = false
     @Published var apiKey: String
     @Published var apiKeyStorageError: String?
@@ -69,23 +166,36 @@ final class TranslationStore: ObservableObject {
     private let imageRecognitionOperation: ImageRecognitionOperation
     private let translationOperation: TranslationOperation
     @Published private(set) var activeCaptureMode: CaptureOperation?
-    private let learningOperation: LearningOperation
+    private let learningOperation: LearningOperation?
     private let learningTask = LearningNoteTask()
     @Published private(set) var state: TranslationState = .idle
 
     @AppStorage("apiProvider") var providerRaw = APIProvider.deepSeek.rawValue
     @AppStorage("deepseekModel") var model = "deepseek-flash"
     @AppStorage("targetLanguage") var targetLanguage = "中文（简体）"
-    @AppStorage("imageRecognitionMode") var imageRecognitionModeRaw = ImageRecognitionMode.local.rawValue
     @AppStorage("visionBaseURL") var visionBaseURL = "https://api.openai.com/v1"
     @AppStorage("visionModel") var visionModel = "gpt-4o-mini"
-    var imageRecognitionMode: ImageRecognitionMode { ImageRecognitionMode(rawValue: imageRecognitionModeRaw) ?? .local }
 
     @AppStorage("recognitionLanguage") var recognitionLanguage = "自动识别"
     @AppStorage("captureHotKeyCode") private var captureHotKeyCode = Int(kVK_ANSI_T)
     @AppStorage("captureHotKeyModifiers") private var captureHotKeyModifiers = Int(controlKey | shiftKey)
     @AppStorage("clipboardHotKeyCode") private var clipboardHotKeyCode = Int(kVK_ANSI_V)
     @AppStorage("clipboardHotKeyModifiers") private var clipboardHotKeyModifiers = Int(controlKey | shiftKey)
+
+    @AppStorage("screenshotHotKeyCode") private var screenshotKey = Int(kVK_ANSI_S)
+    @AppStorage("screenshotHotKeyModifiers") private var screenshotModifiers = Int(controlKey | shiftKey)
+    var screenshotShortcut: (keyCode: UInt32, modifiers: UInt32) {
+        (UInt32(screenshotKey), UInt32(screenshotModifiers))
+    }
+    var screenshotShortcutTitle: String {
+        ShortcutFormatter.title(keyCode: screenshotShortcut.keyCode, modifiers: screenshotShortcut.modifiers)
+    }
+    func setScreenshotShortcut(keyCode: UInt32, modifiers: UInt32) {
+        guard acceptShortcut(.screenshot, keyCode: keyCode, modifiers: modifiers) else { return }
+        screenshotKey = Int(keyCode)
+        screenshotModifiers = Int(modifiers)
+        objectWillChange.send()
+    }
 
     @AppStorage("pinHotKeyCode") private var pinHotKeyCode = Int(kVK_ANSI_X)
     @AppStorage("pinHotKeyModifiers") private var pinHotKeyModifiers = Int(controlKey | shiftKey)
@@ -102,7 +212,7 @@ final class TranslationStore: ObservableObject {
         objectWillChange.send()
     }
 
-    init(apiKey: String? = nil, learningOperation: LearningOperation? = nil,
+    init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(), learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
          imageRecognitionOperation: ImageRecognitionOperation? = nil,
          recognitionConfiguration: (() -> ImageRecognitionConfiguration)? = nil) {
@@ -113,9 +223,8 @@ final class TranslationStore: ObservableObject {
         self.translationOperation = translationOperation ?? { text, key, model, language, provider in
             try await Self.callChatCompletion(text: text, apiKey: key, model: model, targetLanguage: language, provider: provider)
         }
-        self.learningOperation = learningOperation ?? { text, translation, key, model, provider in
-            try await Self.callLearning(text: text, translation: translation, apiKey: key, model: model, provider: provider)
-        }
+        self.plugins = plugins
+        self.learningOperation = learningOperation
         // 注入密钥和请求以便测试异步流程，不访问钥匙串或真实 API。
         if let apiKey { self.apiKey = apiKey; return }
         do { visionAPIKey = try KeychainStore.loadVisionAPIKey() ?? "" }
@@ -216,7 +325,7 @@ final class TranslationStore: ObservableObject {
 
     private func acceptShortcut(_ action: HotKeyAction, keyCode: UInt32, modifiers: UInt32) -> Bool {
         let shortcuts: [HotKeyAction: (keyCode: UInt32, modifiers: UInt32)] =
-            [.capture: captureShortcut, .clipboard: clipboardShortcut, .pin: pinShortcut]
+            [.capture: captureShortcut, .clipboard: clipboardShortcut, .pin: pinShortcut, .screenshot: screenshotShortcut]
         if shortcuts.contains(where: { $0.key != action && $0.value == (keyCode, modifiers) }) {
             shortcutError = "两个快捷键不能设置为同一组合键，已保留原配置。"
         } else if let registerShortcut {
@@ -229,8 +338,9 @@ final class TranslationStore: ObservableObject {
     }
 
     @discardableResult
-    func processCapture(_ image: CGImage, mode: CaptureOperation) -> Task<Void, Never> {
-        beginImageRecognition(image, translate: mode == .translation, captureMode: mode)
+    func processCapture(_ image: CGImage, mode: CaptureOperation) -> Task<Void, Never>? {
+        if mode == .translation { previewImage(image); return nil }
+        return beginImageRecognition(image, translate: false, captureMode: mode)
     }
 
     /// 只把当前配置和服务交给贴图。贴图的编辑、取消和结果与工作台隔离。
@@ -259,11 +369,10 @@ final class TranslationStore: ObservableObject {
     private func beginImageRecognition(_ image: CGImage, translate: Bool,
                                        captureMode: CaptureOperation? = nil) -> Task<Void, Never> {
         beginRequest(.recognizing, captureMode: captureMode)
+        sourceImage = image
         source = ""
         translation = ""
-        let configuration = recognitionConfiguration?() ?? (imageRecognitionMode == .local
-            ? .local(languages: recognitionLanguages())
-            : .model(VisionModelSettings(baseURL: visionBaseURL, model: visionModel, apiKey: visionAPIKey)))
+        let configuration = recognitionConfiguration?() ?? .local(languages: recognitionLanguages())
         switch configuration {
         case .local: status = "正在使用本地 OCR 识别文字…"
         case .model: status = "正在使用大模型识别图片文字…"
@@ -341,8 +450,12 @@ final class TranslationStore: ObservableObject {
     @discardableResult
     func translateClipboard(from pasteboard: NSPasteboard = .general) -> Task<Void, Never>? {
         switch ClipboardInput.read(from: pasteboard) {
-        case .image(let image): return translateImage(image)
-        case .text(let text): return beginTextTranslation(text, status: "正在翻译剪贴板文字…")
+        case .image(let image):
+            if plugins.enabled(.image) { previewImage(image); return nil }
+            return translateImage(image)
+        case .text(let text):
+            dismissSourceImage()
+            return beginTextTranslation(text, status: "正在翻译剪贴板文字…")
         case .empty: status = "剪贴板中没有可翻译的文字或图片。"; return nil
         }
     }
@@ -364,13 +477,23 @@ final class TranslationStore: ObservableObject {
 
     func retryLastTranslation() {
         guard !isTranslating else { return }
+        if let failedImage { previewImage(failedImage); return }
         translateInput(source)
     }
 
     private var activeTask: Task<Void, Never>?
     private var activeRequestID = UUID()
 
+    private func finishAbortedUpload() {
+        guard uploading else { return }
+        if !source.isEmpty || !translation.isEmpty || previousImage != nil { sourceImage = previousImage }
+        previousImage = nil
+        uploading = false
+    }
+
     private func invalidateActiveTranslation() {
+        finishAbortedUpload()
+        failedImage = nil
         activeTask?.cancel()
         activeTask = nil
         activeRequestID = UUID()
@@ -413,8 +536,10 @@ final class TranslationStore: ObservableObject {
             status = "原文已修改，请重新翻译。"
             return
         }
+        translatedLanguage = selected.2
         translation = result
         status = "翻译完成"
+        showsStatus = false
         AppLogger.shared.info("翻译完成：译文长度 \(result.count)")
         isTranslating = false
         state = .succeeded
@@ -423,10 +548,7 @@ final class TranslationStore: ObservableObject {
     }
 
     var canLearnCurrentText: Bool {
-        let words = source.split { $0 == " " || $0 == "\n" || $0 == "\t" }
-        let compact = source.trimmingCharacters(in: .whitespacesAndNewlines)
-        let basic = ["hello", "hi", "thanks", "thank you", "okay", "ok", "yes", "no", "好的", "谢谢", "你好"]
-        return compact.count >= 8 && words.count >= 4 && !basic.contains(compact.lowercased())
+        plugins.enabled(.notes) && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func invalidateLearningNote() {
@@ -452,7 +574,13 @@ final class TranslationStore: ObservableObject {
         let key = apiKey
         let selectedModel = model
         let selectedProvider = provider
-        let operation = learningOperation
+        let instruction: String
+        do { instruction = try plugins.instruction(.notes) }
+        catch { refreshPlugins(); status = error.localizedDescription; return nil }
+        let operation = learningOperation ?? { text, translation, key, model, provider in
+            try await Self.callLearning(text: text, translation: translation, apiKey: key,
+                                        model: model, provider: provider, instruction: instruction)
+        }
         return learningTask.start(operation: {
             try await operation(text, translated, key, selectedModel, selectedProvider)
         }, completion: { [weak self] result in
@@ -542,9 +670,9 @@ final class TranslationStore: ObservableObject {
         String(format: "%.2f 秒", Date().timeIntervalSince(start))
     }
 
-    private nonisolated static func callLearning(text: String, translation: String, apiKey: String, model: String, provider: APIProvider) async throws -> LearningNote {
+    private nonisolated static func callLearning(text: String, translation: String, apiKey: String, model: String, provider: APIProvider, instruction: String) async throws -> LearningNote {
         let body: [String: Any] = ["model": model, "temperature": 0.3, "messages": [
-            ["role": "system", "content": "你是英语学习助手。请根据原文和译文，提炼真正有帮助的学习内容。只返回严格 JSON，不要 Markdown、不要代码块、不要前言、不要结语、不要输出字段名以外的提示语。JSON 格式固定为：{\"summary\":\"用自然中文简要说明句意，不要写‘句意：’\",\"keyPoints\":\"只写实际的语法或表达规律，不要写‘表达要点：’、‘提示：’或分析过程\",\"words\":\"只列真正值得学习的词或短语，每行一个，格式为‘词 — 中文含义’，不要写‘重点词汇：’或格式说明\"}。如果某一项没有内容，返回空字符串。"],
+            ["role": "system", "content": instruction],
             ["role": "user", "content": "原文：\n\(text)\n\n译文：\n\(translation)"]
         ]]
         var request = URLRequest(url: provider.baseURL.appendingPathComponent("chat/completions"))

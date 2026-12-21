@@ -3,18 +3,18 @@ import SwiftUI
 
 /// Capin 的浅蓝界面，深色模式使用深蓝背景。
 enum AppTheme {
-    static let accent = adaptive(light: 0x075FB8, dark: 0x83C5FF)
+    static let accent = Reader.accent
     static let ocean = adaptive(light: 0x146584, dark: 0x8AD8ED)
-    static let ink = adaptive(light: 0x162F48, dark: 0xE5F2FF)
-    static let secondary = adaptive(light: 0x4D667E, dark: 0xB7CBDE)
-    static let background = adaptive(light: 0xEDF5FC, dark: 0x101E2B)
-    static let surface = adaptive(light: 0xFAFCFF, dark: 0x192C3D)
+    static let ink = adaptive(light: 0x153350, dark: 0xE5F2FF)
+    static let secondary = adaptive(light: 0x47637F, dark: 0xB7CBDE)
+    static let background = Reader.canvas
+    static let surface = Reader.paper
     static let input = adaptive(light: 0xFFFFFF, dark: 0x112334)
-    static let tint = adaptive(light: 0xD9ECFF, dark: 0x203F5C)
-    static let border = adaptive(light: 0xCDDFEF, dark: 0x35536D)
+    static let tint = adaptive(light: 0xD9ECFF, dark: 0x303B62)
+    static let border = adaptive(light: 0xCBD8E9, dark: 0x3B4966)
     static let success = adaptive(light: 0x197362, dark: 0x79DDCA)
 
-    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+    static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(
@@ -60,7 +60,7 @@ struct BrandIcon: View {
 
 struct CapinCard: ViewModifier {
     var fill: Color = AppTheme.surface
-    var radius: CGFloat = 18
+    var radius: CGFloat = 14
 
     func body(content: Content) -> some View {
         content
@@ -70,47 +70,41 @@ struct CapinCard: ViewModifier {
 }
 
 extension View {
-    func capinCard(fill: Color = AppTheme.surface, radius: CGFloat = 18) -> some View {
+    func capinCard(fill: Color = AppTheme.surface, radius: CGFloat = 14) -> some View {
         modifier(CapinCard(fill: fill, radius: radius))
     }
-}
 
-struct CapinActionStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(AppTheme.tint.opacity(configuration.isPressed ? 0.65 : (hovered ? 1 : 0.55)),
-                        in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(AppTheme.accent.opacity(hovered ? 0.35 : 0.12)))
-            .opacity(isEnabled ? 1 : 0.5)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
-            .onHover { hovered = $0 }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: hovered)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
+    @ViewBuilder
+    func capinButton(prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            if prominent { buttonStyle(.glassProminent) }
+            else { buttonStyle(.glass) }
+        } else {
+            standardButton(prominent: prominent)
+        }
+        #else
+        standardButton(prominent: prominent)
+        #endif
     }
-}
 
-struct CapinButtonStyle: ButtonStyle {
-    var prominent = false
-    @State private var hovered = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isEnabled) private var isEnabled
+    @ViewBuilder
+    private func standardButton(prominent: Bool) -> some View {
+        if prominent { buttonStyle(.borderedProminent) }
+        else { buttonStyle(.bordered) }
+    }
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.callout.weight(.medium))
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .foregroundStyle(prominent ? AppTheme.background : AppTheme.ink)
-            .background(prominent ? AppTheme.accent : AppTheme.tint.opacity(0.65),
-                        in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(prominent ? Color.clear : AppTheme.border))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : (hovered ? 0.88 : 1)) : 0.45)
-            .onHover { hovered = $0 }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: hovered)
+    @ViewBuilder
+    func capinGlass(interactive: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+        }
+        #else
+        background(.regularMaterial, in: shape)
+        #endif
     }
 }

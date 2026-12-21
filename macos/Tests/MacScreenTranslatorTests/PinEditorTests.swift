@@ -1,0 +1,241 @@
+import AppKit
+import XCTest
+@testable import MacScreenTranslator
+
+@MainActor
+final class PinEditorTests: XCTestCase {
+    func testTextCommitCancelAndEditorPreview() throws {
+        _ = NSApplication.shared
+        let sampleImage = NSImage(size: CGSize(width: 640, height: 284), flipped: false) { bounds in
+            NSColor.white.setFill()
+            bounds.fill()
+            let ink = NSColor(srgbRed: 0.11, green: 0.19, blue: 0.28, alpha: 1)
+            func label(_ text: String, x: CGFloat, y: CGFloat, size: CGFloat, bold: Bool = false) {
+                (text as NSString).draw(at: CGPoint(x: x, y: y), withAttributes: [
+                    .font: NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular),
+                    .foregroundColor: ink
+                ])
+            }
+            label("Release notes", x: 40, y: 202, size: 31, bold: true)
+            label("Capin    /    1.3 Preview 4", x: 40, y: 169, size: 15)
+            NSColor.lightGray.setFill()
+            CGRect(x: 40, y: 148, width: 560, height: 1).fill()
+            label("Edit a pinned screenshot", x: 40, y: 97, size: 20, bold: true)
+            label("Save a copy and keep the original intact.", x: 40, y: 57, size: 18)
+            return true
+        }
+        let image = try XCTUnwrap(sampleImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var exported: CGImage?
+        let model = PinEditor(image) { _, result in exported = result; return true }
+        let window = PinEditorWindow(model: model)
+        defer { window.close() }
+        let scale = CGFloat(image.width) / 640
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x*scale, y: y*scale) }
+        model.width = scale * 2.5
+        var box = model.mark(at: point(32, 153))
+        box.path = [point(291, 195)]
+        model.tool = .arrow
+        var arrow = model.mark(at: point(425, 104))
+        arrow.path = [point(301, 171)]
+        XCTAssertTrue(model.edit { try $0.add(box); try $0.add(arrow) })
+        model.tool = .text
+        model.caption = "取消"
+        model.anchor = point(425, 70)
+        window.cancelOperation(nil)
+        XCTAssertTrue(model.caption.isEmpty)
+        XCTAssertNil(model.anchor)
+        model.caption = "编辑贴图"
+        XCTAssertFalse(model.commitText())
+        model.anchor = point(428, 70)
+        XCTAssertTrue(model.commitText())
+        model.tool = .rectangle
+        model.width = 4
+        model.export(.copy)
+        XCTAssertNotNil(exported)
+        XCTAssertFalse(model.document.dirty)
+        XCTAssertTrue(model.document.base === image)
+        model.status = ""
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
+            for dark in [false,true] {
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: path).appendingPathComponent(dark ? "edit-night.png" : "edit-day.png"))
+            }
+            try ImageExport.write(try XCTUnwrap(exported), to: URL(fileURLWithPath: path).appendingPathComponent("edit-export.png"))
+        }
+    }
+
+    private func sample(_ width: Int = 400, _ height: Int = 240) throws -> CGImage {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: height-16, width: 8, height: 16))
+        return try XCTUnwrap(ctx.makeImage())
+    }
+
+    private func mark(_ tool: PinTool, _ x: Int, _ y: Int, _ u: Int, _ v: Int) -> PinMark {
+        PinMark(tool: tool, start: CGPoint(x: x, y: y), path: [CGPoint(x: u, y: v)], color: NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+    }
+
+    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) throws -> NSColor {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let sample = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+        ctx.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let bytes = try XCTUnwrap(ctx.data?.assumingMemoryBound(to: UInt8.self))
+        return NSColor(srgbRed: CGFloat(bytes[0])/255, green: CGFloat(bytes[1])/255,
+                       blue: CGFloat(bytes[2])/255, alpha: CGFloat(bytes[3])/255)
+    }
+
+    func testOrderedPixelsAndExportState() throws {
+        let original = try sample()
+        var doc = PinEditDocument(original)
+        try doc.add(mark(.mosaic, 0, 0, 16, 16))
+        XCTAssertEqual(try pixel(doc.flatten(), 3, 5).redComponent, 0.5, accuracy: 0.02)
+        XCTAssertEqual(try pixel(doc.flatten(), 14, 5).redComponent, 0.5, accuracy: 0.02)
+        let mosaic = doc.base
+        try doc.add(mark(.rectangle, 40, 40, 150, 140))
+        try doc.add(mark(.pen, 20, 60, 180, 60))
+        try doc.add(mark(.arrow, 90, 10, 90, 160))
+        XCTAssertTrue(doc.base === mosaic)
+        XCTAssertEqual(doc.annotations.count, 3)
+        for (x,y) in [(40,50),(35,60),(90,23)] {
+            XCTAssertLessThan(try pixel(doc.flatten(), x, y).greenComponent, 0.05)
+        }
+        try doc.add(mark(.blackout, 32, 30, 130, 90))
+        try doc.add(mark(.crop, 220, 160, 30, 20))
+        XCTAssertEqual(doc.base.width, 190)
+        XCTAssertEqual(doc.base.height, 140)
+        XCTAssertEqual(try pixel(doc.flatten(), 60, 40).redComponent, 0)
+        XCTAssertEqual(try pixel(doc.flatten(), 60, 40).alphaComponent, 1)
+        XCTAssertEqual(try pixel(original, 90, 60).greenComponent, 1)
+        doc.markExported()
+        try doc.undo()
+        try doc.undo()
+        XCTAssertTrue(doc.dirty)
+        XCTAssertEqual(try pixel(doc.flatten(), 90, 60).redComponent, 1)
+        try doc.redo()
+        try doc.redo()
+        XCTAssertFalse(doc.dirty)
+        XCTAssertEqual(try pixel(doc.flatten(), 60, 40).redComponent, 0)
+        try doc.undo()
+        try doc.add(mark(.crop, 30, 20, 220, 160))
+        XCTAssertFalse(doc.canRedo)
+        XCTAssertTrue(doc.dirty)
+    }
+
+    func testTextPositionAndLongImage() throws {
+        _ = NSApplication.shared
+        var doc = PinEditDocument(try sample(320, 3600))
+        try doc.add(PinMark(tool: .text, start: CGPoint(x: 16, y: 12), color: .black, caption: "Capin 文字"))
+        let raster = NSBitmapImageRep(cgImage: try doc.flatten())
+        XCTAssertTrue((12..<56).contains { y in
+            (16..<140).contains { x in (raster.colorAt(x: x, y: y)?.redComponent ?? 1) < 0.5 }
+        })
+        try doc.add(mark(.blackout, 12, 3540, 310, 3600))
+        XCTAssertEqual(try pixel(doc.flatten(), 40, 3599).redComponent, 0)
+        XCTAssertEqual(try pixel(doc.flatten(), 40, 3539).redComponent, 1)
+        let model = PinEditor(doc.base) { _,_ in false }
+        let view = PinCanvas(model)
+        view.setFrameSize(CGSize(width: 520, height: 330))
+        XCTAssertEqual(view.pixel(CGPoint(x: view.picture.midX, y: view.picture.maxY)), CGPoint(x: 160, y: 3600))
+        view.setZoom(1, around: CGPoint(x: view.picture.midX, y: view.picture.maxY))
+        XCTAssertEqual(view.picture.width, 320)
+        XCTAssertEqual(view.pixel(CGPoint(x: view.picture.midX, y: view.picture.maxY)), CGPoint(x: 160, y: 3600))
+        XCTAssertEqual(PinTool.arrow.constrain(CGPoint(x: 100,y: 2), from: .zero), CGPoint(x: 100,y: 0))
+        XCTAssertEqual(PinTool.crop.constrain(CGPoint(x: 28,y: 9), from: .zero), CGPoint(x: 9,y: 9))
+    }
+
+    func testEditorReuseCopyDuplicateAndClose() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        let paste = NSPasteboard.withUniqueName()
+        board.pasteboard = paste
+        defer {
+            for p in board.pins { p.editor?.confirmDiscard = { true }; board.close(p) }
+            paste.releaseGlobally()
+        }
+        let text = try board.pinText("样例")
+        XCTAssertNil(text.panel.contentView?.menu?.item(withTitle: "编辑图片…"))
+        let pin = try board.pinImage(sample(42,24))
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        board.reveal(pin, at: CGRect(x: screen.midX, y: screen.midY, width: 42, height: 24))
+        let host = try XCTUnwrap(pin.panel.contentView)
+        host.layoutSubtreeIfNeeded()
+        let close = try XCTUnwrap(host.subviews.compactMap { $0 as? NSButton }.first)
+        XCTAssertTrue(host.hitTest(CGPoint(x: host.bounds.midX, y: host.bounds.midY)) === host)
+        let item = try XCTUnwrap(pin.panel.contentView?.menu?.item(withTitle: "编辑图片…"))
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        let editor = try XCTUnwrap(pin.editor)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil, characters: "e",
+            charactersIgnoringModifiers: "e", isARepeat: false, keyCode: 14))
+        XCTAssertTrue(pin.panel.performKeyEquivalent(with: event))
+        XCTAssertTrue(pin.editor === editor)
+        let model = editor.model
+        XCTAssertTrue(model.edit { try $0.add(mark(.crop, 2, 2, 32, 22)) })
+        editor.confirmDiscard = { false }
+        host.mouseEntered(with: event)
+        close.performClick(nil)
+        XCTAssertTrue(pin.editor === editor)
+        XCTAssertFalse(pin.lifetime.isCancellationRequested)
+        model.export(.copy)
+        let data = try XCTUnwrap(paste.data(forType: .png))
+        XCTAssertEqual(NSBitmapImageRep(data: data)?.pixelsWide, 30)
+        model.export(.pin)
+        XCTAssertEqual(board.pins.count, 3)
+        XCTAssertEqual(board.pins.last?.content.image?.height, 20)
+        XCTAssertEqual(board.pins.last?.contentFrame.size, CGSize(width: 30, height: 20))
+        XCTAssertEqual(pin.content.image?.width, 42)
+        board.close(pin)
+        XCTAssertNil(pin.editor)
+        XCTAssertEqual(board.pins.count, 2)
+    }
+
+    func testCanvasEventsAndLayout() throws {
+        _ = NSApplication.shared
+        let model = PinEditor(try sample()) { _, _ in false }
+        let window = PinEditorWindow(model: model)
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        for width in [860,520] {
+            window.setContentSize(CGSize(width: width, height: width == 520 ? 338 : 555))
+            host.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            let canvas = try XCTUnwrap(model.canvas)
+            XCTAssertGreaterThan(canvas.bounds.height, 150)
+            let box = canvas.picture
+            func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+                let point = CGPoint(x: box.minX+x*box.width, y: box.minY+y*box.height)
+                return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: canvas.convert(point, to: nil),
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            canvas.mouseDown(with: try event(.leftMouseDown,0.2,0.2))
+            canvas.mouseDragged(with: try event(.leftMouseDragged,0.8,0.7))
+            window.cancelOperation(nil)
+            XCTAssertNil(canvas.draft)
+            canvas.mouseDown(with: try event(.leftMouseDown,0.2,0.2))
+            canvas.mouseUp(with: try event(.leftMouseUp,0.8,0.7))
+            XCTAssertLessThan(try pixel(model.document.flatten(),80,90).greenComponent,0.5)
+            model.export(.copy)
+            XCTAssertTrue(model.document.dirty)
+            model.status = ""
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
+                let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("editor-\(width).png"))
+            }
+        }
+    }
+}

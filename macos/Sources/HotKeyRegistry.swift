@@ -1,9 +1,10 @@
 import Foundation
 
 enum HotKeyAction: UInt32, CaseIterable {
-    case capture = 1, clipboard, pin
+    case capture = 1, clipboard, pin, screenshot
     var title: String {
         switch self {
+        case .screenshot: return "截图"
         case .capture: return "框选翻译"
         case .clipboard: return "翻译剪贴板"
         case .pin: return "框选钉住"
@@ -34,6 +35,13 @@ final class HotKeyRegistry<Handle> {
         self.unregister = unregister
     }
 
+    private var captureAvailable = true
+
+    func setCaptureAvailable(_ available: Bool) {
+        captureAvailable = available
+        if !available, let handle = handles.removeValue(forKey: .capture) { unregister(handle) }
+    }
+
     func setEnabled(_ enabled: Bool) -> [String] {
         self.enabled = enabled
         if !enabled {
@@ -43,7 +51,13 @@ final class HotKeyRegistry<Handle> {
         }
         var errors: [String] = []
         for action in HotKeyAction.allCases where handles[action] == nil {
+            if action == .capture && !captureAvailable { continue }
             guard let shortcut = shortcuts[action] else { continue }
+            // 新增截图键不能抢占升级前已自定义的键位，包括暂时停用的图片翻译键。
+            if action == .screenshot, shortcuts.contains(where: { $0.key != action && $0.value == shortcut }) {
+                errors.append("截图快捷键与已有快捷键重复，请在设置中更换截图快捷键。")
+                continue
+            }
             if let handle = register(action, shortcut) { handles[action] = handle }
             else { errors.append("\(action.title)快捷键注册失败，可能已被其他应用占用。") }
         }

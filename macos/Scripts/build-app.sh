@@ -42,6 +42,7 @@ cp "${BIN_DIR}/${EXECUTABLE_NAME}" "${MACOS_DIR}/${EXECUTABLE_NAME}"
 cp "${PROJECT_DIR}/Packaging/Info.plist" "${CONTENTS_DIR}/Info.plist"
 cp "${PROJECT_DIR}/Packaging/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 cp "${PROJECT_DIR}/Packaging/AppIcon.png" "${RESOURCES_DIR}/AppIcon.png"
+ditto "${PROJECT_DIR}/Packaging/Packages" "${RESOURCES_DIR}/Packages"
 chmod 755 "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
 codesign --force --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"

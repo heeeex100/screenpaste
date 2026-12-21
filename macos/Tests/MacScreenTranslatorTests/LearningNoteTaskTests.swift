@@ -61,10 +61,31 @@ final class LearningNoteTaskTests: XCTestCase {
         XCTAssertFalse(completed)
     }
 
-    func testStoreSnapshotsInputAndInvalidatesOnTextChangeWithoutAPIKey() async {
+    func testDisablingNotesCancelsWithoutErasingTranslationOrRestarting() async throws {
+        let gate = Gate()
+        var calls = 0
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(), learningOperation: { _, _, _, _, _ in
+            calls += 1
+            return try await gate.run()
+        })
+        store.source = "Test"
+        store.translation = "测试"
+        let task = store.loadLearningNote()
+        await fulfillment(of: [gate.started], timeout: 2)
+        try store.changePlugin(.notes, .enable(false))
+        XCTAssertFalse(store.isLoadingLearningNote)
+        gate.continuation?.resume(returning: noteA)
+        await task?.value
+        try store.changePlugin(.notes, .enable(true))
+        XCTAssertNil(store.learningNote)
+        XCTAssertEqual(store.translation, "测试")
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testStoreSnapshotsInputAndInvalidatesOnTextChangeWithoutAPIKey() async throws {
         let gate = Gate()
         var received: (String, String)?
-        let store = TranslationStore(apiKey: "test", learningOperation: { text, translated, _, _, _ in
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(), learningOperation: { text, translated, _, _, _ in
             received = (text, translated)
             return try await gate.run()
         })
@@ -85,9 +106,9 @@ final class LearningNoteTaskTests: XCTestCase {
         XCTAssertEqual(store.status, status)
     }
 
-    func testStoreTranslationChangeCancelsLearning() async {
+    func testStoreTranslationChangeCancelsLearning() async throws {
         let gate = Gate()
-        let store = TranslationStore(apiKey: "test", learningOperation: { _, _, _, _, _ in try await gate.run() })
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(), learningOperation: { _, _, _, _, _ in try await gate.run() })
         store.source = "This is a sentence worth learning."
         store.translation = "旧译文"
         let initialStatus = store.status
@@ -101,9 +122,9 @@ final class LearningNoteTaskTests: XCTestCase {
         XCTAssertEqual(store.status, initialStatus)
     }
 
-    func testStoreOldCompletionCannotClearNewRequestLoadingState() async {
+    func testStoreOldCompletionCannotClearNewRequestLoadingState() async throws {
         let a = Gate(), b = Gate()
-        let store = TranslationStore(apiKey: "test", learningOperation: { text, _, _, _, _ in
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(), learningOperation: { text, _, _, _, _ in
             try await (text.contains("first") ? a : b).run()
         })
         store.source = "This is the first sentence."
@@ -124,9 +145,9 @@ final class LearningNoteTaskTests: XCTestCase {
         XCTAssertEqual(store.learningNote, noteB)
     }
 
-    func testCurrentFailureStillReportsErrorAndAllowsRetry() async {
+    func testCurrentFailureStillReportsErrorAndAllowsRetry() async throws {
         let gate = Gate()
-        let store = TranslationStore(apiKey: "test", learningOperation: { _, _, _, _, _ in try await gate.run() })
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(), learningOperation: { _, _, _, _, _ in try await gate.run() })
         store.source = "This is a sentence worth learning."
         store.translation = "译文"
         let task = store.loadLearningNote()

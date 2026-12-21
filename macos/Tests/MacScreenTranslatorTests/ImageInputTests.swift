@@ -57,6 +57,12 @@ final class ImageInputTests: XCTestCase {
         await store.translateClipboard(from: board)?.value
         XCTAssertEqual(store.source, "image text")
         XCTAssertEqual(store.translation, "图片译文")
+        XCTAssertEqual(store.sourceImage?.width, 8)
+        store.source = "校对"
+        XCTAssertNotNil(store.sourceImage)
+        store.dismissSourceImage()
+        XCTAssertNil(store.sourceImage)
+        XCTAssertEqual(store.source, "校对")
         XCTAssertEqual(store.state, .succeeded)
     }
 

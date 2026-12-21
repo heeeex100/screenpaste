@@ -266,7 +266,8 @@ final class PinBoardTests: XCTestCase {
         let secondFrame = NSRect(x: -2200, y: -2400, width: 90, height: 40)
         board.reveal(first, at: firstFrame)
         board.reveal(second, at: secondFrame)
-        XCTAssertEqual(first.panel.frame, firstFrame)
+        XCTAssertEqual(first.contentFrame, firstFrame)
+        XCTAssertEqual(first.panel.frame, firstFrame.insetBy(dx: -8, dy: -8))
         XCTAssertTrue(first.panel.isVisible)
         XCTAssertTrue(second.panel.isVisible)
 

@@ -4,6 +4,191 @@ import XCTest
 
 @MainActor
 final class CapinIntegrationTests: XCTestCase {
+    func testPinFirstKeepsOriginalUntilExplicitCopyOrExport() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let board = PinBoard()
+        let pasteboard = NSPasteboard.withUniqueName()
+        board.pasteboard = pasteboard
+        defer {
+            for pin in board.pins { board.close(pin) }
+            pasteboard.releaseGlobally()
+        }
+        for index in 0..<3 {
+            let overlay = SelectionOverlay(screen: screen, snapshot: try sample(), action: .pinImage,
+                                           pasteboard: pasteboard) { result, frame in
+                guard let result else { return }
+                XCTAssertEqual(result.kind, .pinImage)
+                if let pin = try? board.pinImage(result.image) {
+                    board.reveal(pin, at: frame)
+                }
+            }
+            let view = try XCTUnwrap(overlay.contentView)
+            XCTAssertTrue(view.subviews.isEmpty)
+            if index == 1 { overlay.cancelOperation(nil); XCTAssertEqual(board.pins.count, 1); continue }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let point = type == .leftMouseDown ? CGPoint(x: 100, y: 200) : CGPoint(x: 300, y: 100)
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                    timestamp: 0, windowNumber: overlay.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseUp(with: event) }
+            }
+            XCTAssertEqual(board.pins.count, index == 0 ? 1 : 2)
+        }
+        let pin = try XCTUnwrap(board.pins.last)
+        XCTAssertTrue(pin.panel.isVisible)
+        XCTAssertEqual(pin.contentFrame, CGRect(x: screen.frame.minX+100, y: screen.frame.minY+100, width: 200, height: 100))
+        let surface = try XCTUnwrap(pin.panel.contentView)
+        XCTAssertNotNil(surface.menu?.item(withTitle: "保存图片…"))
+        XCTAssertNotNil(surface.menu?.item(withTitle: "本地识别与翻译…"))
+        XCTAssertNil(pasteboard.data(forType: .png))
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 2, pressure: 1))
+        surface.mouseDown(with: event)
+        let png = try XCTUnwrap(pasteboard.data(forType: .png))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try ImageExport.write(try XCTUnwrap(pin.content.image), to: file)
+        XCTAssertEqual(try Data(contentsOf: file), png)
+        XCTAssertEqual(board.pins.count, 2)
+    }
+
+    func testCaptureFirstWithSyntheticScreen() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let size = screen.frame.size
+        let rect = CGRect(x: 120, y: 132, width: 452, height: 126)
+        let image = NSImage(size: size, flipped: false) { bounds in
+            NSColor.white.setFill()
+            bounds.fill()
+            let title: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 24), .foregroundColor: NSColor.black]
+            let body: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 18), .foregroundColor: NSColor.darkGray]
+            ("Field notes" as NSString).draw(at: CGPoint(x: 139, y: 310), withAttributes: title)
+            ("Light moves across the valley, tracing each ridge\nin a different shade of blue." as NSString)
+                .draw(at: CGPoint(x: 139, y: 174), withAttributes: body)
+            return true
+        }
+        let snapshot = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let board = PinBoard()
+        let old = try board.pinImage(sample())
+        old.panel.setFrame(rect, display: false)
+        defer { board.close(old) }
+        for attempt in 0..<5 {
+            let pasteboard = NSPasteboard.withUniqueName()
+            defer { pasteboard.releaseGlobally() }
+            var results = [OutputKind?]()
+            let overlay = SelectionOverlay(screen: screen, snapshot: snapshot, action: .copyImage,
+                                           allowTranslation: attempt == 4, pasteboard: pasteboard) { result, _ in
+                results.append(result?.kind)
+            }
+            let view = try XCTUnwrap(overlay.contentView)
+            let bar = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first)
+            func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat, _ clicks: Int = 1) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+                                                  timestamp: 0, windowNumber: overlay.windowNumber, context: nil,
+                                                  eventNumber: 0, clickCount: clicks, pressure: 1))
+            }
+            func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                    timestamp: 0, windowNumber: overlay.windowNumber, context: nil, characters: "",
+                    charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+            }
+            view.mouseDown(with: try mouse(.leftMouseDown, size.width-150, 2))
+            view.mouseUp(with: try mouse(.leftMouseUp, size.width-3, 92))
+            XCTAssertGreaterThan(bar.frame.minY, 92)
+            XCTAssertTrue(view.bounds.contains(bar.frame))
+            view.rightMouseDown(with: try mouse(.rightMouseDown, 5, 5))
+            XCTAssertTrue(bar.isHidden)
+            view.keyDown(with: try key(36))
+            view.mouseDown(with: try mouse(.leftMouseDown, rect.minX, rect.maxY))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, rect.maxX, rect.minY))
+            XCTAssertTrue(bar.isHidden)
+            view.mouseUp(with: try mouse(.leftMouseUp, rect.maxX, rect.minY))
+            XCTAssertFalse(bar.isHidden)
+            XCTAssertLessThan(bar.frame.maxY, rect.minY)
+            if size.width >= 1000 {
+                let copy = try XCTUnwrap(bar.arrangedSubviews.compactMap { $0 as? NSButton }
+                    .first { $0.title.hasPrefix("复制") })
+                XCTAssertEqual(view.convert(copy.bounds, from: copy).midX, rect.maxX, accuracy: 2)
+            }
+            XCTAssertTrue(results.isEmpty)
+            XCTAssertNil(pasteboard.data(forType: .png))
+            let preview = bar.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "预览翻译" }
+            XCTAssertEqual(preview != nil, attempt == 4)
+            switch attempt {
+            case 0: view.keyDown(with: try key(36))
+            case 1: XCTAssertTrue(overlay.performKeyEquivalent(with: try key(8, .command)))
+            case 2: view.keyDown(with: try key(53))
+            case 3:
+                view.mouseDown(with: try mouse(.leftMouseDown, 210, 177))
+                view.mouseUp(with: try mouse(.leftMouseUp, 210, 177))
+                view.mouseDown(with: try mouse(.leftMouseDown, 210, 177, 2))
+            default:
+                if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
+                    view.layoutSubtreeIfNeeded()
+                    let area = CGRect(x: 78, y: 38, width: min(size.width - 78, 942), height: 318)
+                    let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: area))
+                    view.cacheDisplay(in: area, to: bitmap)
+                    let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                    try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("capture.png"))
+                }
+                try XCTUnwrap(preview).performClick(nil)
+            }
+            overlay.cancelOperation(nil)
+            if attempt == 2 || attempt == 4 {
+                XCTAssertEqual(results, [attempt == 2 ? nil : .translate])
+                XCTAssertNil(pasteboard.data(forType: .png))
+            } else {
+                XCTAssertEqual(results, [.copyImage])
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(pasteboard.data(forType: .png))))
+                let expected = try XCTUnwrap(ScreenCapture.crop(displayImage: snapshot, selection: rect, screenSize: size))
+                XCTAssertEqual(rep.pixelsWide, expected.width)
+                XCTAssertEqual(rep.pixelsHigh, expected.height)
+                XCTAssertGreaterThan(try XCTUnwrap(rep.colorAt(x: 4, y: 4)?.redComponent), 0.98)
+            }
+        }
+    }
+
+    func testHistoryRestoresPixelsWithFreshLifetime() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        for index in 0..<10 { board.close(try board.pinText("样例 \(index)")) }
+        let original = try board.pinImage(sample())
+        board.close(original)
+        XCTAssertEqual(board.recent.count, 10)
+        XCTAssertEqual(board.recent.last?.content.text, "样例 1")
+        XCTAssertTrue(original.lifetime.isCancellationRequested)
+        let menu = NSMenu()
+        board.menuNeedsUpdate(menu)
+        let item = try XCTUnwrap(menu.items.first { $0.title.contains("400 × 300") })
+        board.reopen(item)
+        let restored = try XCTUnwrap(board.pins.first)
+        XCTAssertFalse(restored.lifetime.isCancellationRequested)
+        XCTAssertTrue(restored.content.image === original.content.image)
+        XCTAssertEqual(board.recent.count, 9)
+        board.clearHistory()
+        XCTAssertTrue(board.recent.isEmpty)
+        XCTAssertTrue(restored.panel.isVisible)
+        board.close(restored)
+    }
+
+    func testPinManagementRestoresInteraction() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        let pin = try board.pinText("离线样例")
+        board.reveal(pin, at: CGRect(x: 90, y: 90, width: 240, height: 80))
+        let item = try XCTUnwrap(pin.panel.contentView?.menu?.items.first { $0.title.contains("鼠标穿透") })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertTrue(pin.panel.ignoresMouseEvents)
+        board.hideAll()
+        XCTAssertFalse(pin.panel.isVisible)
+        board.showAll()
+        board.restoreClicks()
+        XCTAssertFalse(pin.panel.ignoresMouseEvents)
+        XCTAssertTrue(pin.panel.isVisible)
+        XCTAssertTrue(board.recent.isEmpty)
+        board.close(pin)
+    }
+
     private func sample() throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: 400, height: 300, bitsPerComponent: 8,
                                               bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -121,7 +306,7 @@ final class CapinIntegrationTests: XCTestCase {
 
     func testSelectionReleaseDefaultAndCancellationWithSyntheticFrame() throws {
         let screen = try XCTUnwrap(NSScreen.main)
-        for mode in [OutputKind.pinImage, .translate, .recognizeOnly] {
+        for (mode, repin) in [(OutputKind.pinImage, false), (.translate, false), (.recognizeOnly, true), (.recognizeOnly, false)] {
             var results = [OutputKind?]()
             let overlay = SelectionOverlay(screen: screen, snapshot: try sample(), action: mode) { result, _ in
                 results.append(result?.kind)
@@ -134,14 +319,14 @@ final class CapinIntegrationTests: XCTestCase {
             }
             view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 10, y: 20)))
             view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 210, y: 140)))
-            if mode == .pinImage {
-                XCTAssertEqual(results, [.pinImage])
+            if mode == .pinImage || mode == .translate {
+                XCTAssertEqual(results, [mode])
             } else {
                 XCTAssertTrue(results.isEmpty)
                 let bar = try XCTUnwrap(view.subviews.compactMap { $0 as? NSStackView }.first)
                 XCTAssertFalse(bar.isHidden)
                 XCTAssertGreaterThan(bar.frame.width, 100)
-                if mode == .translate {
+                if repin {
                     let pin = try XCTUnwrap(bar.arrangedSubviews.compactMap { $0 as? NSButton }.first)
                     pin.performClick(nil)
                     XCTAssertEqual(results, [.pinImage])

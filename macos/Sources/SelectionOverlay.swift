@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// 直接钉住在松手时提交。其他入口允许在同一张冻结画面上重新选择输出。
+/// 默认截图松手钉住。只有选择多操作或识别入口时才显示选区工具条。
 final class SelectionOverlay: NSPanel {
     private let selectionView = SelectionView(frame: .zero)
     private var completion: ((CaptureCommit?, NSRect) -> Void)?
@@ -9,9 +9,12 @@ final class SelectionOverlay: NSPanel {
     private let snapshot: CGImage
     private var actions: [NSButton] = []
     private var saving = false
+    private let pasteboard: NSPasteboard
 
-    init(screen: NSScreen, snapshot: CGImage, action: OutputKind, usesCloudOCR: Bool = false,
+    init(screen: NSScreen, snapshot: CGImage, action: OutputKind, allowTranslation: Bool = false,
+         pasteboard: NSPasteboard = .general,
          completion: @escaping (CaptureCommit?, NSRect) -> Void) {
+        self.pasteboard = pasteboard
         self.snapshot = snapshot
         self.defaultAction = action
         self.completion = completion
@@ -22,32 +25,81 @@ final class SelectionOverlay: NSPanel {
         hidesOnDeactivate = false
         selectionView.frozen = NSImage(cgImage: snapshot, size: screen.frame.size)
         contentView = selectionView
-        if action == .pinImage {
-            selectionView.released = { [weak self] in self?.commit(.pinImage) }
+        selectionView.hint = switch action {
+        case .pinImage: "松手钉住，右键贴图可翻译"
+        case .translate: "拖动框选，松手预览翻译"
+        case .recognizeOnly: "拖动框选，回车识别并复制"
+        default: "拖动框选，回车复制图片"
+        }
+        if action == .pinImage || action == .translate {
+            selectionView.released = { [weak self] in self?.commit(action) }
         } else {
+            selectionView.doubleClicked = { [weak self] in self?.commit(action) }
             let bar = NSStackView()
-            bar.spacing = 6
+            bar.spacing = 5
             bar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
             bar.wantsLayer = true
             bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            bar.layer?.cornerRadius = 12
+            bar.layer?.cornerRadius = 11
+            bar.layer?.shadowColor = NSColor.black.cgColor
+            bar.layer?.shadowOpacity = 0.24
+            bar.layer?.shadowRadius = 7
+            bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
             for (kind, title) in [(OutputKind.pinImage, "钉住"), (.copyImage, "复制"), (.savePNG, "保存"),
-                                  (.recognizeOnly, usesCloudOCR ? "上传识别并复制" : "识别并复制"),
-                                  (.translate, usesCloudOCR ? "上传识别并翻译" : "翻译")] {
+                                  (.recognizeOnly, "识别并复制"),
+                                  (.translate, "预览翻译")] {
+                if kind == .translate && !allowTranslation { continue }
                 let button = NSButton(title: title + (kind == action ? " ↩" : ""), target: self, action: #selector(choose(_:)))
+                let symbol: String = switch kind {
+                case .pinImage: "pin"
+                case .copyImage: "doc.on.doc"
+                case .savePNG: "square.and.arrow.down"
+                case .recognizeOnly: "text.viewfinder"
+                case .translate: "character.bubble"
+                }
+                button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                button.imagePosition = .imageLeading
+                button.bezelStyle = .rounded
+                button.controlSize = .large
+                if kind == action { button.bezelColor = .controlAccentColor }
                 button.tag = kind.rawValue
                 button.isEnabled = false
                 actions.append(button)
                 bar.addArrangedSubview(button)
             }
-            bar.addArrangedSubview(NSButton(title: "取消 Esc", target: self, action: #selector(cancelSelection)))
+            let cancel = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "取消")!,
+                                  target: self, action: #selector(cancelSelection))
+            cancel.isBordered = false
+            cancel.toolTip = "取消截图  Esc"
+            bar.addArrangedSubview(cancel)
             selectionView.addSubview(bar)
             selectionView.changed = { [weak self] in
                 guard let self else { return }
                 let rect = self.selectionView.selection
                 self.actions.forEach { $0.isEnabled = rect != nil }
                 bar.isHidden = rect == nil
-                if let rect { bar.frame = PinPlacement.beside(rect, size: bar.fittingSize, in: self.selectionView.bounds) }
+                if let rect {
+                    let bounds = self.selectionView.bounds.insetBy(dx: 6, dy: 6)
+                    let compact = bounds.width < 590
+                    for button in self.actions {
+                        button.imagePosition = compact ? .imageOnly : .imageLeading
+                        button.toolTip = button.title
+                    }
+                    let size = bar.fittingSize
+                    // 让工具条靠近松手位置，即使选区很宽也不必把鼠标移回起点。
+                    bar.setFrameSize(size)
+                    bar.layoutSubtreeIfNeeded()
+                    let primary = self.actions.first { $0.tag == action.rawValue }
+                    let offset = primary.map { bar.convert($0.bounds, from: $0).midX } ?? size.width / 2
+                    var anchor = rect
+                    anchor.origin.x = self.selectionView.releasePoint.x - offset
+                    var frame = PinPlacement.beside(anchor, size: size, in: bounds)
+                    if self.selectionView.releasePoint.y > rect.midY, rect.maxY + 8 + size.height <= bounds.maxY {
+                        frame.origin.y = rect.maxY + 8
+                    }
+                    bar.frame = frame
+                    self.selectionView.actionFrame = bar.frame
+                }
             }
             bar.isHidden = true
         }
@@ -79,27 +131,31 @@ final class SelectionOverlay: NSPanel {
         if kind == .savePNG {
             saving = true
             orderOut(nil)
-            let panel = NSSavePanel()
-            panel.allowedContentTypes = [.png]
-            panel.nameFieldStringValue = "Capin.png"
             defer { saving = false }
-            guard panel.runModal() == .OK, let url = panel.url else { present(); return }
-            do {
-                guard let png = NSBitmapImageRep(cgImage: result.image).representation(using: .png, properties: [:])
-                else { throw TranslationError.message("无法生成 PNG 图片。") }
-                try png.write(to: url, options: .atomic)
-            } catch {
-                NSAlert(error: error).runModal()
-                present()
-                return
-            }
+            guard ImageExport.save(result.image) else { present(); return }
         } else if kind == .copyImage {
-            guard PinContent.writeImage(result.image, to: .general) else { NSSound.beep(); return }
+            guard PinContent.writeImage(result.image, to: pasteboard) else { NSSound.beep(); return }
         }
         finish(result, frame: convertToScreen(rect))
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if handleShortcut(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    private func handleShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.control, .option, .command, .shift]) == .command else { return false }
+        switch event.keyCode {
+        case 8: commit(.copyImage)
+        case 1: commit(.savePNG)
+        default: return false
+        }
+        return true
+    }
+
     override func keyDown(with event: NSEvent) {
+        if handleShortcut(event) { return }
         if event.keyCode == 36 || event.keyCode == 76 { commit(defaultAction) }
         else if event.keyCode == 53 { cancelOperation(nil) }
         else { super.keyDown(with: event) }
@@ -121,7 +177,29 @@ private final class SelectionView: NSView {
     private var start: NSPoint?
     private var current: NSPoint?
     private var dragging = false
+    private var pendingStart: CGPoint?
     var frozen: NSImage?
+    var hint = ""
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
+    private func badge(_ text: String, at position: CGPoint) {
+        let label = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white
+        ])
+        let size = label.size()
+        let x = max(6, min(bounds.width-size.width-30, position.x))
+        let y = max(6, min(bounds.height-size.height-20, position.y))
+        let box = CGRect(x: x, y: y, width: size.width+24, height: size.height+14)
+        NSColor.black.withAlphaComponent(0.92).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9).fill()
+        label.draw(at: CGPoint(x: x+12, y: y+7))
+    }
+    var actionFrame: NSRect = .zero
+    var releasePoint: CGPoint { current ?? .zero }
+    var doubleClicked: (() -> Void)?
     var released: (() -> Void)?
     var changed: (() -> Void)?
 
@@ -136,25 +214,48 @@ private final class SelectionView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     func reset() {
-        start = nil; current = nil; dragging = false
+        start = nil; current = nil; dragging = false; pendingStart = nil
         needsDisplay = true
         changed?()
     }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        start = convert(event.locationInWindow, from: nil)
+        let point = convert(event.locationInWindow, from: nil)
+        pendingStart = nil
+        if selection?.contains(point) == true {
+            if event.clickCount == 2 { doubleClicked?() }
+            else { pendingStart = point }
+            return
+        }
+        beginSelection(at: point)
+    }
+
+    private func beginSelection(at point: CGPoint) {
+        start = point
         current = start
         dragging = true
         changed?()
         needsDisplay = true
     }
+    private func clampedPoint(_ event: NSEvent) -> CGPoint {
+        let point = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: max(0, min(point.x, bounds.width)), y: max(0, min(point.y, bounds.height)))
+    }
+
     override func mouseDragged(with event: NSEvent) {
-        current = convert(event.locationInWindow, from: nil)
+        if let point = pendingStart {
+            pendingStart = nil
+            beginSelection(at: point)
+        }
+        guard dragging else { return }
+        current = clampedPoint(event)
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
-        current = convert(event.locationInWindow, from: nil)
+        pendingStart = nil
+        guard dragging else { return }
+        current = clampedPoint(event)
         dragging = false
         changed?()
         needsDisplay = true
@@ -173,10 +274,48 @@ private final class SelectionView: NSView {
         }
         NSColor.black.withAlphaComponent(0.36).setFill()
         outside.fill()
-        guard let start, let current else { return }
+        guard let start, let current else {
+            badge(hint + "    ·    Esc 取消", at: CGPoint(x: bounds.midX-108, y: bounds.maxY-88))
+            return
+        }
         let rect = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
                           width: abs(current.x - start.x), height: abs(current.y - start.y))
+        if let image = frozen?.representations.first,
+           let pixels = ScreenshotGeometry.cropRect(selection: rect, screenSize: bounds.size,
+                             imageSize: CGSize(width: image.pixelsWide, height: image.pixelsHigh)) {
+            let title = "\(Int(pixels.width)) × \(Int(pixels.height))" + (dragging ? "" : "    ·    右键重选")
+            let y = rect.maxY + 42 < bounds.maxY ? rect.maxY + 6 : rect.maxY - 40
+            if dragging || actionFrame.minY < rect.minY {
+                badge(title, at: CGPoint(x: rect.minX, y: y))
+            } else if rect.minY > 44 {
+                badge(title, at: CGPoint(x: rect.minX, y: rect.minY - 38))
+            }
+        }
         NSColor.systemCyan.setStroke()
         let path = NSBezierPath(rect: rect); path.lineWidth = 2; path.stroke()
+    }
+}
+
+@MainActor
+enum ImageExport {
+    static func write(_ image: CGImage, to url: URL) throws {
+        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        else { throw TranslationError.message("无法生成 PNG 图片。") }
+        try png.write(to: url, options: .atomic)
+    }
+
+    @discardableResult
+    static func save(_ image: CGImage) -> Bool {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "Capin.png"
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        do {
+            try write(image, to: url)
+            return true
+        } catch {
+            NSAlert(error: error).runModal()
+            return false
+        }
     }
 }

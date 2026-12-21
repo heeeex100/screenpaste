@@ -1,0 +1,105 @@
+import SwiftUI
+
+final class PinPanel: NSPanel {
+    var acceptsImageShortcuts = false
+    var copySelection: (() -> Bool)?
+    override var canBecomeKey: Bool { acceptsImageShortcuts }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if acceptsImageShortcuts, event.modifierFlags.intersection([.control,.option,.command,.shift]) == .command,
+           let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty,
+           let item = contentView?.menu?.items.first(where: { $0.keyEquivalent == key }),
+           let action = item.action {
+            if !event.isARepeat {
+                if key == "c", copySelection?() == true { return true }
+                NSApp.sendAction(action, to: item.target, from: item)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+final class PinEditorWindow: NSWindow, NSWindowDelegate {
+    let model: PinEditor
+    var onClose: (() -> Void)?
+    var confirmDiscard: () -> Bool = {
+        let alert = NSAlert()
+        alert.messageText = "放弃尚未导出的编辑？"
+        alert.informativeText = "原贴图会保留。"
+        alert.addButton(withTitle: "继续编辑")
+        alert.addButton(withTitle: "放弃编辑")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    init(model: PinEditor) {
+        self.model = model
+        super.init(contentRect: CGRect(x: 0, y: 0, width: 860, height: 575),
+                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        title = "编辑图片"
+        contentMinSize = CGSize(width: 520, height: 338)
+        level = .floating
+        titlebarAppearsTransparent = true
+        titlebarSeparatorStyle = .none
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        delegate = self
+        contentView = NSHostingView(rootView: PinEditorView(model: model))
+        center()
+    }
+
+    func showEditor() {
+        NSApp.activate(ignoringOtherApps: true)
+        if isMiniaturized { deminiaturize(nil) }
+        makeKeyAndOrderFront(nil)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard model.document.dirty || model.hasText else { return true }
+        showEditor()
+        return confirmDiscard()
+    }
+    func windowWillClose(_ notification: Notification) { onClose?() }
+    func windowDidResignKey(_ notification: Notification) {
+        model.canvas?.spaceHeld = false
+        if model.canvas?.draft != nil { model.canvas?.cancelStroke() }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command,.option,.control,.shift])
+        guard flags == .command || flags == [.command,.shift],
+              let key = event.charactersIgnoringModifiers?.lowercased() else { return super.performKeyEquivalent(with: event) }
+        if firstResponder is NSTextView && ["c","z","y"].contains(key) { return super.performKeyEquivalent(with: event) }
+        if flags.contains(.shift) && key != "z" { return super.performKeyEquivalent(with: event) }
+        switch key {
+        case "z", "y": model.history(redo: key == "y" || flags.contains(.shift))
+        case "0": model.canvas?.setZoom(nil)
+        case "1": model.canvas?.setZoom(1)
+        case "c": if !event.isARepeat { model.export(.copy) }
+        case "s": if !event.isARepeat { model.export(.save) }
+        case "w": performClose(nil)
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if model.canvas?.draft != nil { model.canvas?.cancelStroke() }
+        else if model.anchor != nil || model.hasText { model.cancelText() }
+        else { performClose(nil) }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if (event.type == .keyDown || event.type == .keyUp), event.keyCode == 49,
+           !(firstResponder is NSTextView), event.modifierFlags.intersection([.command,.option,.control]).isEmpty {
+            model.canvas?.spaceHeld = event.type == .keyDown
+            if let canvas = model.canvas { invalidateCursorRects(for: canvas) }
+            return
+        }
+        if event.type == .keyDown, event.keyCode == 53, !(firstResponder is NSTextView) {
+            cancelOperation(nil)
+            return
+        }
+        super.sendEvent(event)
+    }
+}

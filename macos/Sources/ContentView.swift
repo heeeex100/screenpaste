@@ -1,4 +1,5 @@
 import SwiftUI
+import NaturalLanguage
 
 struct ContentView: View {
     @EnvironmentObject var store: TranslationStore
@@ -7,449 +8,373 @@ struct ContentView: View {
     let recognize: () -> Void
     let pin: () -> Void
     let pinClipboard: () -> Void
+    let pinImage: (CGImage) -> Void
     let pinText: (String) -> Void
     let setHotkeyEnabled: (Bool) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var settingsShown = false
+    @State private var resumePreview: TranslationStore.Preview?
+    @State private var settingsPage: SettingsView.Page?
+
+    @AppStorage("readerSize") private var fontSize = 17.0
+    @State private var showNotes = false
+    @State private var showImage = true
+    @State private var fontControls = false
+    @State private var detectedLanguage: String?
+    @State private var pasteHint = ""
+    @FocusState private var editing: Bool
+
+    private var stale: Bool { !store.translation.isEmpty && !store.hasCurrentTranslation }
+    private var canLearn: Bool { store.hasCurrentTranslation && store.canLearnCurrentText && !store.isTranslating }
 
     var body: some View {
         GeometryReader { geometry in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
-                    actionPanel(width: geometry.size.width)
-                    statusRow
-                    if geometry.size.width >= 720 {
-                        HStack(spacing: 14) {
-                            sourceTextCard
-                            translationCard
+            let width = geometry.size.width
+            let wide = width >= 1000
+            VStack(spacing: 0) {
+                CaptureTools(compact: width < 745, capture: capture, recognize: recognize, pin: pin,
+                             pinClipboard: pinClipboard) { settingsPage = $0 }
+                    .padding(.leading, 74).padding(.vertical, 4)
+                    .background(.regularMaterial)
+                Divider()
+                if width < 695 {
+                    VStack(spacing: 0) {
+                        sourcePane
+                        Divider()
+                        resultPane(wide: false)
+                    }
+                } else {
+                    HSplitView {
+                        sourcePane.frame(minWidth: 298, maxWidth: .infinity)
+                        resultPane(wide: wide).frame(minWidth: 334, maxWidth: .infinity)
+                        if wide && showNotes && canLearn {
+                            notes.frame(minWidth: 239, idealWidth: 270, maxWidth: 370)
                         }
-                        .frame(height: editorHeight(geometry.size))
-                    } else {
-                        sourceTextCard.frame(height: editorHeight(geometry.size))
-                        translationCard.frame(height: editorHeight(geometry.size))
-                    }
-                    if store.hasCurrentTranslation && store.canLearnCurrentText {
-                        learningCard.frame(height: notesHeight)
                     }
                 }
-                .padding(20)
-                .frame(maxWidth: 1100)
-                .frame(maxWidth: .infinity)
+                if shouldShowStatus {
+                    Divider()
+                    statusRow.padding(.horizontal, 12).padding(.vertical, 7)
+                }
             }
         }
-        .frame(minWidth: 520, minHeight: 480)
-        .foregroundStyle(AppTheme.ink)
-        .tint(AppTheme.accent)
-        .background(AppTheme.background)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.state)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.isLoadingLearningNote)
-        .sheet(isPresented: $settingsShown) { SettingsView(setHotkeyEnabled: setHotkeyEnabled).environmentObject(store) }
+        .frame(minWidth: 520, minHeight: 410)
+        .foregroundStyle(Reader.ink)
+        .tint(Reader.accent)
+        .background(Reader.canvas)
+        .ignoresSafeArea(.container, edges: .top)
+        .onChange(of: store.status) { _, _ in pasteHint = "" }
+        .onChange(of: store.translation) { _, _ in showNotes = false }
+        .onChange(of: store.isTranslating) { _, busy in if busy { showNotes = false } }
+        .onChange(of: store.plugins.enabled(.notes)) { _, enabled in if !enabled { showNotes = false } }
+        .onChange(of: store.source) { _, _ in pasteHint = "" }
+        .task(id: store.source) {
+            let sample = String(store.source.prefix(600))
+            guard sample.count >= 4 else { detectedLanguage = nil; return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let language = NLLanguageRecognizer.dominantLanguage(for: sample)
+            detectedLanguage = language.flatMap { Locale(identifier: "zh_CN").localizedString(forLanguageCode: $0.rawValue) }
+        }
+        .onChange(of: store.sourceImage.map(ObjectIdentifier.init), initial: true) { _, _ in
+            showImage = store.activeCaptureMode != .ocr
+        }
+        .onChange(of: store.targetLanguage) { _, _ in showNotes = false }
+        .sheet(item: $store.preview, onDismiss: {
+            if resumePreview != nil { settingsPage = .translation }
+        }) { pending in
+            ImageUploadPreview(pending: pending) {
+                resumePreview = pending
+                store.preview = nil
+            }.environmentObject(store)
+        }
+        .sheet(item: $settingsPage, onDismiss: {
+            if let pending = resumePreview, store.plugins.enabled(.image) { store.preview = pending }
+            resumePreview = nil
+        }) { page in
+            SettingsView(setHotkeyEnabled: setHotkeyEnabled, page: page).environmentObject(store)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openTranslationSettings)) { _ in
-            settingsShown = true
+            settingsPage = .general
         }
     }
 
-    private var notesHeight: CGFloat {
-        store.learningNote == nil && store.learningError == nil ? 68 : 180
-    }
-
-    private func editorHeight(_ size: CGSize) -> CGFloat {
-        guard size.width >= 720 else { return 260 }
-        let footer: CGFloat = store.hasCurrentTranslation && store.canLearnCurrentText ? notesHeight + 14 : 0
-        return max(260, min(560, size.height - 244 - footer))
-    }
-
-    private var isTranslationStale: Bool { !store.translation.isEmpty && !store.hasCurrentTranslation }
-
-    private var translationCard: some View {
-        textCard(title: "译文", subtitle: store.translation.isEmpty ? store.targetLanguage :
-                    (store.hasCurrentTranslation ? store.targetLanguage : "待更新"),
-                 text: store.translation, color: AppTheme.accent)
-    }
-
-    private var learningCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var sourcePane: some View {
+        VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "lightbulb.fill")
-                    .foregroundStyle(AppTheme.accent)
-                    .frame(width: 30, height: 30)
-                    .background(AppTheme.tint, in: RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("学习笔记").font(.headline)
-                    Text("句意、表达和词汇")
-                        .font(.caption).foregroundStyle(AppTheme.secondary)
+                if store.sourceImage != nil {
+                    Picker("查看", selection: $showImage) {
+                        Text("原图").tag(true)
+                        Text("原文").tag(false)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                } else {
+                    Text("原文").font(.headline)
+                    Text(detectedLanguage ?? "自动检测").foregroundStyle(Reader.muted).font(.callout).lineLimit(1)
                 }
-                Spacer()
-                if store.isLoadingLearningNote {
-                    ProgressView().controlSize(.small)
-                } else if store.learningNote == nil && store.canLearnCurrentText && store.hasCurrentTranslation {
-                    Button(store.learningError == nil ? "理解这句话" : "重试学习") { store.loadLearningNote() }
-                        .buttonStyle(CapinButtonStyle()).tint(AppTheme.accent)
-                }
-            }
-            if let note = store.learningNote {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(note.summary).font(.callout)
-                        if !note.keyPoints.isEmpty { learningSection("表达要点", note.keyPoints, icon: "text.book.closed") }
-                        if !note.words.isEmpty { learningSection("重点词汇", note.words, icon: "character.book.closed") }
+                Spacer(minLength: 0)
+                if let image = store.sourceImage, showImage {
+                    Button { pinImage(image) } label: { Image(systemName: "pin") }.readingIcon("钉住原图")
+                    Button { store.dismissSourceImage() } label: { Image(systemName: "xmark") }
+                        .readingIcon("移除原图").disabled(store.isTranslating)
+                } else {
+                    Button {
+                        if let value = NSPasteboard.general.string(forType: .string), !value.isEmpty {
+                            store.source = value
+                            editing = true
+                        } else { pasteHint = "剪贴板里没有文字" }
+                    } label: { Image(systemName: "doc.on.clipboard") }
+                        .readingIcon("粘贴文字").disabled(store.isTranslating)
+                    if !store.source.isEmpty {
+                        Button { store.source = ""; editing = true } label: { Image(systemName: "xmark.circle") }
+                            .readingIcon("清空原文").disabled(store.isTranslating)
                     }
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            } else if let error = store.learningError {
-                Text(error).font(.callout).foregroundStyle(AppTheme.secondary)
+            }.paneHeader()
+            if let image = store.sourceImage, showImage {
+                PicturePane(image: image).id(ObjectIdentifier(image))
+            } else {
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $store.source)
+                        .font(.system(size: fontSize)).lineSpacing(5)
+                        .accessibilityLabel("原文输入").focused($editing)
+                        .disabled(store.state == .recognizing || store.uploading)
+                        .scrollContentBackground(.hidden).padding(.horizontal, -5)
+                        .onKeyPress(.return, phases: .down) { press in
+                            guard press.modifiers.contains(.command) else { return .ignored }
+                            if !store.isTranslating { store.translateInput(store.source) }
+                            return .handled
+                        }
+                    if store.source.isEmpty {
+                        Text(store.state == .recognizing ? "正在识别图片…" : "输入或粘贴原文")
+                            .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
+                            .allowsHitTesting(false)
+                    }
+                }.padding(18)
             }
-        }
-        .padding(17)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .capinCard(fill: AppTheme.tint.opacity(0.45))
-    }
-
-    private func learningSection(_ title: String, _ text: String, icon: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: icon).font(.caption.weight(.semibold)).foregroundStyle(AppTheme.secondary)
-            Text(text).font(.callout)
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            BrandIcon(size: 58)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Capin").font(.system(size: 25, weight: .bold, design: .rounded))
-                Text("截图 · 贴图 · 翻译")
-                    .font(.subheadline).foregroundStyle(AppTheme.secondary)
-            }
-            Spacer()
-            HStack(spacing: 6) {
-                Circle().fill(store.isTranslating || store.state == .failed || store.learningError != nil ? AppTheme.accent : AppTheme.success).frame(width: 7, height: 7)
-                Text(store.isTranslating ? "处理中" : (store.state == .failed || store.learningError != nil ? "需重试" : (isTranslationStale ? "待翻译" : "已就绪")))
-                    .font(.caption.weight(.medium)).foregroundStyle(AppTheme.secondary)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(Capsule().fill(AppTheme.surface))
-            Button { settingsShown = true } label: {
-                Label("设置", systemImage: "gearshape")
-            }
-            .buttonStyle(CapinButtonStyle())
-            Button { visibilityController.hideToMenuBar() } label: {
-                Image(systemName: "menubar.arrow.up.rectangle").accessibilityLabel("隐藏到菜单栏")
-            }
-            .buttonStyle(.borderless)
-            .help("隐藏到菜单栏")
-        }
-    }
-
-    private func actionPanel(width: CGFloat) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: width >= 740 ? 4 : 2),
-                  spacing: 10) {
-            actionButton("框选钉住", detail: store.pinShortcutTitle, icon: "pin.fill", tint: AppTheme.accent, action: pin)
-            actionButton("钉住剪贴板", detail: "图片或文字", icon: "doc.on.clipboard", tint: AppTheme.ocean, action: pinClipboard)
-            actionButton("识别并复制", detail: store.imageRecognitionMode == .local ? "本地 OCR" : "大模型识图",
-                         icon: "text.viewfinder", tint: AppTheme.ink, action: recognize)
-            actionButton("框选翻译", detail: store.captureShortcutTitle, icon: "character.bubble", tint: AppTheme.accent, action: capture)
-        }
-    }
-
-    private func actionButton(_ title: String, detail: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 30)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.ink)
-                    Text(detail).font(.caption2).foregroundStyle(AppTheme.secondary).lineLimit(1)
+            HStack(spacing: 10) {
+                if store.isTranslating {
+                    ProgressView().controlSize(.small)
+                    Button("取消") { store.cancelTranslation() }.capinButton()
+                } else if let image = store.sourceImage, showImage {
+                    if store.plugins.enabled(.image) {
+                        Button("图片翻译…") { store.previewImage(image) }.capinButton()
+                    }
+                    Button("编辑原文") { showImage = false; editing = true }.capinButton()
+                    Spacer()
+                    Text("\(image.width) × \(image.height)").font(.caption).foregroundStyle(Reader.muted)
+                } else {
+                    Button(stale ? "重新翻译" : "翻译") { store.translateInput(store.source) }
+                        .buttonStyle(.borderedProminent)
+                        .help("翻译原文  ⌘ ↩")
+                        .disabled(store.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    CopyTextButton(text: store.source, label: "复制原文").disabled(store.source.isEmpty)
+                    Spacer()
+                    Text("\(store.source.count) 字").font(.caption).foregroundStyle(Reader.muted)
                 }
-            }
-            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
-            .padding(13)
-        }
-        .buttonStyle(CapinActionStyle())
-        .frame(maxWidth: .infinity, alignment: .leading)
+            }.paneFooter()
+        }.background(Reader.paper)
+    }
+
+    private func resultPane(wide: Bool) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("译文").font(.headline)
+                Menu {
+                    Picker("翻译为", selection: $store.targetLanguage) {
+                        ForEach(Reader.languages, id: \.self) { Text($0).tag($0) }
+                    }.pickerStyle(.inline)
+                } label: { Text(store.targetLanguage).foregroundStyle(Reader.accent) }
+                    .menuStyle(.borderlessButton).fixedSize().disabled(store.isTranslating)
+                Spacer(minLength: 0)
+                Button { fontControls.toggle() } label: {
+                    Text("Aa").font(.system(size: 16, weight: .medium, design: .serif))
+                }.readingIcon("调整字号").popover(isPresented: $fontControls) {
+                    HStack {
+                        Text("字号")
+                        Slider(value: $fontSize, in: 14...26, step: 1).frame(width: 138)
+                        Text("\(Int(fontSize))").monospacedDigit()
+                        Button("还原") { fontSize = 17 }
+                    }.padding(16)
+                }
+                if store.hasCurrentTranslation {
+                    Button { visibilityController.floatResult?() } label: {
+                        Image(systemName: "macwindow.on.rectangle")
+                    }.readingIcon("悬浮查看")
+                }
+            }.paneHeader()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if stale { Label("原文或目标语言已修改，请重新翻译", systemImage: "pencil").font(.callout).foregroundStyle(Reader.accent) }
+                    if store.translation.isEmpty || store.uploading {
+                        Text(store.isTranslating ? store.status : "译文将在这里显示")
+                            .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
+                    } else {
+                        Text(store.translation).font(.system(size: fontSize))
+                            .lineSpacing(5).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+            }.id(store.translation)
+            HStack(spacing: 16) {
+                CopyTextButton(text: store.translation).disabled(!store.hasCurrentTranslation || store.uploading)
+                Button { pinText(store.translation) } label: { Label("钉住", systemImage: "pin") }
+                    .buttonStyle(.borderless).disabled(!store.hasCurrentTranslation || store.uploading)
+                Spacer(minLength: 0)
+                if canLearn {
+                    Button {
+                        showNotes.toggle()
+                        if showNotes && store.learningNote == nil && !store.isLoadingLearningNote { store.loadLearningNote() }
+                    } label: {
+                        Label(showNotes ? "收起笔记" : "深入理解", systemImage: "sparkles")
+                    }.buttonStyle(.plain).foregroundStyle(Reader.accent).fixedSize()
+                    .popover(isPresented: Binding(get: { showNotes && !wide }, set: { showNotes = $0 })) {
+                        notes.frame(width: 328, height: 318)
+                    }
+                }
+            }.paneFooter()
+        }.background(Reader.result)
+    }
+
+    private var notes: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("阅读笔记").font(.headline)
+                Spacer()
+                Button { showNotes = false } label: { Image(systemName: "xmark") }.readingIcon("收起笔记")
+            }.paneHeader()
+            ScrollView { LearningDetails(store: store).padding(16) }
+        }.background(Reader.paper)
+    }
+
+
+    private var shouldShowStatus: Bool {
+        !pasteHint.isEmpty || (store.isTranslating ? store.activeCaptureMode != nil : store.showsStatus)
     }
 
     private var statusRow: some View {
-        HStack(spacing: 9) {
-            Image(systemName: statusIcon)
-                .foregroundStyle(statusColor)
-            Text(isTranslationStale && !store.isTranslating && store.state == .succeeded ? "原文已修改，点击“翻译原文”更新译文。" : store.status).contentTransition(.opacity).font(.callout).foregroundStyle(store.state == .failed ? AppTheme.accent : AppTheme.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            if store.isTranslating {
-                ProgressView().controlSize(.small)
-                Button("取消") { store.cancelTranslation() }.buttonStyle(CapinButtonStyle())
-                if let mode = store.activeCaptureMode {
-                    Button("取消并重选") {
-                        store.prepareForCapture()
-                        if mode == .ocr { recognize() } else { capture() }
-                    }.buttonStyle(CapinButtonStyle())
-                }
-            } else if !store.source.isEmpty && store.state == .failed {
-                Button("重试") { store.retryLastTranslation() }.buttonStyle(CapinButtonStyle())
+        HStack {
+            Text(pasteHint.isEmpty ? store.status : pasteHint)
+                .foregroundStyle(store.state == .failed ? Color.red : Reader.muted)
+                .font(.callout).lineLimit(2).help(store.status)
+            Spacer(minLength: 2)
+            if store.isTranslating, let mode = store.activeCaptureMode {
+                Button("取消并重选") {
+                    store.prepareForCapture()
+                    if mode == .ocr { recognize() } else { capture() }
+                }.capinButton()
+            } else if store.state == .failed && (store.failedImage != nil || !store.source.isEmpty) {
+                Button(store.failedImage == nil ? "重试" : "重新预览") { store.retryLastTranslation() }.capinButton()
             }
-            if store.state == .failed || store.learningError != nil || (store.apiKey.isEmpty && !store.source.isEmpty) {
-                Button("检查设置") { settingsShown = true }.buttonStyle(CapinButtonStyle())
+            if store.state == .failed || store.learningError != nil || store.apiKey.isEmpty {
+                Button("模型服务") { settingsPage = .translation }.capinButton()
             }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(statusColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private var statusIcon: String {
-        if store.isTranslating { return "arrow.triangle.2.circlepath" }
-        if store.learningError != nil { return "exclamationmark.triangle.fill" }
-        if isTranslationStale && store.state == .succeeded { return "pencil" }
-        if store.state == .succeeded { return "checkmark.circle.fill" }
-        if store.state == .failed { return "exclamationmark.triangle.fill" }
-        return "info.circle.fill"
-    }
-
-    private var statusColor: Color {
-        if store.isTranslating || store.learningError != nil { return AppTheme.accent }
-        if isTranslationStale && store.state == .succeeded { return AppTheme.ocean }
-        if store.state == .succeeded { return AppTheme.success }
-        if store.state == .failed { return AppTheme.accent }
-        return .secondary
-    }
-
-    private func textCard(title: String, subtitle: String, text: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(title).font(.headline)
-                Spacer()
-                Text(subtitle).font(.caption2.weight(.semibold)).foregroundStyle(AppTheme.secondary)
-                if store.hasCurrentTranslation {
-                    Button("钉住译文") { pinText(text) }.buttonStyle(CapinButtonStyle())
-                }
-                if !text.isEmpty { CopyTextButton(text: text) }
+            if !pasteHint.isEmpty {
+                Button { pasteHint = "" } label: { Image(systemName: "xmark") }.readingIcon("关闭")
             }
-            .frame(minHeight: 30)
-            ZStack(alignment: .topLeading) {
-                ScrollView {
-                    if !store.hasCurrentTranslation && !text.isEmpty {
-                        Label("原文已修改，请重新翻译", systemImage: "pencil.circle")
-                            .font(.caption).foregroundStyle(AppTheme.accent).padding(.top, 10)
-                    }
-                    Text(text.isEmpty ? "" : text)
-                        .font(.system(size: 16))
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .padding(12)
-                }
-                    .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.input))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.border.opacity(0.7), lineWidth: 1))
-                if text.isEmpty {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Image(systemName: title == "识别原文" ? "text.viewfinder" : "character.bubble")
-                            .foregroundStyle(color.opacity(0.65))
-                        Text(store.isTranslating ? "正在处理，请稍候…" : "翻译结果会显示在这里")
-                            .font(.callout).foregroundStyle(AppTheme.secondary)
-                    }
-                    .padding(18)
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .capinCard()
-    }
-
-    private var sourceTextCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Circle().fill(AppTheme.ocean).frame(width: 8, height: 8)
-                Text("原文").font(.headline)
-                Spacer()
-                Text("\(store.source.count) 字").font(.caption).foregroundStyle(AppTheme.secondary)
-            }
-            .frame(minHeight: 30)
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $store.source)
-                    .accessibilityLabel("原文输入")
-                    .disabled(store.state == .recognizing)
-                    .font(.system(size: 16))
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(AppTheme.input))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(AppTheme.border.opacity(0.7), lineWidth: 1))
-                    .onKeyPress(.return, phases: .down) { press in
-                        guard press.modifiers.contains(.command) else { return .ignored }
-                        store.translateInput(store.source)
-                        return .handled
-                    }
-                if store.source.isEmpty {
-                    Text("框选区域后，或直接在这里输入原文")
-                        .font(.callout).foregroundStyle(AppTheme.secondary).padding(18)
-                        .allowsHitTesting(false)
-                }
-            }
-            HStack {
-                Button("翻译剪贴板") { store.translateClipboard() }
-                    .buttonStyle(.borderless).help("翻译剪贴板  \(store.clipboardShortcutTitle)")
-                Spacer()
-                Button("翻译原文 ⌘↩") { store.translateInput(store.source) }
-                    .buttonStyle(CapinButtonStyle(prominent: true))
-                    .disabled(store.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .capinCard()
+        }.padding(.horizontal, 4)
     }
 }
 
-private struct SettingsView: View {
+
+struct SettingsView: View {
     let setHotkeyEnabled: (Bool) -> Void
     @EnvironmentObject var store: TranslationStore
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedField: SettingsField?
+    @AppStorage("capinMainWindowClose") private var closeBehavior = MainWindowClose.hide
     @State private var saveFeedback = ""
+    @State private var editedTranslationKey = false
+    @State private var editedVisionKey = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum SettingsField { case apiKey, model }
 
+    enum Page: String, CaseIterable, Identifiable {
+        var id: Self { self }
+        case general = "常规", shortcuts = "快捷键", plugins = "插件", translation = "模型服务"
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .shortcuts: "keyboard"
+            case .plugins: "puzzlepiece.extension"
+            case .translation: "character.bubble"
+            }
+        }
+    }
+
+    @State var page: Page = .general
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                BrandIcon(size: 48)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Capin 设置").font(.title2.bold())
-                    Text("服务、语言与快捷键").font(.caption).foregroundStyle(AppTheme.secondary)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        BrandIcon(size: 36)
+                        Text("Capin").font(.title2.bold())
+                    }.padding(.bottom, 16)
+                    ForEach(Page.allCases, id: \.self) { item in
+                        Button {
+                            focusedField = nil
+                            page = item
+                            saveFeedback = ""
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: item.symbol).frame(width: 20)
+                                Text(item.rawValue)
+                            }
+                            .font(.body.weight(page == item ? .semibold : .regular))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .foregroundStyle(page == item ? AppTheme.accent : AppTheme.ink)
+                            .background(page == item ? AppTheme.accent.opacity(0.14) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(page == item ? .isSelected : [])
+                    }
+                    Spacer()
                 }
-                Spacer()
+                .padding(14)
+                .frame(width: 156)
+                .capinGlass()
+                .padding([.leading, .vertical], 10)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(page.rawValue).font(.title2.bold())
+                        switch page {
+                        case .general: generalSettings
+                        case .shortcuts: shortcutSettings
+                        case .plugins: PluginSettings { page = .translation }
+                        case .translation: translationSettings
+                        }
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .padding(20)
+                }.id(page)
             }
-            .padding(20)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    settingsSection("翻译服务", icon: "bubble.left.and.bubble.right") {
-                        Picker("服务商", selection: $store.providerRaw) {
-                            ForEach(APIProvider.allCases) { provider in
-                                Text(provider.title).tag(provider.rawValue)
-                            }
-                        }
-                        .onChange(of: store.providerRaw) { _, rawValue in
-                            store.provider = APIProvider(rawValue: rawValue) ?? .deepSeek
-                        }
-                        Text("\(store.provider.title) API Key").font(.caption.weight(.medium))
-                        SecureField("输入 API Key", text: $store.apiKey)
-                            .focused($focusedField, equals: .apiKey)
-                        if let error = store.apiKeyStorageError {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                        }
-                        Text("翻译模型").font(.caption.weight(.medium))
-                        TextField("模型名称", text: $store.model)
-                            .focused($focusedField, equals: .model)
-                        HStack {
-                            Text("密钥保存在 macOS 钥匙串中")
-                                .font(.caption).foregroundStyle(AppTheme.secondary)
-                            Spacer()
-                            Button("保存密钥") { saveFeedback = store.saveAPIKey() ? "翻译密钥已保存" : "保存失败，请检查上方提示" }.buttonStyle(CapinButtonStyle())
-                        }
-                    }
-                    settingsSection("图片识别", icon: "text.viewfinder") {
-                        Picker("识别模式", selection: $store.imageRecognitionModeRaw) {
-                            ForEach(ImageRecognitionMode.allCases) { mode in
-                                Text(mode.title).tag(mode.rawValue)
-                            }
-                        }
-                        if store.imageRecognitionMode == .local {
-                            Text("使用 macOS 自带 OCR，图片在本机识别；原文发送给翻译服务。")
-                                .font(.caption).foregroundStyle(AppTheme.secondary)
-                        } else {
-                            Text("识别服务 Base URL").font(.caption.weight(.medium))
-                            TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
-                            Text("图片识别模型").font(.caption.weight(.medium))
-                            TextField("支持图片输入的模型名称", text: $store.visionModel)
-                            Text("图片识别 API Key").font(.caption.weight(.medium))
-                            SecureField("输入识别服务密钥", text: $store.visionAPIKey)
-                            if let error = store.visionKeyStorageError {
-                                Text(error).font(.caption).foregroundStyle(.red)
-                            }
-                            Text("图片会发送至此服务，可能产生费用。需支持 Chat Completions 图片输入；模型由你指定。识别原文后，再使用上方翻译服务。更换服务时请更换对应密钥。")
-                                .font(.caption).foregroundStyle(AppTheme.secondary)
-                            Button("保存识别密钥") { saveFeedback = store.saveVisionAPIKey() ? "识别密钥已保存" : "保存失败，请检查上方提示" }
-                                .buttonStyle(CapinButtonStyle())
-                        }
-                    }
-                    settingsSection("语言偏好", icon: "character.bubble") {
-                        Picker("识别语言", selection: $store.recognitionLanguage) {
-                            Text("自动识别（中英日韩）").tag("自动识别")
-                            Text("中文").tag("中文")
-                            Text("English").tag("English")
-                            Text("日本語").tag("日本語")
-                            Text("한국어").tag("한국어")
-                        }
-                        Picker("目标语言", selection: $store.targetLanguage) {
-                            Text("中文（简体）").tag("中文（简体）")
-                            Text("English").tag("English")
-                            Text("日本語").tag("日本語")
-                            Text("한국어").tag("한국어")
-                        }
-                    }
-                    settingsSection("快捷操作", icon: "keyboard") {
-                        if let error = store.shortcutError {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                        }
-                        shortcutRow("框选钉住", title: store.pinShortcutTitle) { keyCode, modifiers in
-                            store.setPinShortcut(keyCode: keyCode, modifiers: modifiers)
-                        }
-                        shortcutRow("框选翻译", title: store.captureShortcutTitle) { keyCode, modifiers in
-                            store.setCaptureShortcut(keyCode: keyCode, modifiers: modifiers)
-                        }
-                        shortcutRow("翻译剪贴板", title: store.clipboardShortcutTitle) { keyCode, modifiers in
-                            store.setClipboardShortcut(keyCode: keyCode, modifiers: modifiers)
-                        }
-                    }
-                    DisclosureGroup("连接信息与日志") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("接口：\(store.provider.baseURL.absoluteString)/chat/completions\n默认模型：\(store.provider.defaultModel)")
-                                .font(.caption).foregroundStyle(AppTheme.secondary)
-                            HStack {
-                                Text(store.logFileURL.path)
-                                    .font(.caption2).foregroundStyle(AppTheme.secondary)
-                                    .textSelection(.enabled)
-                                Spacer()
-                                Button("打开日志") { store.openLogFile() }
-                            }
-                        }
-                        .padding(.top, 8)
-                    }
-                    .padding(16)
-                    .capinCard()
-                }
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 18)
-            }
+            Divider()
             HStack {
                 Text(saveFeedback.isEmpty ? "语言与快捷键修改后立即生效" : saveFeedback)
                     .font(.caption).foregroundStyle(AppTheme.secondary)
                 Spacer()
                 Button("完成") {
-                    let translationSaved = store.saveAPIKey()
-                    let visionSaved = store.saveVisionAPIKey()
+                    let translationSaved = !editedTranslationKey || store.saveAPIKey()
+                    let visionSaved = !editedVisionKey || store.saveVisionAPIKey()
                     if translationSaved && visionSaved { dismiss() }
-                    else { saveFeedback = "密钥未保存，请检查提示后重试" }
+                    else {
+                        page = .translation
+                        saveFeedback = "密钥未保存，请检查提示后重试"
+                    }
                 }
-                    .buttonStyle(CapinButtonStyle(prominent: true))
+                    .capinButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 24).padding(.vertical, 16)
             .background(AppTheme.surface)
         }
-        .frame(width: 500, height: 560)
+        .frame(width: 860, height: 570)
         .foregroundStyle(AppTheme.ink)
         .tint(AppTheme.accent)
         .background(AppTheme.background)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: store.imageRecognitionModeRaw)
         .onAppear {
             setHotkeyEnabled(false)
             NSApp.activate(ignoringOtherApps: true)
@@ -459,6 +384,136 @@ private struct SettingsView: View {
             }
         }
         .onDisappear { setHotkeyEnabled(true) }
+    }
+
+    private var translationSettings: some View {
+        HStack(alignment: .top, spacing: 14) {
+            settingsSection("文字翻译与学习", icon: "bubble.left.and.bubble.right") {
+                Picker("服务商", selection: Binding(get: { store.providerRaw }, set: { raw in
+                    guard let provider = APIProvider(rawValue: raw), provider != store.provider else { return }
+                    guard !editedTranslationKey || store.saveAPIKey() else {
+                        saveFeedback = "当前密钥未保存，请检查后再切换服务商"
+                        return
+                    }
+                    editedTranslationKey = false
+                    store.provider = provider
+                })) {
+                    ForEach(APIProvider.allCases) { provider in
+                        Text(provider.title).tag(provider.rawValue)
+                    }
+                }
+                Text("\(store.provider.title) API Key").font(.caption.weight(.medium))
+                SecureField("输入 API Key", text: Binding(get: { store.apiKey }, set: {
+                    store.apiKey = $0
+                    editedTranslationKey = true
+                }))
+                    .focused($focusedField, equals: .apiKey)
+                if let error = store.apiKeyStorageError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                Text("翻译模型").font(.caption.weight(.medium))
+                TextField("模型名称", text: $store.model)
+                    .focused($focusedField, equals: .model)
+                HStack {
+                    Text("保存至系统钥匙串")
+                        .font(.caption).foregroundStyle(AppTheme.secondary)
+                    Spacer()
+                    Button("保存密钥") {
+                        editedTranslationKey = !store.saveAPIKey()
+                        saveFeedback = editedTranslationKey ? "保存失败，请检查上方提示" : "翻译密钥已保存"
+                    }.capinButton().disabled(!editedTranslationKey)
+                }
+            }
+            settingsSection("图片翻译", icon: "photo") {
+                Text("图片服务 Base URL").font(.caption.weight(.medium))
+                TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
+                Text("图片翻译模型").font(.caption.weight(.medium))
+                TextField("支持图片输入的模型名称", text: $store.visionModel)
+                Text("图片翻译 API Key").font(.caption.weight(.medium))
+                SecureField("输入图片服务密钥", text: Binding(get: { store.visionAPIKey }, set: {
+                    store.visionAPIKey = $0
+                    editedVisionKey = true
+                }))
+                if let error = store.visionKeyStorageError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                Text("仅确认后才向此服务发送图片。模型需支持 Chat Completions 图片输入。")
+                    .font(.caption).foregroundStyle(AppTheme.secondary)
+                Button("保存图片密钥") {
+                    editedVisionKey = !store.saveVisionAPIKey()
+                    saveFeedback = editedVisionKey ? "保存失败，请检查上方提示" : "图片密钥已保存"
+                }.capinButton().disabled(!editedVisionKey)
+            }
+        }
+    }
+
+    private var generalSettings: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            settingsSection("外观", icon: "circle.lefthalf.filled") {
+                AppearanceChoices()
+            }
+            settingsSection("窗口", icon: "macwindow") {
+                Picker("关闭工作台时", selection: $closeBehavior) {
+                    ForEach(MainWindowClose.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Text("隐藏后可从菜单栏恢复工作台和贴图。退出将清空最近关闭的贴图。")
+                    .font(.callout).foregroundStyle(AppTheme.secondary)
+            }
+            settingsSection("语言偏好", icon: "character.bubble") {
+                HStack(spacing: 22) {
+                    Picker("本地 OCR", selection: $store.recognitionLanguage) {
+                        Text("自动识别（中英日韩）").tag("自动识别")
+                        Text("中文").tag("中文")
+                        Text("English").tag("English")
+                        Text("日本語").tag("日本語")
+                        Text("한국어").tag("한국어")
+                    }
+                    Picker("目标语言", selection: $store.targetLanguage) {
+                        ForEach(Reader.languages, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+            }
+            DisclosureGroup("连接信息与日志") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("接口：\(store.provider.baseURL.absoluteString)/chat/completions\n默认模型：\(store.provider.defaultModel)")
+                        .font(.caption).foregroundStyle(AppTheme.secondary)
+                    HStack {
+                        Text(store.logFileURL.path)
+                            .font(.caption2).foregroundStyle(AppTheme.secondary)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("打开日志") { store.openLogFile() }
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .padding(16)
+            .capinCard()
+        }
+    }
+
+    private var shortcutSettings: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            settingsSection("快捷操作", icon: "keyboard") {
+                if let error = store.shortcutError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                shortcutRow("截图钉住", title: store.screenshotShortcutTitle) { keyCode, modifiers in
+                    store.setScreenshotShortcut(keyCode: keyCode, modifiers: modifiers)
+                }
+                shortcutRow("截图钉住（备用）", title: store.pinShortcutTitle) { keyCode, modifiers in
+                    store.setPinShortcut(keyCode: keyCode, modifiers: modifiers)
+                }
+                if store.plugins.enabled(.image) {
+                    shortcutRow("框选翻译", title: store.captureShortcutTitle) { keyCode, modifiers in
+                        store.setCaptureShortcut(keyCode: keyCode, modifiers: modifiers)
+                    }
+                }
+                shortcutRow("翻译剪贴板", title: store.clipboardShortcutTitle) { keyCode, modifiers in
+                    store.setClipboardShortcut(keyCode: keyCode, modifiers: modifiers)
+                }
+            }
+        }
     }
 
     private func settingsSection<Content: View>(_ title: String, icon: String,
@@ -486,11 +541,18 @@ private struct SettingsView: View {
 struct CopyTextButton: View {
     let text: String
     var label = "复制译文"
+    var iconOnly = false
     @State private var copied = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resetTask: Task<Void, Never>?
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if iconOnly {
+            copyButton.readingIcon(copied ? "已复制" : label)
+        } else { copyButton.buttonStyle(.borderless) }
+    }
+
+    private var copyButton: some View {
         Button {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(text, forType: .string)
@@ -503,7 +565,6 @@ struct CopyTextButton: View {
         } label: {
             Label(copied ? "已复制" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
         }
-        .buttonStyle(CapinButtonStyle())
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: copied)
         .onChange(of: text) { _, _ in copied = false; resetTask?.cancel() }
         .onDisappear { resetTask?.cancel() }

@@ -24,6 +24,31 @@ final class HotKeyRegistryTests: XCTestCase {
                        register: backend.register, unregister: backend.unregister)
     }
 
+    func testCapturePluginReleasesOnlyCaptureAndRestoresSavedBinding() {
+        let backend = Backend(), registry = registry(backend)
+        _ = registry.setEnabled(true)
+        registry.setCaptureAvailable(false)
+        _ = registry.setEnabled(true)
+        XCTAssertEqual(backend.active, [.clipboard: clipboard])
+        registry.setCaptureAvailable(true)
+        _ = registry.setEnabled(true)
+        XCTAssertEqual(backend.active[.capture], capture)
+    }
+
+    func testNewScreenshotDoesNotTakeAnExistingBinding() {
+        let backend = Backend()
+        let registry = HotKeyRegistry(shortcuts: [.capture: capture, .screenshot: capture, .clipboard: clipboard],
+                                      register: backend.register, unregister: backend.unregister)
+        registry.setCaptureAvailable(false)
+        XCTAssertEqual(registry.setEnabled(true).count, 1)
+        XCTAssertEqual(backend.active, [.clipboard: clipboard])
+        let free = HotKeyShortcut(keyCode: 1, modifiers: 1)
+        XCTAssertNil(registry.update(.screenshot, to: free))
+        registry.setCaptureAvailable(true)
+        XCTAssertTrue(registry.setEnabled(true).isEmpty)
+        XCTAssertEqual(backend.active, [.capture: capture, .clipboard: clipboard, .screenshot: free])
+    }
+
     func testDuplicateDoesNotUnregisterExistingShortcuts() {
         let backend = Backend(), registry = registry(backend)
         XCTAssertTrue(registry.setEnabled(true).isEmpty)
