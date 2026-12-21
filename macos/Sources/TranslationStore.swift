@@ -4,7 +4,6 @@ import Vision
 import SwiftUI
 
 extension Notification.Name {
-    static let openTranslationSettings = Notification.Name("openTranslationSettings")
     static let translationCompleted = Notification.Name("translationCompleted")
     static let ocrCompleted = Notification.Name("ocrCompleted")
 }

@@ -5,17 +5,25 @@ import CoreGraphics
 /// 管理应用生命周期，以及 SwiftUI Scene 之外的 AppKit 能力：菜单栏、全局快捷键和系统权限。
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let store = TranslationStore()
+    let store: TranslationStore
+
+    override convenience init() {
+        self.init(store: TranslationStore())
+    }
+
+    init(store: TranslationStore) {
+        self.store = store
+        super.init()
+    }
+
     let visibilityController = AppVisibilityController()
     private var hotKeyRegistry: HotKeyRegistry<EventHotKeyRef>?
     private var eventHandler: EventHandlerRef?
     private var selectionOverlay: SelectionOverlay?
-    private let dockCapture = DockCaptureDelay()
     private var freezing = false
-    private let statusMenu = NSMenu()
     private var screenshotItem: NSMenuItem?
     private var hotkeyEnabled = true
-    private var statusItem: NSStatusItem?
+    private(set) var statusItem: NSStatusItem?
     private var captureMenuItem: NSMenuItem?
     private var clipboardMenuItem: NSMenuItem?
     private var translationObserver: NSObjectProtocol?
@@ -62,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         configureGlobalHotkey()
-        scheduleDockCapture(.launch)
+        openSettings()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -76,8 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             selectionOverlay.makeKeyAndOrderFront(nil)
             return false
         }
-        if hotkeyEnabled && store.preview == nil { scheduleDockCapture(.reopen) }
-        else { showMainWindow() }
+        openSettings()
         return false
     }
 
@@ -89,26 +96,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        dockCapture.cancel()
         _ = hotKeyRegistry?.setEnabled(false)
         if let eventHandler { RemoveEventHandler(eventHandler) }
         if let translationObserver { NotificationCenter.default.removeObserver(translationObserver) }
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
     }
 
-    private func setupStatusItem() {
+    func setupStatusItem() {
         // NSStatusItem 必须由 AppDelegate 强引用，否则创建后会立即从菜单栏消失。
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
             button.image = Self.makeStatusIcon()
             button.imagePosition = .imageOnly
-            button.target = self
-            button.action = #selector(statusClicked(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.toolTip = "Capin 菜单"
         }
-
         statusItem = item
-        let menu = statusMenu
+        let menu = NSMenu()
+        item.menu = menu
         screenshotItem = menu.addItem(withTitle: "截图", action: #selector(startScreenshot), keyEquivalent: "")
         menu.addItem(withTitle: "翻译工作台", action: #selector(showMainWindow), keyEquivalent: "")
         menu.addItem(.separator())
@@ -134,21 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.items.forEach { $0.target = self }
     }
 
-    @objc private func statusClicked(_ button: NSStatusBarButton) {
-        dockCapture.cancel()
-        let event = NSApp.currentEvent
-        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
-            statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 2), in: button)
-        } else {
-            startScreenshot()
-        }
-    }
-
-    private func scheduleDockCapture(_ entry: DockCaptureDelay.Entry) {
-        guard !freezing, selectionOverlay == nil else { return }
-        dockCapture.schedule(entry) { [weak self] in self?.startScreenshot() }
-    }
-
     @objc private func startScreenshot() {
         guard hotkeyEnabled, store.preview == nil else { showMainWindow(); return }
         captureRequested()
@@ -160,7 +149,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateCaptureMenuTitle() {
         screenshotItem?.title = "截图钉住  " + store.screenshotShortcutTitle + " / " + store.pinShortcutTitle
-        statusItem?.button?.toolTip = "单击截图钉住 · 右键打开菜单"
         captureMenuItem?.isHidden = !store.plugins.enabled(.image)
         captureMenuItem?.title = "框选翻译  \(store.captureShortcutTitle)"
     }
@@ -170,7 +158,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showMainWindow() {
-        dockCapture.cancel()
         visibilityController.showMainWindow(
             store: store,
             capture: { [weak self] in self?.captureRequested(mode: .translate) },
@@ -249,17 +236,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc fileprivate func translateClipboard() {
-        dockCapture.cancel()
         store.translateClipboard()
         if store.preview != nil { showMainWindow() }
     }
 
     @objc private func openSettings() {
-        showMainWindow()
-        // Let the status-item menu finish dismissing before presenting the sheet.
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .openTranslationSettings, object: nil)
-        }
+        guard !freezing, selectionOverlay == nil else { return }
+        guard store.preview == nil else { showMainWindow(); return }
+        visibilityController.showSettings(store: store, setHotkeyEnabled: { [weak self] in
+            self?.setHotkeyEnabled($0)
+        })
     }
 
     @objc private func terminate() {
@@ -342,7 +328,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func captureRequested(mode: OutputKind = .pinImage) {
-        dockCapture.cancel()
         guard mode != .translate || store.plugins.enabled(.image) else { return }
         guard selectionOverlay == nil, !freezing, hotkeyEnabled, store.preview == nil else { return }
         let previousApp = NSWorkspace.shared.frontmostApplication

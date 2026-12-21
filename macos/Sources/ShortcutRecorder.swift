@@ -6,22 +6,26 @@ import SwiftUI
 struct ShortcutRecorder: NSViewRepresentable {
     let title: String
     let onRecord: (UInt32, UInt32) -> Void
+    let setHotkeyEnabled: (Bool) -> Void
 
     func makeNSView(context: Context) -> ShortcutRecorderButton {
         let button = ShortcutRecorderButton()
         button.onRecord = onRecord
+        button.setHotkeyEnabled = setHotkeyEnabled
         button.title = title
         return button
     }
 
     func updateNSView(_ button: ShortcutRecorderButton, context: Context) {
         button.onRecord = onRecord
+        button.setHotkeyEnabled = setHotkeyEnabled
         if !button.isRecording { button.title = title }
     }
 }
 
 final class ShortcutRecorderButton: NSButton {
     var onRecord: ((UInt32, UInt32) -> Void)?
+    var setHotkeyEnabled: ((Bool) -> Void)?
     var isRecording = false
     private var previousTitle = ""
     private var keyMonitor: Any?
@@ -43,6 +47,7 @@ final class ShortcutRecorderButton: NSButton {
         stopMonitoring()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        setHotkeyEnabled?(false)
         isRecording = true
         previousTitle = title
         title = "请按新的组合键…"
@@ -52,6 +57,15 @@ final class ShortcutRecorderButton: NSButton {
             self.record(event)
             return nil
         }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if isRecording {
+            isRecording = false
+            title = previousTitle
+            stopMonitoring()
+        }
+        return super.resignFirstResponder()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -89,8 +103,10 @@ final class ShortcutRecorderButton: NSButton {
     }
 
     private func stopMonitoring() {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        guard let keyMonitor else { return }
+        NSEvent.removeMonitor(keyMonitor)
+        setHotkeyEnabled?(true)
+        self.keyMonitor = nil
     }
 
     deinit {

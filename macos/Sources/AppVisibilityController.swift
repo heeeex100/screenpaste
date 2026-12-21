@@ -11,6 +11,7 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
     @AppStorage("capinMainWindowClose") private var closeBehavior = MainWindowClose.hide
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === settingsWindow { return true }
         switch closeBehavior {
         case .hide: hideToMenuBar()
         case .exit: NSApp.terminate(nil)
@@ -30,6 +31,49 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
 
     let appearance = AppearanceController()
     private var mainWindow: NSWindow?
+    private(set) var settingsWindow: NSWindow?
+    private let selection = SettingsSelection()
+    private var settingsClosed: (() -> Void)?
+
+    func showSettings(store: TranslationStore, page: SettingsView.Page? = nil,
+                      setHotkeyEnabled: @escaping (Bool) -> Void, onClose: (() -> Void)? = nil) {
+        if settingsWindow == nil {
+            selection.page = page ?? .general
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 570),
+                                  styleMask: [.titled, .closable, .miniaturizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Capin 设置"
+            window.isReleasedWhenClosed = false
+            window.delegate = self
+            let settings = SettingsView(setHotkeyEnabled: setHotkeyEnabled,
+                                        closeSettings: { [weak window] in window?.close() }, selection: selection)
+            window.contentView = NSHostingView(rootView: settings.environmentObject(store)
+                .environmentObject(appearance))
+            window.center()
+            settingsWindow = window
+            settingsClosed = { setHotkeyEnabled(true) }
+        } else if let page {
+            selection.page = page
+        }
+        if let onClose {
+            let previous = settingsClosed
+            settingsClosed = { previous?(); onClose() }
+        }
+        guard let window = settingsWindow else { return }
+        NSApp.unhide(nil)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        settingsWindow = nil
+        let finish = settingsClosed
+        settingsClosed = nil
+        finish?()
+    }
+
     var captureOptions: (() -> Void)?
     var floatResult: (() -> Void)?
     var isReadingInWorkbench: Bool { NSApp.isActive && mainWindow?.isKeyWindow == true }

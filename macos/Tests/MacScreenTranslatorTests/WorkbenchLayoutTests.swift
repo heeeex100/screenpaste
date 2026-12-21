@@ -93,7 +93,7 @@ final class WorkbenchLayoutTests: XCTestCase {
         _ = NSApplication.shared
         let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
         for page in SettingsView.Page.allCases {
-            let view = SettingsView(setHotkeyEnabled: { _ in }, page: page).environmentObject(store).environmentObject(AppearanceController())
+            let view = SettingsView(setHotkeyEnabled: { _ in }, selection: SettingsSelection(page)).environmentObject(store).environmentObject(AppearanceController())
             let host = NSHostingView(rootView: view)
             let frame = CGRect(x: 0, y: 0, width: 860, height: 570)
             let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)

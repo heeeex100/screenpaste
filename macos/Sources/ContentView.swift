@@ -12,7 +12,6 @@ struct ContentView: View {
     let pinText: (String) -> Void
     let setHotkeyEnabled: (Bool) -> Void
     @State private var resumePreview: TranslationStore.Preview?
-    @State private var settingsPage: SettingsView.Page?
 
     @AppStorage("readerSize") private var fontSize = 17.0
     @State private var showNotes = false
@@ -31,7 +30,7 @@ struct ContentView: View {
             let wide = width >= 1000
             VStack(spacing: 0) {
                 CaptureTools(compact: width < 745, capture: capture, recognize: recognize, pin: pin,
-                             pinClipboard: pinClipboard) { settingsPage = $0 }
+                             pinClipboard: pinClipboard, settings: showSettings)
                     .padding(.leading, 74).padding(.vertical, 4)
                     .background(.regularMaterial)
                 Divider()
@@ -79,22 +78,25 @@ struct ContentView: View {
         }
         .onChange(of: store.targetLanguage) { _, _ in showNotes = false }
         .sheet(item: $store.preview, onDismiss: {
-            if resumePreview != nil { settingsPage = .translation }
+            if resumePreview != nil { showSettings(.translation) }
         }) { pending in
             ImageUploadPreview(pending: pending) {
                 resumePreview = pending
                 store.preview = nil
             }.environmentObject(store)
         }
-        .sheet(item: $settingsPage, onDismiss: {
-            if let pending = resumePreview, store.plugins.enabled(.image) { store.preview = pending }
-            resumePreview = nil
-        }) { page in
-            SettingsView(setHotkeyEnabled: setHotkeyEnabled, page: page).environmentObject(store)
+    }
+
+    private func showSettings(_ page: SettingsView.Page) {
+        let pending = resumePreview
+        resumePreview = nil
+        let restore: (() -> Void)? = pending.map { preview in
+            { [store] in
+                if store.preview == nil && store.plugins.enabled(.image) { store.preview = preview }
+            }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .openTranslationSettings)) { _ in
-            settingsPage = .general
-        }
+        visibilityController.showSettings(store: store, page: page, setHotkeyEnabled: setHotkeyEnabled,
+                                          onClose: restore)
     }
 
     private var sourcePane: some View {
@@ -263,7 +265,7 @@ struct ContentView: View {
                 Button(store.failedImage == nil ? "重试" : "重新预览") { store.retryLastTranslation() }.capinButton()
             }
             if store.state == .failed || store.learningError != nil || store.apiKey.isEmpty {
-                Button("模型服务") { settingsPage = .translation }.capinButton()
+                Button("模型服务") { showSettings(.translation) }.capinButton()
             }
             if !pasteHint.isEmpty {
                 Button { pasteHint = "" } label: { Image(systemName: "xmark") }.readingIcon("关闭")
@@ -273,10 +275,16 @@ struct ContentView: View {
 }
 
 
+@Observable
+final class SettingsSelection {
+    var page: SettingsView.Page
+    init(_ page: SettingsView.Page = .general) { self.page = page }
+}
+
 struct SettingsView: View {
     let setHotkeyEnabled: (Bool) -> Void
     @EnvironmentObject var store: TranslationStore
-    @Environment(\.dismiss) private var dismiss
+    var closeSettings: () -> Void = {}
     @FocusState private var focusedField: SettingsField?
     @AppStorage("capinMainWindowClose") private var closeBehavior = MainWindowClose.hide
     @State private var saveFeedback = ""
@@ -300,7 +308,11 @@ struct SettingsView: View {
         }
     }
 
-    @State var page: Page = .general
+    var selection = SettingsSelection()
+    private var page: Page {
+        get { selection.page }
+        nonmutating set { selection.page = newValue }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -359,7 +371,7 @@ struct SettingsView: View {
                 Button("完成") {
                     let translationSaved = !editedTranslationKey || store.saveAPIKey()
                     let visionSaved = !editedVisionKey || store.saveVisionAPIKey()
-                    if translationSaved && visionSaved { dismiss() }
+                    if translationSaved && visionSaved { closeSettings() }
                     else {
                         page = .translation
                         saveFeedback = "密钥未保存，请检查提示后重试"
@@ -376,14 +388,13 @@ struct SettingsView: View {
         .tint(AppTheme.accent)
         .background(AppTheme.background)
         .onAppear {
-            setHotkeyEnabled(false)
             NSApp.activate(ignoringOtherApps: true)
             DispatchQueue.main.async {
                 focusedField = nil
                 NSApp.keyWindow?.makeFirstResponder(nil)
             }
         }
-        .onDisappear { setHotkeyEnabled(true) }
+
     }
 
     private var translationSettings: some View {
@@ -532,7 +543,7 @@ struct SettingsView: View {
         HStack {
             Text(label).font(.callout)
             Spacer()
-            ShortcutRecorder(title: title, onRecord: onChange)
+            ShortcutRecorder(title: title, onRecord: onChange, setHotkeyEnabled: setHotkeyEnabled)
                 .frame(width: 180, height: 28)
         }
     }
