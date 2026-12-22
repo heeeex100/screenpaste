@@ -11,7 +11,6 @@ struct ContentView: View {
     let pinImage: (CGImage) -> Void
     let pinText: (String) -> Void
     let setHotkeyEnabled: (Bool) -> Void
-    @State private var resumePreview: TranslationStore.Preview?
 
     @AppStorage("readerSize") private var fontSize = 17.0
     @State private var showNotes = false
@@ -25,6 +24,22 @@ struct ContentView: View {
     private var canLearn: Bool { store.hasCurrentTranslation && store.canLearnCurrentText && !store.isTranslating }
 
     var body: some View {
+        Group {
+            if let pending = store.preview ?? store.sendingPreview {
+                ImageUploadPreview(pending: pending) { showSettings(.translation) }
+                    .id(pending.id)
+            } else {
+                workbench
+            }
+        }
+        .frame(minWidth: 520, minHeight: 410)
+        .foregroundStyle(Reader.ink)
+        .tint(Reader.accent)
+        .background(Reader.canvas)
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private var workbench: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let wide = width >= 1000
@@ -55,11 +70,6 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(minWidth: 520, minHeight: 410)
-        .foregroundStyle(Reader.ink)
-        .tint(Reader.accent)
-        .background(Reader.canvas)
-        .ignoresSafeArea(.container, edges: .top)
         .onChange(of: store.status) { _, _ in pasteHint = "" }
         .onChange(of: store.translation) { _, _ in showNotes = false }
         .onChange(of: store.isTranslating) { _, busy in if busy { showNotes = false } }
@@ -77,26 +87,10 @@ struct ContentView: View {
             showImage = true
         }
         .onChange(of: store.targetLanguage) { _, _ in showNotes = false }
-        .sheet(item: $store.preview, onDismiss: {
-            if resumePreview != nil { showSettings(.translation) }
-        }) { pending in
-            ImageUploadPreview(pending: pending) {
-                resumePreview = pending
-                store.preview = nil
-            }.environmentObject(store)
-        }
     }
 
     private func showSettings(_ page: SettingsView.Page) {
-        let pending = resumePreview
-        resumePreview = nil
-        let restore: (() -> Void)? = pending.map { preview in
-            { [store] in
-                if store.preview == nil && store.plugins.enabled(.image) { store.preview = preview }
-            }
-        }
-        visibilityController.showSettings(store: store, page: page, setHotkeyEnabled: setHotkeyEnabled,
-                                          onClose: restore)
+        visibilityController.showSettings(store: store, page: page, setHotkeyEnabled: setHotkeyEnabled)
     }
 
     private var sourcePane: some View {
@@ -414,7 +408,9 @@ struct SettingsView: View {
                 ? "工具栏已隐藏，右键或按 ⌘E 仍可编辑图片。"
                 : "默认样式只用于新贴图，已有贴图保持原样。"
         }
-        return saveFeedback.isEmpty ? "语言与快捷键修改后立即生效" : saveFeedback
+        if !saveFeedback.isEmpty { return saveFeedback }
+        if page == .translation { return "模型选择自动保存，点击「完成」保存密钥。" }
+        return "语言与快捷键修改后立即生效"
     }
 
     private var translationSettings: some View {
@@ -463,24 +459,40 @@ struct SettingsView: View {
 
     private var imageServiceSettings: some View {
         settingsSection("图片翻译", icon: "photo") {
-            Text("图片服务 Base URL").font(.caption.weight(.medium))
-            TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
-            Text("图片翻译模型").font(.caption.weight(.medium))
-            TextField("支持图片输入的模型名称", text: $store.visionModel)
-            Text("图片翻译 API Key").font(.caption.weight(.medium))
-            SecureField("输入图片服务密钥", text: Binding(get: { store.visionAPIKey }, set: {
-                store.visionAPIKey = $0
-                editedVisionKey = true
-            }))
-            if let error = store.visionKeyStorageError {
-                Text(error).font(.caption).foregroundStyle(.red)
+            Picker("模型来源", selection: $store.usesTextService) {
+                Text("沿用文字服务").tag(true)
+                Text("独立配置").tag(false)
+            }.pickerStyle(.segmented).labelsHidden()
+            if store.usesTextService {
+                Label(store.provider.title + " · " + store.model, systemImage: "link")
+                Text("共用左侧的模型和密钥。请使用支持图片输入的模型。")
+                    .font(.callout).foregroundStyle(AppTheme.secondary)
+            } else {
+                Text("图片服务 Base URL").font(.caption.weight(.medium))
+                TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
+                Text("图片翻译模型").font(.caption.weight(.medium))
+                TextField("支持图片输入的模型名称", text: $store.visionModel)
+                Text("图片翻译 API Key").font(.caption.weight(.medium))
+                SecureField("输入图片服务密钥", text: Binding(get: { store.visionAPIKey }, set: {
+                    store.visionAPIKey = $0
+                    editedVisionKey = true
+                }))
+                if let error = store.visionKeyStorageError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                Text("仅确认后才向此服务发送图片。模型需支持 Chat Completions 图片输入。")
+                    .font(.caption).foregroundStyle(AppTheme.secondary)
+                Button("保存图片密钥") {
+                    editedVisionKey = !store.saveVisionAPIKey()
+                    saveFeedback = editedVisionKey ? "保存失败，请检查上方提示" : "图片密钥已保存"
+                }.capinButton().disabled(!editedVisionKey)
             }
-            Text("仅确认后才向此服务发送图片。模型需支持 Chat Completions 图片输入。")
-                .font(.caption).foregroundStyle(AppTheme.secondary)
-            Button("保存图片密钥") {
-                editedVisionKey = !store.saveVisionAPIKey()
-                saveFeedback = editedVisionKey ? "保存失败，请检查上方提示" : "图片密钥已保存"
-            }.capinButton().disabled(!editedVisionKey)
+            if let problem = store.imageServiceProblem {
+                Text(problem).font(.caption).foregroundStyle(.orange)
+            } else {
+                Label("已配置，确认后才发送图片", systemImage: "checkmark.circle")
+                    .font(.caption).foregroundStyle(AppTheme.secondary)
+            }
         }
     }
 

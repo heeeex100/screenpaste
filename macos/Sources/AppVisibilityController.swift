@@ -31,6 +31,7 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
 
     let appearance = AppearanceController()
     private var mainWindow: NSWindow?
+    private weak var workbenchStore: TranslationStore?
     private(set) var settingsWindow: NSWindow?
     private let selection = SettingsSelection()
     private var settingsClosed: (() -> Void)?
@@ -55,6 +56,14 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
         } else if let page {
             selection.page = page
         }
+        if store.preview != nil, let workbench = mainWindow, workbench.isVisible {
+            workbench.orderOut(nil)
+            let previous = settingsClosed
+            settingsClosed = { [weak workbench] in
+                previous?()
+                workbench?.makeKeyAndOrderFront(nil)
+            }
+        }
         if let onClose {
             let previous = settingsClosed
             settingsClosed = { previous?(); onClose() }
@@ -76,7 +85,10 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
 
     var captureOptions: (() -> Void)?
     var floatResult: (() -> Void)?
-    var isReadingInWorkbench: Bool { NSApp.isActive && mainWindow?.isKeyWindow == true }
+    var isReadingInWorkbench: Bool {
+        if workbenchStore?.activeCaptureMode == .translation, mainWindow?.isVisible == true { return true }
+        return NSApp.isActive && mainWindow?.isKeyWindow == true
+    }
 
     static func styleWorkbench(_ window: NSWindow) {
         window.styleMask.insert(.fullSizeContentView)
@@ -86,6 +98,7 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
     }
 
     func hideToMenuBar() {
+        if workbenchStore?.preview != nil { workbenchStore?.dismissPreview() }
         mainWindow?.orderOut(nil)
     }
 
@@ -94,6 +107,7 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
                         pin: @escaping () -> Void, pinClipboard: @escaping () -> Void,
                         pinImage: @escaping (CGImage) -> Void, pinText: @escaping (String) -> Void,
                         setHotkeyEnabled: @escaping (Bool) -> Void) {
+        workbenchStore = store
         if mainWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 900, height: 510),
@@ -122,6 +136,7 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
         // 等菜单收起，再激活并恢复明确持有的主窗口。
         DispatchQueue.main.async { [weak self] in
             guard let window = self?.mainWindow else { return }
+            if store.preview != nil { self?.settingsWindow?.orderOut(nil) }
             NSApp.unhide(nil)
             if window.isMiniaturized { window.deminiaturize(nil) }
             NSApp.activate(ignoringOtherApps: true)

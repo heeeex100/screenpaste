@@ -57,7 +57,7 @@ enum ImageRecognition {
         }
     }
 
-    static func makeRequest(png: Data, settings: VisionModelSettings) throws -> URLRequest {
+    static func endpoint(_ settings: VisionModelSettings) throws -> URL {
         guard !settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranslationError.message("请在设置中填写图片识别服务的 API Key。")
         }
@@ -69,6 +69,12 @@ enum ImageRecognition {
               url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host)) else {
             throw TranslationError.message("图片识别接口地址须为 HTTPS Base URL（本机服务可用 HTTP），例如 https://api.openai.com/v1。")
         }
+        return url
+    }
+
+    static func makeRequest(png: Data, settings: VisionModelSettings) throws -> URLRequest {
+        let url = try endpoint(settings)
+        let model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !png.isEmpty, png.count <= 20 * 1024 * 1024 else {
             throw TranslationError.message("图片为空或 PNG 大小超过 20 MB，请缩小截图区域。")
         }

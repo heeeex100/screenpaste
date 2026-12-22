@@ -91,12 +91,6 @@ struct ImageUploadPreview: View {
     let pending: TranslationStore.Preview
     let configure: () -> Void
 
-    private var configured: Bool {
-        ![store.visionAPIKey, store.visionModel, store.visionBaseURL].contains {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
@@ -105,41 +99,57 @@ struct ImageUploadPreview: View {
                     Spacer()
                     Text("\(pending.image.width) × \(pending.image.height)").monospacedDigit()
                         .font(.caption).foregroundStyle(Reader.muted)
-                }.paneHeader()
+                }.padding(.leading, 70).paneHeader()
                 PicturePane(image: pending.image)
             }
             Divider()
             VStack(alignment: .leading, spacing: 0) {
                 Text("图片翻译").font(.headline).paneHeader()
-                VStack(alignment: .leading, spacing: 18) {
-                    Picker("翻译为", selection: $store.targetLanguage) {
-                        ForEach(Reader.languages, id: \.self) { Text($0).tag($0) }
-                    }
-                    Picker("翻译风格", selection: $store.style) {
-                        ForEach(TranslationStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
-                    Divider()
-                    HStack {
-                        Label("发送至", systemImage: "hand.raised").font(.headline)
-                        Spacer()
-                        Button("模型服务…", action: configure).buttonStyle(.borderless)
-                    }
-                    if configured {
-                        Text(store.visionModel + "\n" + store.visionBaseURL)
-                            .lineLimit(4).textSelection(.enabled).foregroundStyle(Reader.muted)
-                    }
-                    Text(configured ? "确认后会发送整张图片，请检查敏感信息。" : "请先在模型服务中配置图片模型、接口和密钥。")
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }.padding(20)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Picker("翻译为", selection: $store.targetLanguage) {
+                            ForEach(Reader.languages, id: \.self) { Text($0).tag($0) }
+                        }
+                        Picker("翻译风格", selection: $store.style) {
+                            ForEach(TranslationStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented).labelsHidden()
+                        Divider()
+                        HStack {
+                            Label("发送至", systemImage: "hand.raised").font(.headline)
+                            Spacer()
+                            if store.imageServiceProblem == nil {
+                                Button("模型服务…", action: configure).buttonStyle(.borderless)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(store.imageService.model).font(.headline).textSelection(.enabled)
+                            Text(store.imageService.baseURL).textSelection(.enabled)
+                                .font(.callout).foregroundStyle(Reader.muted)
+                        }
+                        if let problem = store.imageServiceProblem ?? store.previewError {
+                            Text(problem).foregroundStyle(.red)
+                        } else {
+                            Text(store.uploading ? "正在翻译图片…" : "确认后会发送整张图片，请检查敏感信息。")
+                                .foregroundStyle(Reader.muted)
+                        }
+                    }.padding(18).disabled(store.uploading)
+                }
                 HStack(spacing: 12) {
+                    if store.uploading { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("取消") { store.preview = nil }.keyboardShortcut(.cancelAction).buttonStyle(.bordered)
-                    Button("确认发送并翻译") { store.confirmImage(pending.id) }
-                        .buttonStyle(.borderedProminent).disabled(!configured)
+                    Button("取消") {
+                        store.dismissPreview()
+                    }.keyboardShortcut(.cancelAction).buttonStyle(.bordered)
+                    if !store.uploading {
+                        if store.imageServiceProblem != nil {
+                            Button("配置模型服务", action: configure).buttonStyle(.borderedProminent)
+                        } else {
+                            Button("确认发送并翻译") { store.confirmImage(pending.id) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                    }
                 }.paneFooter()
-            }.frame(width: 350).background(Reader.paper)
-        }.frame(width: 810, height: 450)
-            .foregroundStyle(Reader.ink).tint(Reader.accent).background(Reader.canvas)
+            }.frame(width: 330).background(Reader.paper)
+        }.foregroundStyle(Reader.ink).tint(Reader.accent).background(Reader.canvas)
     }
 }

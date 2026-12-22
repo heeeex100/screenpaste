@@ -39,8 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinBoard.services = { [store] in store.pinServices() }
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
         pinBoard.previewImage = { [weak self] image in
-            self?.showMainWindow()
+            self?.translationPanelController.hide()
             self?.store.previewImage(image)
+            self?.showMainWindow()
         }
         store.pluginsChanged = { [weak self] in
             guard let self else { return }

@@ -79,6 +79,89 @@ final class PluginTests: XCTestCase {
         XCTAssertThrowsError(try PluginCatalog.parse("missing separator"))
     }
 
+    func testPinPreviewSharesOnlyTheSelectedService() async throws {
+        _ = NSApplication.shared
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var requests: [URLRequest] = []
+        let store = TranslationStore(apiKey: "text-only", plugins: try pluginFixture(), imageDefaults: defaults,
+            imageRecognitionOperation: { _, config in
+                guard case .model(let settings) = config else { XCTFail(); return "" }
+                requests.append(try ImageRecognition.makeRequest(png: Data([1]), settings: settings))
+                return "Hello\n<<<TRANSLATION>>>\n你好"
+            })
+        let board = PinBoard()
+        board.imageTranslationEnabled = true
+        let pin = try board.pinImage(sample())
+        defer { board.close(pin) }
+        let windows = AppVisibilityController()
+        windows.showSettings(store: store, page: .translation, setHotkeyEnabled: { _ in })
+        board.previewImage = { image in
+            store.previewImage(image)
+            windows.showMainWindow(store: store, capture: {}, recognize: {}, pin: {}, pinClipboard: {},
+                                   pinImage: { _ in }, pinText: { _ in }, setHotkeyEnabled: { _ in })
+        }
+        let menu = try XCTUnwrap(pin.panel.contentView?.menu)
+        let entry = try XCTUnwrap(menu.item(withTitle: "图片翻译…"))
+        menu.performActionForItem(at: menu.index(of: entry))
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        let preview = try XCTUnwrap(store.preview)
+        let window = try XCTUnwrap(NSApp.windows.first { $0.identifier?.rawValue == "translatorMainWindow" && $0.isVisible })
+        defer { window.orderOut(nil) }
+        XCTAssertTrue(window.sheets.isEmpty)
+        XCTAssertFalse(windows.settingsWindow?.isVisible == true)
+        windows.showSettings(store: store, page: .translation, setHotkeyEnabled: { _ in })
+        XCTAssertFalse(window.isVisible)
+        store.usesTextService = false
+        XCTAssertNotNil(store.imageServiceProblem)
+        XCTAssertNil(store.confirmImage(preview.id))
+        XCTAssertTrue(requests.isEmpty)
+        store.visionAPIKey = "image-only"
+        XCTAssertEqual(store.imageService.apiKey, "image-only")
+        store.usesTextService = true
+        windows.settingsWindow?.close()
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(store.preview?.id, preview.id)
+        XCTAssertNil(store.imageServiceProblem)
+        let task = store.confirmImage(preview.id)
+        XCTAssertNil(store.confirmImage(preview.id))
+        await task?.value
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.url?.host, store.provider.baseURL.host)
+        XCTAssertEqual(requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer text-only")
+        XCTAssertEqual(store.translation, "你好")
+        XCTAssertNil(store.sendingPreview)
+        XCTAssertNil(store.preview)
+        XCTAssertTrue(window.sheets.isEmpty)
+    }
+
+    func testExistingImageKeyAndCancellation() async throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = TranslationStore(apiKey: "text-only", plugins: try pluginFixture(), imageDefaults: defaults,
+            imageRecognitionOperation: { _,_ in "Late\n<<<TRANSLATION>>>\n迟到" })
+        XCTAssertTrue(store.usesTextService)
+        store.visionAPIKey = "existing"
+        XCTAssertFalse(store.usesTextService)
+        XCTAssertEqual(store.imageService.apiKey, "existing")
+        store.source = "Keep"
+        store.translation = "保留"
+        store.previewImage(try sample())
+        let task = try XCTUnwrap(store.confirmImage(try XCTUnwrap(store.preview?.id)))
+        store.dismissPreview()
+        await task.value
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertNil(store.sourceImage)
+        XCTAssertFalse(store.uploading)
+        XCTAssertEqual(store.translation, "保留")
+        store.usesTextService = true
+        let restored = TranslationStore(apiKey: "text-only", imageDefaults: defaults)
+        restored.visionAPIKey = "existing"
+        XCTAssertTrue(restored.usesTextService)
+    }
+
     func testPreviewAndConfirmedSingleRequest() async throws {
         var calls = 0
         let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(), translationOperation: { _,_,_,_,_ in

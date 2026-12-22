@@ -48,7 +48,36 @@ final class TranslationStore: ObservableObject {
     }
     @Published var preview: Preview?
     @Published private(set) var plugins: PluginCatalog
-    @Published private(set) var uploading = false
+    @Published private(set) var sendingPreview: Preview?
+    var uploading: Bool { sendingPreview != nil }
+    @Published private(set) var previewError: String?
+    @Published private var shareImageService: Bool?
+    private let imageDefaults: UserDefaults
+    private static let sharingKey = "capinShareImageService"
+    var usesTextService: Bool {
+        get { shareImageService ?? (visionAPIKey.isEmpty && visionKeyStorageError == nil) }
+        set {
+            shareImageService = newValue
+            imageDefaults.set(newValue, forKey: Self.sharingKey)
+        }
+    }
+
+    // 共享时地址和密钥必须一起取自文字服务，独立地址绝不借用文字密钥。
+    var imageService: VisionModelSettings {
+        if usesTextService {
+            return VisionModelSettings(baseURL: provider.baseURL.absoluteString, model: model, apiKey: apiKey)
+        }
+        return VisionModelSettings(baseURL: visionBaseURL, model: visionModel, apiKey: visionAPIKey)
+    }
+
+    var imageServiceProblem: String? {
+        let settings = imageService
+        if settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return usesTextService ? "请填写 \(provider.title) API Key。" : "请填写独立图片服务的 API Key。"
+        }
+        do { _ = try ImageRecognition.endpoint(settings); return nil }
+        catch { return error.localizedDescription }
+    }
     private var previousImage: CGImage?
     private(set) var failedImage: CGImage?
     @AppStorage("capinTranslationStyle") var style = TranslationStyle.natural
@@ -70,28 +99,39 @@ final class TranslationStore: ObservableObject {
         pluginsChanged?()
     }
 
+    func dismissPreview() {
+        if uploading { cancelTranslation() }
+        if previewError != nil {
+            failedImage = nil
+            showsStatus = false
+        }
+        previewError = nil
+        preview = nil
+    }
+
     func previewImage(_ image: CGImage) {
         refreshPlugins()
         guard plugins.enabled(.image) else {
             status = "请在设置的插件页安装并启用图片翻译。"
             return
         }
+        if isTranslating { cancelTranslation() }
+        previewError = nil
         preview = Preview(image: image)
     }
 
     @discardableResult
     func confirmImage(_ id: UUID) -> Task<Void, Never>? {
         refreshPlugins()
-        guard let pending = preview, pending.id == id else { return nil }
-        preview = nil
-        let instruction: String
+        guard !uploading, let pending = preview, pending.id == id, imageServiceProblem == nil else { return nil }
         let language = targetLanguage
-        do { instruction = try plugins.prompt(language: language, style: style) }
-        catch { status = error.localizedDescription; return nil }
-        let settings = VisionModelSettings(baseURL: visionBaseURL, model: visionModel,
-                                           apiKey: visionAPIKey, instruction: instruction)
+        var settings = imageService
+        do { settings.instruction = try plugins.prompt(language: language, style: style) }
+        catch { previewError = error.localizedDescription; return nil }
+        previewError = nil
+        preview = nil
         beginRequest(.translating, captureMode: .translation)
-        uploading = true
+        sendingPreview = pending
         previousImage = sourceImage
         sourceImage = pending.image
         status = "正在翻译图片…"
@@ -104,7 +144,7 @@ final class TranslationStore: ObservableObject {
                 try Task.checkCancellation()
                 guard let self, requestID == self.activeRequestID else { return }
                 let result = try PluginCatalog.parse(response)
-                self.uploading = false
+                self.sendingPreview = nil
                 self.previousImage = nil
                 self.source = result.source
                 self.translatedLanguage = language
@@ -120,6 +160,8 @@ final class TranslationStore: ObservableObject {
                 self.finishAbortedUpload()
                 if error is CancellationError { self.cancelled() }
                 else {
+                    self.preview = Preview(image: pending.image)
+                    self.previewError = error.localizedDescription
                     self.failedImage = pending.image
                     self.fail(error.localizedDescription)
                 }
@@ -195,9 +237,12 @@ final class TranslationStore: ObservableObject {
         objectWillChange.send()
     }
 
-    init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(), learningOperation: LearningOperation? = nil,
+    init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(),
+         imageDefaults: UserDefaults = .standard, learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
          imageRecognitionOperation: ImageRecognitionOperation? = nil) {
+        self.imageDefaults = imageDefaults
+        self.shareImageService = imageDefaults.object(forKey: Self.sharingKey) as? Bool
         self.imageRecognitionOperation = imageRecognitionOperation ?? { image, configuration in
             try await ImageRecognition.recognize(image, configuration: configuration)
         }
@@ -237,6 +282,7 @@ final class TranslationStore: ObservableObject {
         get { APIProvider(rawValue: providerRaw) ?? .deepSeek }
         set {
             providerRaw = newValue.rawValue
+            apiKeyStorageError = nil
             do { apiKey = try KeychainStore.loadAPIKey(provider: newValue) ?? "" }
             catch { apiKey = ""; apiKeyStorageError = error.localizedDescription }
             if model == APIProvider.deepSeek.defaultModel || model == APIProvider.openAI.defaultModel {
@@ -443,9 +489,9 @@ final class TranslationStore: ObservableObject {
 
     private func finishAbortedUpload() {
         guard uploading else { return }
-        if !source.isEmpty || !translation.isEmpty || previousImage != nil { sourceImage = previousImage }
+        sourceImage = previousImage
         previousImage = nil
-        uploading = false
+        sendingPreview = nil
     }
 
     private func invalidateActiveTranslation() {
