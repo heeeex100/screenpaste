@@ -271,7 +271,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
             if let canvas = pin.panel.inlineCanvas {
                 guard canvas.commitCaption() else { return }
                 canvas.model.select(tool)
-                surface.toolbar?.select(canvas.model.tool)
+                surface.toolbar?.select(canvas.model)
                 pin.panel.makeFirstResponder(canvas)
                 return
             }
@@ -325,6 +325,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
                 return true
             }
         }
+        model.color = pin.penColor
+        model.width = pin.penWidth
         if let saved = pin.savedDocument { model.document = saved }
         return model
     }
@@ -346,6 +348,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
                                y: old.maxY - (origin.y - prior.y) * scaleY - size.height,
                                width: size.width, height: size.height)
             document.markExported()
+            pin.penColor = canvas.model.color
+            pin.penWidth = canvas.model.width
             pin.savedDocument = document
             pin.content = PinContent(image: image, text: nil)
             pin.inspector.cancel()
@@ -450,6 +454,8 @@ final class ScreenPin: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { inspector.cancel() }
 
     fileprivate(set) var content: PinContent
+    fileprivate var penColor = 0
+    fileprivate var penWidth: CGFloat = 4
     fileprivate var savedDocument: PinEditDocument?
     let lifetime: PinLifetime
     private(set) var job: TranslationJob
@@ -570,7 +576,7 @@ private final class PinSurface: NSView {
         canvas.frame = bounds
         glass?.isHidden = true
         addSubview(canvas, positioned: .below, relativeTo: toolbar)
-        toolbar?.select(canvas.model.tool)
+        toolbar?.select(canvas.model)
         closeButton.isHidden = false
         updateToolbar()
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor
 final class PinEditor: ObservableObject {
+    static let widths = [2, 4, 7]
     static let colors: [(String, NSColor)] = [
         ("红色", .init(srgbRed: 228/255, green: 53/255, blue: 70/255, alpha: 1)),
         ("橙色", .init(srgbRed: 249/255, green: 139/255, blue: 23/255, alpha: 1)),
@@ -162,7 +163,7 @@ struct PinEditorView: View {
                 Divider().frame(height: 18)
             }
             if colorsVisible || model.tool == .mosaic {
-                ForEach([2,4,7], id: \.self) { w in
+                ForEach(PinEditor.widths, id: \.self) { w in
                     Button { model.width = CGFloat(w) } label: {
                         Capsule().frame(width: 20, height: CGFloat(w)).frame(width: 30, height: 24)
                             .background(model.width == CGFloat(w) ? Reader.accent.opacity(0.16) : .clear,

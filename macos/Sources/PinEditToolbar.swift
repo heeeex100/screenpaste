@@ -14,7 +14,94 @@ final class PinEditToolbar: NSView {
     private var tools = [NSButton]()
     private lazy var detailWidth = detailButton.widthAnchor.constraint(equalToConstant: 28)
 
-    func select(_ tool: PinTool?) {
+    private weak var editor: PinEditor?
+    private let palette = NSView()
+    private var choices = [NSButton]()
+    private var paletteOpen = false
+
+    private func installPalette() {
+        palette.frame.size = CGSize(width: 252, height: 36)
+        let glass = Self.background()
+        glass.frame = palette.bounds
+        palette.addSubview(glass)
+        addSubview(palette)
+        let separator = NSBox(frame: CGRect(x: 158, y: 9, width: 1, height: 18))
+        separator.boxType = .separator
+        palette.addSubview(separator)
+        for (index, pair) in PinEditor.colors.enumerated() {
+            addChoice(pair.0, x: 5 + index * 25, width: 25)
+        }
+        for (index, width) in PinEditor.widths.enumerated() {
+            addChoice("线宽 \(width) px", x: 163 + index * 28, width: 28)
+        }
+    }
+
+    private func addChoice(_ label: String, x: Int, width: Int) {
+        let button = NSButton(frame: NSRect(x: x, y: 4, width: width, height: 28))
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.target = self
+        button.action = #selector(applyChoice(_:))
+        button.tag = choices.count
+        choices.append(button)
+        palette.addSubview(button)
+    }
+
+    private func refreshChoices() {
+        guard let editor, editor.tool == .pen else { return }
+        for button in choices {
+            let index = button.tag
+            let isColor = index < PinEditor.colors.count
+            let color = isColor ? PinEditor.colors[index].1 : NSColor.labelColor
+            let width = isColor ? 0 : CGFloat(PinEditor.widths[index - PinEditor.colors.count])
+            let selected = isColor ? editor.color == index : editor.width == width
+            button.setAccessibilityValue(selected ? 1 : 0)
+            button.image = NSImage(size: CGSize(width: 24, height: 24), flipped: false) { rect in
+                if selected {
+                    let border = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1),
+                                              xRadius: isColor ? 11 : 6, yRadius: isColor ? 11 : 6)
+                    NSColor.controlAccentColor.setStroke()
+                    border.lineWidth = 1.5
+                    border.stroke()
+                }
+                color.setFill()
+                if isColor {
+                    let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 4, dy: 4))
+                    dot.fill()
+                    NSColor.gray.withAlphaComponent(0.4).setStroke()
+                    dot.stroke()
+                } else {
+                    NSBezierPath(roundedRect: CGRect(x: 4, y: 12 - width/2, width: 16, height: width),
+                                 xRadius: width/2, yRadius: width/2).fill()
+                }
+                return true
+            }
+        }
+    }
+
+    @objc private func applyChoice(_ button: NSButton) {
+        guard let editor, editor.tool == .pen else { return }
+        if button.tag < PinEditor.colors.count {
+            editor.color = button.tag
+        } else {
+            editor.width = CGFloat(PinEditor.widths[button.tag - PinEditor.colors.count])
+        }
+        refreshChoices()
+        window?.makeFirstResponder(editor.canvas)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
+    func select(_ model: PinEditor?) {
+        editor = model
+        let tool = model?.tool
+        paletteOpen = tool == .pen
+        refreshChoices()
         for (button, item) in zip(tools, PinTool.allCases) {
             button.contentTintColor = item == tool ? .controlAccentColor : nil
             button.showsBorderOnlyWhileMouseInside = item != tool
@@ -54,6 +141,7 @@ final class PinEditToolbar: NSView {
         detailButton.font = .systemFont(ofSize: 12, weight: .medium)
         detailWidth.isActive = true
         for button in [undoButton, detailButton, doneButton] { row.addArrangedSubview(button) }
+        installPalette()
         select(nil)
         configure(compact, symbol: "pencil.and.outline", label: "编辑工具")
         addSubview(row)
@@ -101,7 +189,11 @@ final class PinEditToolbar: NSView {
         switch sender {
         case compact:
             let menu = NSMenu()
-            for button in tools + [undoButton, detailButton, doneButton] where !button.isHidden {
+            var buttons = tools
+            if editor?.tool == .pen && palette.isHidden { buttons += choices }
+            buttons += [undoButton, detailButton, doneButton]
+            for button in buttons where !button.isHidden {
+                if button === choices.first || button === undoButton { menu.addItem(.separator()) }
                 let item = menu.addItem(withTitle: button.toolTip ?? "", action: #selector(chooseMenu(_:)), keyEquivalent: "")
                 item.target = self
                 item.image = button.image
@@ -111,12 +203,20 @@ final class PinEditToolbar: NSView {
         case undoButton: undo?()
         case doneButton: done?()
         case detailButton: edit?(nil)
-        default: edit?(PinTool.allCases[sender.tag])
+        default:
+            let tool = PinTool.allCases[sender.tag]
+            if tool == .pen && editor?.tool == .pen {
+                paletteOpen.toggle()
+                superview?.needsLayout = true
+            } else {
+                edit?(tool)
+            }
         }
     }
 
     @objc private func chooseMenu(_ item: NSMenuItem) {
-        if let button = item.representedObject as? NSButton { choose(button) }
+        guard let button = item.representedObject as? NSButton else { return }
+        if button.superview === palette { applyChoice(button) } else { choose(button) }
     }
 
     func position(in area: CGRect) {
@@ -127,13 +227,18 @@ final class PinEditToolbar: NSView {
             detailButton.imagePosition = showLabel ? .imageLeading : .imageOnly
         }
         let width = row.fittingSize.width + 12
-        let narrow = area.width < width + 16
+        let fitsPalette = area.width >= palette.frame.width + 12 && area.height >= 116
+        palette.isHidden = !paletteOpen || !fitsPalette
+        let narrow = area.width < width + 16 || (editor?.tool == .pen && !fitsPalette)
         row.isHidden = narrow
         compact.isHidden = !narrow
-        let size = CGSize(width: narrow ? 38 : width, height: 38)
-        frame = CGRect(x: floor(area.midX - size.width / 2), y: 8, width: size.width, height: size.height)
-        material.frame = bounds
-        row.frame = bounds.insetBy(dx: 6, dy: 4)
-        compact.frame = CGRect(x: 4, y: 4, width: 30, height: 30)
+        let mainWidth = narrow ? 38 : width
+        let totalWidth = palette.isHidden ? mainWidth : max(mainWidth, palette.frame.width)
+        frame = CGRect(x: floor(area.midX - totalWidth / 2), y: 8,
+                       width: totalWidth, height: palette.isHidden ? 38 : 80)
+        material.frame = CGRect(x: floor((totalWidth - mainWidth)/2), y: 0, width: mainWidth, height: 38)
+        row.frame = material.frame.insetBy(dx: 6, dy: 4)
+        compact.frame = material.frame.insetBy(dx: 4, dy: 4)
+        palette.frame.origin = CGPoint(x: floor((totalWidth - palette.frame.width)/2), y: 44)
     }
 }
