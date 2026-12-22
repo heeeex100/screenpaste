@@ -199,3 +199,13 @@ Release 构建、解压验签、插件和本地应用比对、应用验签通过
 PinSurface 的 activeAlways 跟踪区处理失焦时的移入和移动，另用 activeInKeyWindow 处理系统 cursorUpdate。光标复用点击命中结果，避免工具栏与画布互相覆盖。画笔圆心对准落笔点，圆点大小提示粗细，不代表图片像素尺寸。
 
 合成贴图与第二个窗口模拟失焦并发送移入、移动事件，检查 NSCursor.current、贴图保持非关键窗口、颜色和线宽切换、控件、笔画结束、取消、穿透、拖动和实况文本。命令行工具缺少 XCTest，完整 swift test 未运行；独立断言程序运行 11 项贴图测试通过。Debug、Release 构建、解压严格验签、本地应用比对和常规验签通过。尚未在最终包上用物理鼠标切换到其他应用目测光标，跨应用实际显示待确认。
+
+### 跨应用移回贴图
+
+复现条件为编辑画笔、文字或矩形时将前台切到另一个进程，再移动指针回贴图。5d7f67e 的应用内光标切换正确，但系统仍显示箭头。预期在另一应用保持前台、贴图未获取键盘焦点时，系统光标与选定工具一致，移到控件和移出贴图后恢复正常。
+
+[NSCursor.current](https://developer.apple.com/documentation/appkit/nscursor/current) 只代表本进程的光标。PinPointer 在 Capin 未激活、窗口可交互且位于鼠标下最上层时，临时设置本进程的 WindowServer 连接属性 SetsCursorInBackground，设置光标后立即关闭。做法参考 [CursorHide](https://github.com/ggreer/CursorHide/blob/master/CursorHide/AppDelegate.m)。这是非公开接口，未来系统可能不兼容，也有商店分发风险。缺少符号或设置失败时回退 AppKit，跨应用光标可能仍是箭头。未更改系统偏好或申请辅助功能权限。后台悬停期间约每 33 毫秒检查位置，补上窗口内缺失的移动事件，移出或隐藏即停止。
+
+在可控桌面将 CAPIN_CURSOR_TARGET_PID 设为另一个已运行的普通窗口应用的进程号，运行 swift test --package-path macos --filter PinEditorTests/testSystemCursorAcrossApplications。用例会移动鼠标和切换前台，结束后尝试恢复原位置及前台应用。检查 NSCursor.currentSystem 的尺寸与热点、前台进程和贴图焦点。此属性未来可能失效，若返回空值需改用带指针的屏幕捕获复核。
+
+macOS 27.3、单屏 1352 × 878 点。独立程序加载工程的调试构建模块，用合成贴图与另一个 Capin 进程切换前台。曾遇到首次返回仍为箭头，补做首次移入的延后刷新。另一次合并测试中，前台在测试期间被 Chrome 改变，且两张可选测试窗口预览捕获失败。最后分开复测，11 项离线贴图检查通过，跨应用用例独立连续两次通过（画笔、文字、矩形、工具栏、返回、移出）。未在最终应用里通过鼠标点击触发完整路径，未覆盖多屏或其他系统版本。独立命令行工具缺少 XCTest，完整 swift test 未运行。Debug、Release 构建、解压严格验签、本地比对、常规验签和重启通过。

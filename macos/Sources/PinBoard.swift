@@ -523,6 +523,7 @@ private final class PinSurface: NSView {
         updateToolbar()
         if !closeButton.isHidden { prepareTextSelection() }
         updatePointer(at: event.locationInWindow, force: true)
+        trackBackgroundHover()
     }
 
     private var bypassToolbar = false
@@ -542,6 +543,29 @@ private final class PinSurface: NSView {
     }
 
     private var appliedCursor: NSCursor?
+    private var backgroundHover: Task<Void, Never>?
+
+    // Inactive panels can receive a window enter/exit without any moves between
+    // the canvas and its controls. Only sample while hovering an inactive pin.
+    private func trackBackgroundHover() {
+        guard glass != nil, !NSApp.isActive, !closeButton.isHidden, backgroundHover == nil else { return }
+        backgroundHover = Task { [weak self] in
+            var last: CGPoint?
+            while !Task.isCancelled, !NSApp.isActive {
+                try? await Task.sleep(for: .milliseconds(33))
+                guard !Task.isCancelled, !NSApp.isActive, let self, let window = self.window,
+                      window.isVisible, !window.ignoresMouseEvents, !self.closeButton.isHidden else { break }
+                let point = window.mouseLocationOutsideOfEventStream
+                guard self.bounds.contains(self.convert(point, from: nil)) else { break }
+                if point != last {
+                    // Reassert once after entry, after the foreground app's own cursor reset.
+                    self.updatePointer(at: point, force: last == nil)
+                    last = point
+                }
+            }
+            if !Task.isCancelled { self?.backgroundHover = nil }
+        }
+    }
 
     private func updatePointer(at location: CGPoint, force: Bool = false) {
         guard glass != nil, let window, !window.ignoresMouseEvents,
@@ -560,7 +584,7 @@ private final class PinSurface: NSView {
         } else {
             cursor = .arrow
         }
-        if force || NSCursor.current !== cursor { cursor.set() }
+        if force || NSCursor.current !== cursor { PinPointer.apply(cursor, in: window) }
         appliedCursor = cursor
     }
 
@@ -575,6 +599,8 @@ private final class PinSurface: NSView {
     private(set) var toolbar: PinEditToolbar?
 
     func hideControls() {
+        backgroundHover?.cancel()
+        backgroundHover = nil
         if let appliedCursor, NSCursor.current === appliedCursor { NSCursor.arrow.set() }
         appliedCursor = nil
         closeButton.isHidden = true

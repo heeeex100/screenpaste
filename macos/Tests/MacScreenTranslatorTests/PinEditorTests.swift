@@ -154,6 +154,67 @@ final class PinEditorTests: XCTestCase {
         XCTAssertEqual(PinTool.crop.constrain(CGPoint(x: 28,y: 9), from: .zero), CGPoint(x: 9,y: 9))
     }
 
+    // Opt-in: moves the system pointer and switches to a separate, running app.
+    // NSCursor.current alone still passed when WindowServer showed an arrow.
+    func testSystemCursorAcrossApplications() async throws {
+        guard let targetID = ProcessInfo.processInfo.environment["CAPIN_CURSOR_TARGET_PID"] else { return }
+        let target = try XCTUnwrap(NSRunningApplication(processIdentifier: try XCTUnwrap(Int32(targetID))))
+        let app = NSApplication.shared
+        let previous = NSWorkspace.shared.frontmostApplication
+        let policy = app.activationPolicy()
+        if policy == .prohibited { _ = app.setActivationPolicy(.accessory) }
+        let desktop = try XCTUnwrap(NSScreen.screens.first).frame
+        let origin = NSEvent.mouseLocation
+        let frame = CGRect(x: desktop.midX - 200, y: desktop.midY - 120, width: 400, height: 240)
+        let board = PinBoard()
+        let pin = try board.pinImage(sample())
+        func move(to point: CGPoint) {
+            XCTAssertEqual(CGWarpMouseCursorPosition(CGPoint(x: point.x, y: desktop.maxY - point.y)), .success)
+        }
+        defer {
+            board.close(pin)
+            move(to: origin)
+            if policy == .prohibited { _ = app.setActivationPolicy(policy) }
+            previous?.activate(options: [])
+        }
+        func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
+        func check(_ expected: NSCursor, _ name: String) throws {
+            let system = try XCTUnwrap(NSCursor.currentSystem)
+            XCTAssertEqual(system.image.size, expected.image.size, name)
+            XCTAssertEqual(system.hotSpot, expected.hotSpot, name)
+            XCTAssertFalse(pin.panel.isKeyWindow, name)
+            XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, target.processIdentifier, name)
+        }
+        board.reveal(pin, at: frame)
+        let canvas = CGPoint(x: frame.midX, y: frame.midY)
+        let outside = CGPoint(x: frame.maxX + 30, y: frame.midY)
+        for tool in [PinTool.pen, .text, .rectangle] {
+            app.activate(ignoringOtherApps: true)
+            try await settle()
+            pin.panel.makeKeyAndOrderFront(nil)
+            board.edit(pin, tool: tool)
+            move(to: canvas)
+            try await settle()
+            let expected = try XCTUnwrap(pin.panel.inlineCanvas).toolCursor
+            move(to: outside)
+            XCTAssertTrue(target.activate(options: [.activateIgnoringOtherApps]))
+            try await settle()
+            let original = try XCTUnwrap(NSCursor.currentSystem)
+            move(to: canvas)
+            try await settle()
+            try check(expected, tool.rawValue)
+            move(to: CGPoint(x: frame.midX, y: frame.minY + 25))
+            try await settle()
+            try check(.arrow, "工具栏")
+            move(to: canvas)
+            try await settle()
+            try check(expected, "返回画布")
+            move(to: outside)
+            try await settle()
+            try check(original, "离开贴图")
+        }
+    }
+
     func testToolCursorAfterPinLosesFocus() throws {
         _ = NSApplication.shared
         let board = PinBoard()
