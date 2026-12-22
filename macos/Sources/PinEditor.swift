@@ -13,9 +13,9 @@ final class PinEditor: ObservableObject {
     ]
     enum Output { case copy, save, pin }
     @Published var document: PinEditDocument
-    @Published var tool: PinTool = .rectangle
-    @Published var color = 0
-    @Published var width: CGFloat = 4
+    @Published var tool: PinTool = .rectangle { didSet { canvas?.invalidateToolCursor() } }
+    @Published var color = 0 { didSet { canvas?.invalidateToolCursor() } }
+    @Published var width: CGFloat = 4 { didSet { canvas?.invalidateToolCursor() } }
     @Published var fontSize: CGFloat = 27
     @Published var caption = ""
     @Published var anchor: CGPoint?

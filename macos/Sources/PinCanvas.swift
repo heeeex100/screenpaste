@@ -6,10 +6,13 @@ final class PinCanvas: NSView {
     private var textField: NSTextField?
     var finish: (() -> Void)?
     var cancel: (() -> Void)?
+    var strokeEnded: ((CGPoint) -> Void)?
     private(set) var draft: PinMark?
     private var manual: CGFloat?
     private var offset = CGPoint.zero
-    private var pan: CGPoint?
+    private var pan: CGPoint? {
+        didSet { if (pan == nil) != (oldValue == nil) { invalidateToolCursor() } }
+    }
     var spaceHeld = false
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -40,7 +43,42 @@ final class PinCanvas: NSView {
     }
     required init?(coder: NSCoder) { nil }
 
-    override func resetCursorRects() { addCursorRect(bounds, cursor: spaceHeld ? .openHand : .crosshair) }
+    private var brush: (color: Int, width: CGFloat, cursor: NSCursor)?
+
+    var toolCursor: NSCursor {
+        if pan != nil { return .closedHand }
+        if spaceHeld { return .openHand }
+        switch model.tool {
+        case .text: return .iBeam
+        case .pen:
+            if let brush, brush.color == model.color, brush.width == model.width { return brush.cursor }
+            // Contrast rings keep the exact centre readable over light and dark pixels.
+            let color = PinEditor.colors[model.color].1
+            let diameter = model.width + 2
+            let image = NSImage(size: CGSize(width: 20, height: 20), flipped: false) { rect in
+                for (size, fill) in [(diameter + 4, NSColor.white), (diameter + 2, NSColor.black), (diameter, color)] {
+                    fill.setFill()
+                    let inset = (rect.width - size) / 2
+                    NSBezierPath(ovalIn: rect.insetBy(dx: inset, dy: inset)).fill()
+                }
+                return true
+            }
+            let cursor = NSCursor(image: image, hotSpot: CGPoint(x: 10, y: 10))
+            brush = (model.color, model.width, cursor)
+            return cursor
+        case .rectangle, .arrow, .crop, .mosaic, .blackout: return .crosshair
+        }
+    }
+
+    func invalidateToolCursor() {
+        if !inline { window?.invalidateCursorRects(for: self) }
+    }
+
+    override func resetCursorRects() {
+        // The pin surface owns the inline cursor, including its overlapping controls.
+        guard !inline else { return }
+        addCursorRect(spaceHeld || pan != nil ? bounds : picture.intersection(bounds), cursor: toolCursor)
+    }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); refresh() }
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
@@ -52,6 +90,7 @@ final class PinCanvas: NSView {
         offset.x = max(-x, min(x, offset.x))
         offset.y = max(-y, min(y, offset.y))
         needsDisplay = true
+        invalidateToolCursor()
         if !inline, model.zoom != (manual ?? fit) {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.model.canvas === self else { return }
@@ -207,6 +246,7 @@ final class PinCanvas: NSView {
         guard let mark = draft else { return }
         draft = nil
         _ = model.edit { try $0.add(mark) }
+        strokeEnded?(event.locationInWindow)
     }
     override func otherMouseDown(with event: NSEvent) { if !inline, event.buttonNumber == 2 { pan = local(event) } }
     override func otherMouseDragged(with event: NSEvent) { if pan != nil { mouseDragged(with: event) } }

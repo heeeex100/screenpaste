@@ -154,6 +154,77 @@ final class PinEditorTests: XCTestCase {
         XCTAssertEqual(PinTool.crop.constrain(CGPoint(x: 28,y: 9), from: .zero), CGPoint(x: 9,y: 9))
     }
 
+    func testToolCursorAfterPinLosesFocus() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        let pin = try board.pinImage(sample())
+        let other = NSWindow(contentRect: CGRect(x: 40, y: 70, width: 100, height: 80),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.close(); board.close(pin) }
+        board.reveal(pin, at: CGRect(x: 200, y: 120, width: 400, height: 240))
+        let host = try XCTUnwrap(pin.panel.contentView)
+        let point = CGPoint(x: 150, y: 135)
+        func move(_ location: CGPoint) throws {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: location,
+                modifierFlags: [], timestamp: 0, windowNumber: pin.panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+            host.mouseMoved(with: event)
+        }
+        let enter = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: point,
+            modifierFlags: [], timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil))
+        host.mouseEntered(with: enter)
+        try move(point)
+        XCTAssertTrue(NSCursor.current === NSCursor.openHand)
+        board.edit(pin, tool: .pen)
+        let canvas = try XCTUnwrap(pin.panel.inlineCanvas)
+        host.layoutSubtreeIfNeeded()
+        let tip = canvas.toolCursor
+        XCTAssertEqual(tip.hotSpot, CGPoint(x: 10, y: 10))
+        canvas.model.color = 2
+        XCTAssertFalse(tip === canvas.toolCursor)
+        let blue = canvas.toolCursor
+        canvas.model.width = 7
+        XCTAssertFalse(blue === canvas.toolCursor)
+        host.mouseExited(with: enter)
+        other.makeKeyAndOrderFront(nil)
+        XCTAssertFalse(pin.panel.isKeyWindow)
+        NSCursor.arrow.set()
+        host.mouseEntered(with: enter)
+        XCTAssertTrue(NSCursor.current === canvas.toolCursor)
+        try move(CGPoint(x: 200, y: 25))
+        XCTAssertTrue(NSCursor.current === NSCursor.arrow)
+        try move(CGPoint(x: 200, y: 68))
+        XCTAssertTrue(NSCursor.current === NSCursor.arrow)
+        try move(point)
+        XCTAssertTrue(NSCursor.current === canvas.toolCursor)
+        XCTAssertFalse(pin.panel.isKeyWindow)
+        for (type, location) in [(NSEvent.EventType.leftMouseDown, point), (.leftMouseUp, CGPoint(x: 200, y: 25))] {
+            pin.panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location,
+                modifierFlags: [], timestamp: 0, windowNumber: pin.panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        XCTAssertTrue(NSCursor.current === NSCursor.arrow)
+        XCTAssertTrue(canvas.model.document.canUndo)
+        for tool in [PinTool.text, .rectangle, .arrow, .blackout, .crop, .mosaic] {
+            board.edit(pin, tool: tool)
+            host.layoutSubtreeIfNeeded()
+            try move(point)
+            XCTAssertTrue(NSCursor.current === (tool == .text ? NSCursor.iBeam : NSCursor.crosshair), tool.rawValue)
+        }
+        host.mouseExited(with: enter)
+        XCTAssertTrue(NSCursor.current === NSCursor.arrow)
+        pin.panel.ignoresMouseEvents = true
+        try move(point)
+        XCTAssertTrue(NSCursor.current === NSCursor.arrow)
+        pin.panel.ignoresMouseEvents = false
+        canvas.cancelOperation(nil)
+        host.mouseEntered(with: enter)
+        try move(point)
+        XCTAssertTrue(NSCursor.current === NSCursor.openHand)
+    }
+
     func testHoverToolbarTargetsToolsAndPreservesEdits() throws {
         _ = NSApplication.shared
         let board = PinBoard()

@@ -39,6 +39,7 @@ final class PinDragTests: XCTestCase {
                 window.sendEvent(event)
             }
             try send(.leftMouseDown, 0, 0)
+            XCTAssertTrue(NSCursor.current === NSCursor.closedHand)
             if let text {
                 XCTAssertTrue(view.hitTest(view.convert(text, to: view.superview)) === view)
                 try send(.leftMouseDragged, text.x - point.x, text.y - point.y)
@@ -46,6 +47,7 @@ final class PinDragTests: XCTestCase {
             try send(.leftMouseDragged, 20, 34)
             try send(.leftMouseDragged, 45, 19)
             try send(.leftMouseUp, 45, 19)
+            XCTAssertTrue(NSCursor.current === NSCursor.openHand)
             XCTAssertEqual(window.frame, before.offsetBy(dx: 45, dy: 19))
         }
         try drag(from: CGPoint(x: 195, y: 55))
@@ -65,6 +67,10 @@ final class PinDragTests: XCTestCase {
         let live = try XCTUnwrap(overlay)
         let textPoint = CGPoint(x: 70, y: 134)
         XCTAssertFalse(view.hitTest(view.convert(textPoint, to: view.superview)) === view)
+        view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: textPoint,
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 0, pressure: 0)))
+        XCTAssertTrue(NSCursor.current === NSCursor.iBeam)
         XCTAssertTrue(live.isSupplementaryInterfaceHidden)
         try drag(from: CGPoint(x: 70, y: 62), crossing: textPoint)
         XCTAssertFalse(view.hitTest(view.convert(textPoint, to: view.superview)) === view)

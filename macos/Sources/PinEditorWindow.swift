@@ -83,7 +83,8 @@ final class PinEditorWindow: NSWindow, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { onClose?() }
     func windowDidResignKey(_ notification: Notification) {
         model.canvas?.spaceHeld = false
-        if model.canvas?.draft != nil { model.canvas?.cancelStroke() }
+        model.canvas?.cancelStroke()
+        model.canvas?.invalidateToolCursor()
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

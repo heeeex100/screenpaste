@@ -427,6 +427,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         if let image = content.image {
             panel.isOpaque = false
             panel.backgroundColor = .clear
+            panel.acceptsMouseMovedEvents = true
             surface.installGlass(image, size: size)
             surface.toolTip = "拖动图片移动 · 拖选文字 · 双击空白处复制 · ⌘E 编辑"
         } else {
@@ -521,6 +522,7 @@ private final class PinSurface: NSView {
         closeButton.isHidden = window?.ignoresMouseEvents != false
         updateToolbar()
         if !closeButton.isHidden { prepareTextSelection() }
+        updatePointer(at: event.locationInWindow, force: true)
     }
 
     private var bypassToolbar = false
@@ -532,6 +534,39 @@ private final class PinSurface: NSView {
             updateToolbar()
         }
         super.mouseMoved(with: event)
+        updatePointer(at: event.locationInWindow)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        updatePointer(at: event.locationInWindow, force: true)
+    }
+
+    private var appliedCursor: NSCursor?
+
+    private func updatePointer(at location: CGPoint, force: Bool = false) {
+        guard glass != nil, let window, !window.ignoresMouseEvents,
+              let hit = hitTest(superview?.convert(location, from: nil) ?? location) else { return }
+        let cursor: NSCursor
+        if dragOrigin != nil {
+            cursor = .closedHand
+        } else if let inline, inline.draft != nil || hit === inline {
+            cursor = inline.toolCursor
+        } else if hit === self {
+            cursor = .openHand
+        } else if let liveText, hit === liveText || hit.isDescendant(of: liveText) {
+            cursor = .iBeam
+        } else if let inline, hit.isDescendant(of: inline) {
+            cursor = .iBeam
+        } else {
+            cursor = .arrow
+        }
+        if force || NSCursor.current !== cursor { cursor.set() }
+        appliedCursor = cursor
+    }
+
+    private func refreshPointer() {
+        guard let window, !closeButton.isHidden, window.isVisible else { return }
+        updatePointer(at: window.mouseLocationOutsideOfEventStream)
     }
 
     override func mouseExited(with event: NSEvent) { hideControls() }
@@ -540,6 +575,8 @@ private final class PinSurface: NSView {
     private(set) var toolbar: PinEditToolbar?
 
     func hideControls() {
+        if let appliedCursor, NSCursor.current === appliedCursor { NSCursor.arrow.set() }
+        appliedCursor = nil
         closeButton.isHidden = true
         toolbar?.isHidden = true
     }
@@ -562,6 +599,10 @@ private final class PinSurface: NSView {
     }
 
     func installGlass(_ image: CGImage, size: CGSize) {
+        // AppKit does not support cursorUpdate with activeAlways. Enter/move handle
+        // inactive panels; the key-window area handles AppKit cursor resets.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .cursorUpdate],
+                                       owner: self, userInfo: nil))
         let overlay = PinGlass(image: NSImage(cgImage: image, size: size), frame: bounds)
         glass = overlay
         sourceImage = image
@@ -576,6 +617,7 @@ private final class PinSurface: NSView {
     func beginInline(_ canvas: PinCanvas) {
         stopInteraction()
         inline = canvas
+        canvas.strokeEnded = { [weak self] location in self?.updatePointer(at: location) }
         toolTip = "回车完成 · Esc 取消 · ⌘Z 撤销 · 按住 Option 移动鼠标隐藏工具栏"
         canvas.frame = bounds
         glass?.isHidden = true
@@ -615,6 +657,7 @@ private final class PinSurface: NSView {
             overlay.trackingImageView = glass.picture
             overlay.analysis = analysis
             self.liveText = overlay
+            self.refreshPointer()
         }
     }
 
@@ -637,6 +680,7 @@ private final class PinSurface: NSView {
         closeButton.frame = NSRect(origin: origin, size: CGSize(width: size, height: size))
         toolbar?.position(in: bounds)
         updateToolbar()
+        refreshPointer()
     }
 
     // Keep the background material out of dragging, double-click and context menu handling.
@@ -678,6 +722,7 @@ private final class PinSurface: NSView {
         if event.clickCount == 2 { copyImage?(); return }
         dragOrigin = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
         updateToolbar()
+        updatePointer(at: event.locationInWindow)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -692,6 +737,7 @@ private final class PinSurface: NSView {
         guard glass != nil else { super.mouseUp(with: event); return }
         dragOrigin = nil
         updateToolbar()
+        updatePointer(at: event.locationInWindow)
     }
 
     override var mouseDownCanMoveWindow: Bool { glass == nil }
