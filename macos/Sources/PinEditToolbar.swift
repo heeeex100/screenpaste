@@ -17,6 +17,13 @@ final class PinEditToolbar: NSView {
     private let palette = NSView()
     private var choices = [NSButton]()
     private var paletteOpen = false
+    var autoExpand = true {
+        didSet {
+            guard oldValue != autoExpand else { return }
+            paletteOpen = autoExpand && editor?.tool.hasStylePalette == true
+            superview?.needsLayout = true
+        }
+    }
 
     private func installPalette() {
         palette.frame.size = CGSize(width: 252, height: 36)
@@ -118,7 +125,7 @@ final class PinEditToolbar: NSView {
     func select(_ model: PinEditor?) {
         editor = model
         let tool = model?.tool
-        paletteOpen = tool?.hasStylePalette == true
+        paletteOpen = autoExpand && tool?.hasStylePalette == true
         refreshChoices()
         for (button, item) in zip(tools, PinTool.allCases) {
             button.contentTintColor = item == tool ? .controlAccentColor : nil

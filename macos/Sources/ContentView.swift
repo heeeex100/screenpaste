@@ -292,15 +292,18 @@ struct SettingsView: View {
     @State private var editedVisionKey = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @ObservedObject var editing = PinEditPreferences.shared
+
     private enum SettingsField { case apiKey, model }
 
     enum Page: String, CaseIterable, Identifiable {
         var id: Self { self }
-        case general = "常规", shortcuts = "快捷键", plugins = "插件", translation = "模型服务"
+        case general = "常规", imageEditing = "图片编辑", shortcuts = "快捷键", plugins = "插件", translation = "模型服务"
 
         var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .imageEditing: "square.and.pencil"
             case .shortcuts: "keyboard"
             case .plugins: "puzzlepiece.extension"
             case .translation: "character.bubble"
@@ -351,9 +354,17 @@ struct SettingsView: View {
                 .padding([.leading, .vertical], 10)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text(page.rawValue).font(.title2.bold())
+                        HStack {
+                            Text(page.rawValue).font(.title2.bold())
+                            if page == .imageEditing {
+                                Spacer()
+                                Button("恢复本页默认值") { editing.reset() }
+                                    .buttonStyle(.borderless)
+                            }
+                        }
                         switch page {
                         case .general: generalSettings
+                        case .imageEditing: PinEditSettings(preferences: editing)
                         case .shortcuts: shortcutSettings
                         case .plugins: PluginSettings { page = .translation }
                         case .translation: translationSettings
@@ -365,7 +376,7 @@ struct SettingsView: View {
             }
             Divider()
             HStack {
-                Text(saveFeedback.isEmpty ? "语言与快捷键修改后立即生效" : saveFeedback)
+                Text(footerText)
                     .font(.caption).foregroundStyle(AppTheme.secondary)
                 Spacer()
                 Button("完成") {
@@ -395,6 +406,15 @@ struct SettingsView: View {
             }
         }
 
+    }
+
+    private var footerText: String {
+        if page == .imageEditing {
+            return editing.toolbar.visibility == .hidden
+                ? "工具栏已隐藏，右键或按 ⌘E 仍可编辑图片。"
+                : "默认样式只用于新贴图，已有贴图保持原样。"
+        }
+        return saveFeedback.isEmpty ? "语言与快捷键修改后立即生效" : saveFeedback
     }
 
     private var translationSettings: some View {

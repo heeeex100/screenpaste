@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import VisionKit
 
@@ -33,9 +34,17 @@ extension PinContent {
 /// 不调用 `TranslationStore`。新建时窗口保持隐藏，`reveal` 之后才显示。
 @MainActor
 final class PinBoard: NSObject, NSMenuDelegate {
+    private let preferences: PinEditPreferences
+
+    init(preferences: PinEditPreferences? = nil) {
+        self.preferences = preferences ?? .shared
+        super.init()
+    }
+
     struct ClosedPin {
         let content: PinContent
         let frame: CGRect
+        let style: PinStyle
         let date = Date()
 
         var bytes: Int {
@@ -47,7 +56,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     private(set) var recent: [ClosedPin] = []
 
     private func remember(_ pin: ScreenPin) {
-        let entry = ClosedPin(content: pin.content, frame: pin.contentFrame)
+        let entry = ClosedPin(content: pin.content, frame: pin.contentFrame, style: pin.style)
         guard entry.bytes <= 160 * 1024 * 1024 else { return }
         recent.insert(entry, at: 0)
         while recent.count > 10 || recent.reduce(0, { $0 + $1.bytes }) > 512 * 1024 * 1024 {
@@ -61,6 +70,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         guard recent.indices.contains(item.tag) else { return }
         let entry = recent.remove(at: item.tag)
         let pin = add(entry.content)
+        pin.style = entry.style
         let screen = NSScreen.screens.max {
             $0.visibleFrame.overlap(entry.frame) < $1.visibleFrame.overlap(entry.frame)
         }
@@ -75,7 +85,10 @@ final class PinBoard: NSObject, NSMenuDelegate {
     }
 
     @objc func restoreClicks() {
-        for pin in pins { pin.panel.ignoresMouseEvents = false }
+        for pin in pins {
+            pin.panel.ignoresMouseEvents = false
+            (pin.panel.contentView as? PinSurface)?.updateToolbar()
+        }
     }
 
     @objc private func enablePassThrough(_ item: NSMenuItem) {
@@ -95,9 +108,14 @@ final class PinBoard: NSObject, NSMenuDelegate {
         }
     }
 
+    private func showPanel(_ pin: ScreenPin) {
+        pin.panel.orderFrontRegardless()
+        (pin.panel.contentView as? PinSurface)?.updateToolbar()
+    }
+
     @objc func showAll() {
         for pin in pins where !pin.panel.isVisible {
-            pin.panel.orderFrontRegardless()
+            showPanel(pin)
             if pin.restoreDetail { pin.detail?.orderFrontRegardless() }
             pin.restoreDetail = false
             if pin.restoreEditor { pin.editor?.orderFrontRegardless() }
@@ -160,7 +178,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     func reveal(_ pin: ScreenPin, at frame: NSRect) {
         guard pins.contains(where: { $0 === pin }) else { return }
         pin.panel.setFrame(frame, display: true)
-        pin.panel.orderFrontRegardless()
+        showPanel(pin)
     }
 
     /// 截下一张图之前先藏起已经显示的贴图，避免把它们拍进去。
@@ -175,7 +193,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
 
     func restoreSuspended(_ suspended: [ScreenPin]) {
         for pin in suspended where pins.contains(where: { $0 === pin }) {
-            pin.panel.orderFrontRegardless()
+            showPanel(pin)
         }
     }
 
@@ -206,8 +224,9 @@ final class PinBoard: NSObject, NSMenuDelegate {
 
     private func add(_ content: PinContent) -> ScreenPin {
         let panel = Self.makePanel(for: content)
-        let pin = ScreenPin(content: content, panel: panel)
+        let pin = ScreenPin(content: content, panel: panel, style: preferences.style)
         let surface = panel.contentView as? PinSurface
+        if content.image != nil { surface?.observeToolbar(preferences) }
         surface?.onClose = { [weak self, weak pin] in
             if let pin { self?.close(pin) }
         }
@@ -329,9 +348,9 @@ final class PinBoard: NSObject, NSMenuDelegate {
                 return true
             }
         }
-        model.color = pin.penColor
-        model.width = pin.penWidth
-        model.fontSize = pin.fontSize
+        model.color = pin.style.color
+        model.width = pin.style.width
+        model.fontSize = pin.style.fontSize
         if let saved = pin.savedDocument { model.document = saved }
         return model
     }
@@ -353,9 +372,9 @@ final class PinBoard: NSObject, NSMenuDelegate {
                                y: old.maxY - (origin.y - prior.y) * scaleY - size.height,
                                width: size.width, height: size.height)
             document.markExported()
-            pin.penColor = canvas.model.color
-            pin.penWidth = canvas.model.width
-            pin.fontSize = canvas.model.fontSize
+            pin.style.color = canvas.model.color
+            pin.style.width = canvas.model.width
+            pin.style.fontSize = canvas.model.fontSize
             pin.savedDocument = document
             pin.content = PinContent(image: image, text: nil)
             pin.inspector.cancel()
@@ -461,16 +480,15 @@ final class ScreenPin: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { inspector.cancel() }
 
     fileprivate(set) var content: PinContent
-    fileprivate var penColor = 0
-    fileprivate var fontSize: CGFloat = 27
-    fileprivate var penWidth: CGFloat = 4
+    fileprivate var style: PinStyle
     fileprivate var savedDocument: PinEditDocument?
     let lifetime: PinLifetime
     private(set) var job: TranslationJob
     let panel: PinPanel
     var contentFrame: CGRect { panel.frame }
 
-    fileprivate init(content: PinContent, panel: PinPanel) {
+    fileprivate init(content: PinContent, panel: PinPanel, style: PinStyle) {
+        self.style = style
         self.content = content
         let lifetime = PinLifetime()
         self.lifetime = lifetime
@@ -609,7 +627,11 @@ private final class PinSurface: NSView {
         updatePointer(at: window.mouseLocationOutsideOfEventStream)
     }
 
-    override func mouseExited(with event: NSEvent) { hideControls() }
+    override func mouseExited(with event: NSEvent) {
+        hideControls()
+        bypassToolbar = false
+        updateToolbar()
+    }
     override func viewDidHide() { super.viewDidHide(); hideControls() }
 
     private(set) var toolbar: PinEditToolbar?
@@ -624,8 +646,27 @@ private final class PinSurface: NSView {
         toolbar?.isHidden = true
     }
 
-    private func updateToolbar() {
-        toolbar?.isHidden = closeButton.isHidden || bypassToolbar || dragOrigin != nil
+    private var toolbarObservation: AnyCancellable?
+    private var visibility = PinToolbarOptions.Visibility.hover
+
+    func observeToolbar(_ preferences: PinEditPreferences) {
+        toolbarObservation = preferences.$toolbar.removeDuplicates().sink { [weak self] options in
+            guard let self else { return }
+            self.visibility = options.visibility
+            self.toolbar?.autoExpand = options.autoExpand
+            self.updateToolbar()
+        }
+    }
+
+    func updateToolbar() {
+        // Keep the Done button reachable if the user hides the bar mid-edit.
+        let hidden: Bool
+        switch visibility {
+        case .hover: hidden = closeButton.isHidden
+        case .always: hidden = false
+        case .hidden: hidden = inline == nil || closeButton.isHidden
+        }
+        toolbar?.isHidden = hidden || bypassToolbar || dragOrigin != nil || window?.ignoresMouseEvents != false
             || bounds.width < 56 || bounds.height < 80
     }
 
@@ -684,6 +725,7 @@ private final class PinSurface: NSView {
         }
         glass?.isHidden = false
         toolbar?.select(nil)
+        updateToolbar()
         window?.makeFirstResponder(nil)
         if !closeButton.isHidden { prepareTextSelection() }
     }

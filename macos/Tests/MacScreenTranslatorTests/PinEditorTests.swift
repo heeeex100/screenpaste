@@ -329,6 +329,114 @@ final class PinEditorTests: XCTestCase {
         XCTAssertTrue(NSCursor.current === NSCursor.openHand)
     }
 
+    func testPinStylePersistenceAndIsolation() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(999, forKey: "pinEdit.color")
+        defaults.set(-5, forKey: "pinEdit.width")
+        defaults.set(40, forKey: "pinEdit.fontSize")
+        defaults.set("unknown", forKey: "pinEdit.visibility")
+        defaults.set(true, forKey: "unrelated")
+        let settings = PinEditPreferences(defaults: defaults)
+        XCTAssertEqual(settings.style, PinStyle())
+        XCTAssertEqual(settings.toolbar, PinToolbarOptions())
+        let board = PinBoard(preferences: settings)
+        defer { for pin in board.pins { board.close(pin) } }
+        let before = try board.pinImage(sample())
+        let chosen = PinStyle(color: 2, width: 7, fontSize: 36)
+        settings.style = chosen
+        settings.toolbar = PinToolbarOptions(visibility: .always, autoExpand: false)
+        let after = try board.pinImage(sample())
+        let restored = PinEditPreferences(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        XCTAssertEqual(restored.style, chosen)
+        XCTAssertEqual(restored.toolbar, settings.toolbar)
+        settings.reset()
+        XCTAssertTrue(defaults.bool(forKey: "unrelated"))
+        XCTAssertEqual(PinEditPreferences(defaults: defaults).toolbar, PinToolbarOptions())
+        XCTAssertEqual(PinEditPreferences(defaults: defaults).style, PinStyle())
+        for (pin, style) in [(before, PinStyle()), (after, chosen)] {
+            board.edit(pin, tool: .pen)
+            let canvas = try XCTUnwrap(pin.panel.inlineCanvas)
+            XCTAssertEqual(canvas.model.color, style.color)
+            XCTAssertEqual(canvas.model.width, style.width)
+            XCTAssertEqual(canvas.model.fontSize, style.fontSize)
+            canvas.cancelOperation(nil)
+            board.edit(pin)
+            let editor = try XCTUnwrap(pin.editor)
+            XCTAssertEqual(editor.model.width, style.width)
+            XCTAssertEqual(editor.model.color, style.color)
+            XCTAssertEqual(editor.model.fontSize, style.fontSize)
+            editor.close()
+        }
+        board.close(after)
+        let item = NSMenuItem()
+        item.tag = 0
+        board.reopen(item)
+        let reopened = try XCTUnwrap(board.pins.last)
+        board.edit(reopened, tool: .pen)
+        XCTAssertEqual(reopened.panel.inlineCanvas?.model.color, chosen.color)
+    }
+
+    func testLivePinToolbarOptions() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = PinEditPreferences(defaults: defaults)
+        let board = PinBoard(preferences: settings)
+        let pin = try board.pinImage(sample())
+        defer { board.close(pin) }
+        board.reveal(pin, at: CGRect(x: 100, y: 120, width: 400, height: 240))
+        let host = try XCTUnwrap(pin.panel.contentView)
+        host.layoutSubtreeIfNeeded()
+        let bar = try XCTUnwrap(host.subviews.compactMap { $0 as? PinEditToolbar }.first)
+        let enter = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil))
+        host.mouseExited(with: enter)
+        settings.toolbar.visibility = .always
+        XCTAssertFalse(bar.isHidden)
+        board.hideAll()
+        XCTAssertTrue(bar.isHidden)
+        board.showAll()
+        XCTAssertFalse(bar.isHidden)
+        let suspended = board.suspendVisiblePins()
+        XCTAssertTrue(bar.isHidden)
+        board.restoreSuspended(suspended)
+        XCTAssertFalse(bar.isHidden)
+        let passThrough = try XCTUnwrap(host.menu?.items.first { $0.title.hasPrefix("鼠标穿透") })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(passThrough.action), to: passThrough.target, from: passThrough))
+        XCTAssertTrue(bar.isHidden)
+        board.restoreClicks()
+        XCTAssertFalse(bar.isHidden)
+        settings.toolbar.autoExpand = false
+        board.edit(pin, tool: .pen)
+        host.layoutSubtreeIfNeeded()
+        let palette = try XCTUnwrap(bar.subviews.first { view in
+            view.subviews.contains { $0.toolTip == "蓝色" }
+        })
+        XCTAssertTrue(palette.isHidden)
+        let stack = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSStackView }.first)
+        let pen = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.toolTip == "画笔" })
+        pen.performClick(nil)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(palette.isHidden)
+        settings.toolbar.visibility = .hidden
+        host.mouseEntered(with: enter)
+        XCTAssertFalse(bar.isHidden)
+        pin.panel.inlineCanvas?.cancelOperation(nil)
+        XCTAssertTrue(bar.isHidden)
+        host.mouseEntered(with: enter)
+        XCTAssertTrue(bar.isHidden)
+        XCTAssertEqual(host.menu?.item(withTitle: "编辑图片…")?.keyEquivalent, "e")
+        settings.reset()
+        XCTAssertFalse(bar.isHidden)
+        host.mouseExited(with: enter)
+        XCTAssertTrue(bar.isHidden)
+    }
+
     func testHoverToolbarTargetsToolsAndPreservesEdits() throws {
         _ = NSApplication.shared
         let board = PinBoard()
