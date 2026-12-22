@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
         pinBoard.previewImage = { [weak self] image in
             self?.translationPanelController.hide()
-            self?.store.previewImage(image)
+            self?.store.previewImage(image, hideOnCancel: true)
             self?.showMainWindow()
         }
         store.pluginsChanged = { [weak self] in
@@ -236,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc fileprivate func translateClipboard() {
-        let task = store.translateClipboard()
+        let task = store.translateClipboard(hideOnCancel: true)
         if task == nil { showMainWindow() }
     }
 
@@ -350,9 +350,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             self.pinBoard.reveal(pin, at: frame)
                         } catch { self.showProblem("无法创建贴图，请重试。") }
                     case .recognizeOnly, .translate:
-                        self.showMainWindow()
                         self.translationPanelController.hide()
-                        self.store.processCapture(result.image, mode: result.kind == .translate ? .translation : .ocr)
+                        if result.kind == .translate {
+                            self.store.previewImage(result.image, hideOnCancel: !self.visibilityController.isReadingInWorkbench)
+                        } else {
+                            self.store.processCapture(result.image, mode: .ocr)
+                        }
+                        self.showMainWindow()
                     }
                 }
                 selectionOverlay = overlay

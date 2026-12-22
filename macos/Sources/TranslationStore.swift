@@ -33,6 +33,26 @@ enum APIProvider: String, CaseIterable, Identifiable {
     case deepSeek = "deepseek"
     case openAI = "openai"
 
+    func verifyKey(_ key: String, session: URLSession = .shared) async throws {
+        let token = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, !token.contains(where: { $0.isWhitespace }) else {
+            throw TranslationError.message("请只粘贴密钥本身，不要包含 Bearer 或空格。")
+        }
+        var request = URLRequest(url: baseURL.appendingPathComponent("models"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        switch status {
+        case 401: throw TranslationError.message("\(title) 拒绝了此密钥（401）。请核对服务商并更换 API Key。")
+        case 200:
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["data"] is [[String: Any]] else {
+                throw TranslationError.message("模型列表格式异常，无法验证密钥。")
+            }
+        default: throw TranslationError.message("无法查询模型列表（HTTP \(status)），暂时无法确认密钥。")
+        }
+    }
+
     var id: String { rawValue }
     var title: String { self == .openAI ? "OpenAI" : "DeepSeek" }
     var defaultModel: String { self == .openAI ? "gpt-4o-mini" : "deepseek-flash" }
@@ -45,6 +65,7 @@ final class TranslationStore: ObservableObject {
     struct Preview: Identifiable {
         let id = UUID()
         let image: CGImage
+        var hideOnCancel = false
     }
     @Published var preview: Preview?
     @Published private(set) var plugins: PluginCatalog
@@ -109,7 +130,7 @@ final class TranslationStore: ObservableObject {
         preview = nil
     }
 
-    func previewImage(_ image: CGImage) {
+    func previewImage(_ image: CGImage, hideOnCancel: Bool = false) {
         refreshPlugins()
         guard plugins.enabled(.image) else {
             status = "请在设置的插件页安装并启用图片翻译。"
@@ -117,7 +138,7 @@ final class TranslationStore: ObservableObject {
         }
         if isTranslating { cancelTranslation() }
         previewError = nil
-        preview = Preview(image: image)
+        preview = Preview(image: image, hideOnCancel: hideOnCancel)
     }
 
     @discardableResult
@@ -160,7 +181,7 @@ final class TranslationStore: ObservableObject {
                 self.finishAbortedUpload()
                 if error is CancellationError { self.cancelled() }
                 else {
-                    self.preview = Preview(image: pending.image)
+                    self.preview = Preview(image: pending.image, hideOnCancel: pending.hideOnCancel)
                     self.previewError = error.localizedDescription
                     self.failedImage = pending.image
                     self.fail(error.localizedDescription)
@@ -451,10 +472,10 @@ final class TranslationStore: ObservableObject {
     }
 
     @discardableResult
-    func translateClipboard(from pasteboard: NSPasteboard = .general) -> Task<Void, Never>? {
+    func translateClipboard(from pasteboard: NSPasteboard = .general, hideOnCancel: Bool = false) -> Task<Void, Never>? {
         switch ClipboardInput.read(from: pasteboard) {
         case .image(let image):
-            previewImage(image)
+            previewImage(image, hideOnCancel: hideOnCancel)
             return nil
         case .text(let text):
             dismissSourceImage()
@@ -480,7 +501,7 @@ final class TranslationStore: ObservableObject {
 
     func retryLastTranslation() {
         guard !isTranslating else { return }
-        if let failedImage { previewImage(failedImage); return }
+        if let failedImage { previewImage(failedImage, hideOnCancel: preview?.hideOnCancel ?? false); return }
         translateInput(source)
     }
 
@@ -614,7 +635,7 @@ final class TranslationStore: ObservableObject {
         ]]
         var request = URLRequest(url: provider.baseURL.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"; request.timeoutInterval = 60
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data
@@ -679,7 +700,7 @@ final class TranslationStore: ObservableObject {
         ]]
         var request = URLRequest(url: provider.baseURL.appendingPathComponent("chat/completions"))
         request.httpMethod = "POST"; request.timeoutInterval = 60
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)

@@ -90,6 +90,7 @@ struct ImageUploadPreview: View {
     @EnvironmentObject var store: TranslationStore
     let pending: TranslationStore.Preview
     let configure: () -> Void
+    var cancel: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -138,7 +139,7 @@ struct ImageUploadPreview: View {
                     if store.uploading { ProgressView().controlSize(.small) }
                     Spacer()
                     Button("取消") {
-                        store.dismissPreview()
+                        if let cancel { cancel() } else { store.dismissPreview() }
                     }.keyboardShortcut(.cancelAction).buttonStyle(.bordered)
                     if !store.uploading {
                         if store.imageServiceProblem != nil {

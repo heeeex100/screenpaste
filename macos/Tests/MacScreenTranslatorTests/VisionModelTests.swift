@@ -3,6 +3,20 @@ import XCTest
 @testable import MacScreenTranslator
 
 final class VisionModelTests: XCTestCase {
+    func testProviderCheckUsesOnlyModelsEndpoint() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ModelsProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        try await APIProvider.deepSeek.verifyKey(" fixture ", session: session)
+        do {
+            try await APIProvider.deepSeek.verifyKey("invalid", session: session)
+            XCTFail("Expected authentication failure")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("401"))
+        }
+    }
+
     func testLargeUploadKeepsDimensionsAndReducesBody() throws {
         let settings = VisionModelSettings(baseURL: "https://vision-test.invalid", model: "test", apiKey: "test")
         let context = try XCTUnwrap(CGContext(data: nil, width: 1198, height: 442, bitsPerComponent: 8,
@@ -114,6 +128,23 @@ private final class VisionResponseProtocol: URLProtocol {
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(#"{"choices":[{"message":{"content":"cloud recognized text"}}]}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+private final class ModelsProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        XCTAssertEqual(request.url?.absoluteString, "https://api.deepseek.com/models")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertNil(request.httpBody)
+        let valid = request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture"
+        let response = HTTPURLResponse(url: request.url!, statusCode: valid ? 200 : 401,
+                                       httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"data":[{"id":"example"}]}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}

@@ -98,7 +98,7 @@ final class PluginTests: XCTestCase {
         let windows = AppVisibilityController()
         windows.showSettings(store: store, page: .translation, setHotkeyEnabled: { _ in })
         board.previewImage = { image in
-            store.previewImage(image)
+            store.previewImage(image, hideOnCancel: true)
             windows.showMainWindow(store: store, capture: {}, recognize: {}, pin: {}, pinClipboard: {},
                                    pinImage: { _ in }, pinText: { _ in }, setHotkeyEnabled: { _ in })
         }
@@ -134,6 +134,14 @@ final class PluginTests: XCTestCase {
         XCTAssertNil(store.sendingPreview)
         XCTAssertNil(store.preview)
         XCTAssertTrue(window.sheets.isEmpty)
+        menu.performActionForItem(at: menu.index(of: entry))
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        XCTAssertTrue(store.preview?.hideOnCancel == true)
+        windows.hideToMenuBar()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(store.preview)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(store.translation, "你好")
     }
 
     func testExistingImageKeyAndCancellation() async throws {
@@ -205,11 +213,13 @@ final class PluginTests: XCTestCase {
         })
         store.source = "Previous"
         store.translation = "之前"
-        store.previewImage(try sample())
+        store.previewImage(try sample(), hideOnCancel: true)
         let original = try XCTUnwrap(store.preview)
         await store.confirmImage(original.id)?.value
         XCTAssertEqual(store.state, .failed)
+        XCTAssertTrue(store.preview?.hideOnCancel == true)
         store.retryLastTranslation()
+        XCTAssertTrue(store.preview?.hideOnCancel == true)
         XCTAssertEqual(calls, 1)
         XCTAssertTrue(store.preview?.image === original.image)
         XCTAssertNil(store.confirmImage(original.id))

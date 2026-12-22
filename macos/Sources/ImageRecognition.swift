@@ -128,8 +128,9 @@ enum ImageRecognition {
     static func parseResponse(_ data: Data, statusCode: Int) throws -> String {
         guard (200..<300).contains(statusCode) else {
             switch statusCode {
-            case 401: throw TranslationError.message("图片识别 API Key 无效，请检查设置。")
+            case 401: throw TranslationError.message("服务拒绝了密钥（HTTP 401）。请打开「模型服务」核对所选服务商和 API Key。")
             case 402, 403: throw TranslationError.message("图片识别账户权限或额度不足。")
+            case 550: throw TranslationError.message("服务或网关拒绝了请求（HTTP 550）。请检查服务地址和代理设置。")
             case 413: throw TranslationError.message("图片超过服务的上传限制，请缩小截图范围后重试。")
             case 429: throw TranslationError.message("图片识别请求过于频繁，请稍后重试。")
             case 400, 404, 422: throw TranslationError.message("图片识别请求被拒绝（HTTP \(statusCode)），请检查接口地址、模型名称及图片输入支持。")

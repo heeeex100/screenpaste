@@ -26,7 +26,10 @@ struct ContentView: View {
     var body: some View {
         Group {
             if let pending = store.preview ?? store.sendingPreview {
-                ImageUploadPreview(pending: pending) { showSettings(.translation) }
+                ImageUploadPreview(pending: pending, configure: { showSettings(.translation) }, cancel: {
+                    if pending.hideOnCancel { visibilityController.hideToMenuBar() }
+                    else { store.dismissPreview() }
+                })
                     .id(pending.id)
             } else {
                 workbench
@@ -282,6 +285,8 @@ struct SettingsView: View {
     @FocusState private var focusedField: SettingsField?
     @AppStorage("capinMainWindowClose") private var closeBehavior = MainWindowClose.hide
     @State private var saveFeedback = ""
+    @State private var keyCheck: Task<Void, Never>?
+    @State private var keyFeedback = ""
     @State private var editedTranslationKey = false
     @State private var editedVisionKey = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -442,19 +447,45 @@ struct SettingsView: View {
                 TextField("模型名称", text: $store.model)
                     .focused($focusedField, equals: .model)
                 HStack {
-                    Text("保存至系统钥匙串")
-                        .font(.caption).foregroundStyle(AppTheme.secondary)
+                    Button(keyCheck == nil ? "验证密钥" : "验证中…") {
+                        let provider = store.provider
+                        let key = store.apiKey
+                        keyFeedback = ""
+                        keyCheck = Task {
+                            let result: String
+                            do {
+                                try await provider.verifyKey(key)
+                                result = "密钥验证通过。未测试图片翻译。"
+                            } catch { result = error.localizedDescription }
+                            guard !Task.isCancelled else { return }
+                            keyFeedback = result
+                            keyCheck = nil
+                        }
+                    }.disabled(keyCheck != nil || store.apiKey.isEmpty)
+                        .help("仅向所选服务商查询模型列表，不发送图片或原文")
                     Spacer()
                     Button("保存密钥") {
                         editedTranslationKey = !store.saveAPIKey()
                         saveFeedback = editedTranslationKey ? "保存失败，请检查上方提示" : "翻译密钥已保存"
                     }.capinButton().disabled(!editedTranslationKey)
                 }
+                if !keyFeedback.isEmpty {
+                    Text(keyFeedback).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .onChange(of: store.apiKey) { clearKeyCheck() }
+            .onChange(of: store.providerRaw) { clearKeyCheck() }
+            .onDisappear { clearKeyCheck() }
             if store.plugins.enabled(.image) {
                 imageServiceSettings
             }
         }
+    }
+
+    private func clearKeyCheck() {
+        keyCheck?.cancel()
+        keyCheck = nil
+        keyFeedback = ""
     }
 
     private var imageServiceSettings: some View {
