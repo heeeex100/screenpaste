@@ -3,6 +3,7 @@ import AppKit
 final class PinCanvas: NSView {
     let model: PinEditor
     let inline: Bool
+    let toolBadge = PinToolBadge()
     private var textField: NSTextField?
     var finish: (() -> Void)?
     var cancel: (() -> Void)?
@@ -39,6 +40,7 @@ final class PinCanvas: NSView {
             layer?.cornerRadius = PinGlass.radius
             layer?.cornerCurve = .continuous
             layer?.masksToBounds = true
+            addSubview(toolBadge)
         }
     }
     required init?(coder: NSCoder) { nil }
@@ -207,6 +209,12 @@ final class PinCanvas: NSView {
         let point = local(event)
         if spaceHeld { pan = point; return }
         guard picture.contains(point) else { return }
+        if inline {
+            toolBadge.isHidden = true
+            NSApp.activate()
+            window?.makeKey()
+            toolCursor.set()
+        }
         if model.tool == .text {
             guard commitCaption() else { return }
             model.anchor = pixel(point)

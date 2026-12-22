@@ -223,7 +223,10 @@ final class PinBoard: NSObject, NSMenuDelegate {
             if let pin { _ = self?.finishInline(pin) }
         }
         surface?.toolbar?.edit = { [weak self, weak pin] tool in
-            if let pin { self?.edit(pin, tool: tool) }
+            if let pin {
+                NSApp.activate()
+                self?.edit(pin, tool: tool)
+            }
         }
         panel.acceptsImageShortcuts = content.image != nil
         panel.copySelection = { [weak self, weak panel] in
@@ -548,22 +551,24 @@ private final class PinSurface: NSView {
     // Inactive panels can receive a window enter/exit without any moves between
     // the canvas and its controls. Only sample while hovering an inactive pin.
     private func trackBackgroundHover() {
-        guard glass != nil, !NSApp.isActive, !closeButton.isHidden, backgroundHover == nil else { return }
+        guard inline != nil, !NSApp.isActive, !closeButton.isHidden, backgroundHover == nil else { return }
         backgroundHover = Task { [weak self] in
             var last: CGPoint?
             while !Task.isCancelled, !NSApp.isActive {
-                try? await Task.sleep(for: .milliseconds(33))
-                guard !Task.isCancelled, !NSApp.isActive, let self, let window = self.window,
+                try? await Task.sleep(for: .milliseconds(16))
+                guard !Task.isCancelled, !NSApp.isActive, let self, self.inline != nil, let window = self.window,
                       window.isVisible, !window.ignoresMouseEvents, !self.closeButton.isHidden else { break }
                 let point = window.mouseLocationOutsideOfEventStream
                 guard self.bounds.contains(self.convert(point, from: nil)) else { break }
                 if point != last {
-                    // Reassert once after entry, after the foreground app's own cursor reset.
-                    self.updatePointer(at: point, force: last == nil)
+                    self.updatePointer(at: point)
                     last = point
                 }
             }
-            if !Task.isCancelled { self?.backgroundHover = nil }
+            if !Task.isCancelled {
+                self?.backgroundHover = nil
+                self?.inline?.toolBadge.isHidden = true
+            }
         }
     }
 
@@ -584,8 +589,19 @@ private final class PinSurface: NSView {
         } else {
             cursor = .arrow
         }
-        if force || NSCursor.current !== cursor { PinPointer.apply(cursor, in: window) }
+        if let inline, !NSApp.isActive, hit === inline, inline.draft == nil {
+            inline.toolBadge.show(inline.model, at: inline.convert(location, from: nil), in: inline.bounds)
+        } else {
+            inline?.toolBadge.isHidden = true
+        }
+        if force || NSCursor.current !== cursor { cursor.set() }
         appliedCursor = cursor
+    }
+
+    @objc private func activationChanged() {
+        guard inline != nil, let window, window.isVisible, !closeButton.isHidden else { return }
+        updatePointer(at: window.mouseLocationOutsideOfEventStream, force: true)
+        trackBackgroundHover()
     }
 
     private func refreshPointer() {
@@ -599,6 +615,7 @@ private final class PinSurface: NSView {
     private(set) var toolbar: PinEditToolbar?
 
     func hideControls() {
+        inline?.toolBadge.isHidden = true
         backgroundHover?.cancel()
         backgroundHover = nil
         if let appliedCursor, NSCursor.current === appliedCursor { NSCursor.arrow.set() }
@@ -625,6 +642,9 @@ private final class PinSurface: NSView {
     }
 
     func installGlass(_ image: CGImage, size: CGSize) {
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(activationChanged), name: name, object: NSApp)
+        }
         // AppKit does not support cursorUpdate with activeAlways. Enter/move handle
         // inactive panels; the key-window area handles AppKit cursor resets.
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect, .cursorUpdate],

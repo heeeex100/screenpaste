@@ -178,10 +178,10 @@ final class PinEditorTests: XCTestCase {
             previous?.activate(options: [])
         }
         func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
-        func check(_ expected: NSCursor, _ name: String) throws {
-            let system = try XCTUnwrap(NSCursor.currentSystem)
-            XCTAssertEqual(system.image.size, expected.image.size, name)
-            XCTAssertEqual(system.hotSpot, expected.hotSpot, name)
+        func checkHover(_ tool: PinTool?, _ name: String) throws {
+            let badge = try XCTUnwrap(pin.panel.inlineCanvas?.toolBadge)
+            XCTAssertEqual(badge.isHidden, tool == nil, name)
+            if let tool { XCTAssertEqual(badge.tool, tool, name) }
             XCTAssertFalse(pin.panel.isKeyWindow, name)
             XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, target.processIdentifier, name)
         }
@@ -195,24 +195,67 @@ final class PinEditorTests: XCTestCase {
             board.edit(pin, tool: tool)
             move(to: canvas)
             try await settle()
-            let expected = try XCTUnwrap(pin.panel.inlineCanvas).toolCursor
+            let view = try XCTUnwrap(pin.panel.inlineCanvas)
+            let expected = view.toolCursor
+            XCTAssertTrue(view.toolBadge.isHidden)
             move(to: outside)
             XCTAssertTrue(target.activate(options: [.activateIgnoringOtherApps]))
             try await settle()
-            let original = try XCTUnwrap(NSCursor.currentSystem)
             move(to: canvas)
             try await settle()
-            try check(expected, tool.rawValue)
+            try checkHover(tool, tool.rawValue)
             move(to: CGPoint(x: frame.midX, y: frame.minY + 25))
             try await settle()
-            try check(.arrow, "工具栏")
-            move(to: canvas)
-            try await settle()
-            try check(expected, "返回画布")
+            try checkHover(nil, "工具栏")
             move(to: outside)
             try await settle()
-            try check(original, "离开贴图")
+            try checkHover(nil, "离开贴图")
+            move(to: canvas)
+            try await settle()
+            try checkHover(tool, "返回画布")
+
+            // Dispatch one click to our own panel. No system-wide click permission needed.
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                pin.panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type,
+                    location: pin.panel.convertPoint(fromScreen: canvas), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: pin.panel.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            try await settle()
+            XCTAssertTrue(view.toolBadge.isHidden)
+            XCTAssertTrue(app.isActive)
+            let system = try XCTUnwrap(NSCursor.currentSystem)
+            XCTAssertEqual(system.image.size, expected.image.size, tool.rawValue)
+            XCTAssertEqual(system.hotSpot, expected.hotSpot, tool.rawValue)
+            if tool == .pen {
+                XCTAssertEqual(view.model.document.annotations.count, 1)
+                XCTAssertEqual(view.model.document.annotations.first?.start, CGPoint(x: 200, y: 120))
+            }
+            if tool == .text { XCTAssertNotNil(view.model.anchor) }
         }
+    }
+
+    func testBadgeAvoidsHotSpotAndDocument() throws {
+        _ = NSApplication.shared
+        let model = PinEditor(try sample()) { _,_ in false }
+        let view = PinCanvas(model, inline: true)
+        view.frame.size = CGSize(width: 130, height: 100)
+        let badge = view.toolBadge
+        for tool in PinTool.allCases {
+            model.tool = tool
+            for point in [CGPoint(x: 1, y: 1), CGPoint(x: 128, y: 99)] {
+                badge.show(model, at: point, in: view.bounds)
+                XCTAssertFalse(badge.isHidden)
+                XCTAssertTrue(view.bounds.contains(badge.frame))
+                XCTAssertFalse(badge.frame.contains(point))
+                XCTAssertNil(badge.hitTest(CGPoint(x: badge.frame.midX, y: badge.frame.midY)))
+                XCTAssertNotNil(badge.image)
+            }
+        }
+        XCTAssertTrue(model.document.annotations.isEmpty)
+        XCTAssertEqual(try pixel(model.document.flatten(), 100, 85).redComponent, 1)
+        badge.show(model, at: .zero, in: CGRect(x: 0, y: 0, width: 12, height: 12))
+        XCTAssertTrue(badge.isHidden)
     }
 
     func testToolCursorAfterPinLosesFocus() throws {
