@@ -353,6 +353,11 @@ final class PinEditorTests: XCTestCase {
         func button(_ name: String) throws -> NSButton {
             try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.toolTip?.hasPrefix(name) == true })
         }
+        let detail = try button("详细编辑")
+        XCTAssertEqual(detail.imagePosition, .imageOnly)
+        XCTAssertEqual(detail.title, "")
+        XCTAssertNotNil(detail.image)
+        XCTAssertEqual(detail.bounds.width, 28)
         let tools = try PinTool.allCases.map { try button($0.rawValue) }
         XCTAssertEqual(tools.count, PinTool.allCases.count)
         for (button, tool) in zip(tools, PinTool.allCases) {

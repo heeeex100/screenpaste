@@ -12,7 +12,6 @@ final class PinEditToolbar: NSView {
     private let doneButton = NSButton()
     private let detailButton = NSButton()
     private var tools = [NSButton]()
-    private lazy var detailWidth = detailButton.widthAnchor.constraint(equalToConstant: 28)
 
     private weak var editor: PinEditor?
     private let palette = NSView()
@@ -156,9 +155,6 @@ final class PinEditToolbar: NSView {
         configure(doneButton, symbol: "checkmark.circle.fill", label: "完成编辑  ↩")
         doneButton.contentTintColor = .controlAccentColor
         configure(detailButton, symbol: "slider.horizontal.3", label: "详细编辑  ⌘E")
-        detailButton.title = "详细编辑"
-        detailButton.font = .systemFont(ofSize: 12, weight: .medium)
-        detailWidth.isActive = true
         for button in [undoButton, detailButton, doneButton] { row.addArrangedSubview(button) }
         installPalette()
         select(nil)
@@ -200,7 +196,7 @@ final class PinEditToolbar: NSView {
         button.setAccessibilityLabel(label)
         button.target = self
         button.action = #selector(choose(_:))
-        if button !== detailButton { button.widthAnchor.constraint(equalToConstant: 28).isActive = true }
+        button.widthAnchor.constraint(equalToConstant: 28).isActive = true
         button.heightAnchor.constraint(equalToConstant: 30).isActive = true
     }
 
@@ -239,12 +235,6 @@ final class PinEditToolbar: NSView {
     }
 
     func position(in area: CGRect) {
-        let showLabel = area.width >= 400
-        let labelWidth: CGFloat = showLabel ? 84 : 28
-        if detailWidth.constant != labelWidth {
-            detailWidth.constant = labelWidth
-            detailButton.imagePosition = showLabel ? .imageLeading : .imageOnly
-        }
         let width = row.fittingSize.width + 12
         let fitsPalette = area.width >= palette.frame.width + 12 && area.height >= 116
         palette.isHidden = !paletteOpen || !fitsPalette
