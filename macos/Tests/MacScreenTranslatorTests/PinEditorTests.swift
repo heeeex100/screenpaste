@@ -329,6 +329,77 @@ final class PinEditorTests: XCTestCase {
         XCTAssertTrue(NSCursor.current === NSCursor.openHand)
     }
 
+    func testPinContextMenuActionsAndDismissal() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        let pasteboard = NSPasteboard.withUniqueName()
+        board.pasteboard = pasteboard
+        defer {
+            for pin in board.pins { board.close(pin) }
+            pasteboard.releaseGlobally()
+        }
+        let image = try board.pinImage(sample())
+        let panel = image.panel
+        let frame = CGRect(x: 120, y: 200, width: 400, height: 240)
+        board.reveal(image, at: frame)
+        func show(_ panel: PinPanel, control: Bool = false) throws -> [NSButton] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: control ? .leftMouseDown : .rightMouseDown,
+                location: CGPoint(x: 54, y: 52), modifierFlags: control ? .control : [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            panel.sendEvent(event)
+            XCTAssertTrue(panel.contextPopover.isShown)
+            let content = try XCTUnwrap(panel.contextPopover.contentViewController?.view)
+            XCTAssertTrue(content.window?.isVisible == true)
+            return content.subviews.compactMap { $0 as? NSButton }
+        }
+        func key(_ code: UInt16) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+        }
+
+        let rows = try show(panel)
+        XCTAssertEqual(rows.map(\.title), panel.contentView?.menu?.items.filter { !$0.isSeparatorItem }.map(\.title))
+        XCTAssertFalse(rows.contains { $0.title == "图片翻译…" })
+        try key(125)
+        try key(36)
+        XCTAssertNotNil(pasteboard.data(forType: .png))
+        XCTAssertFalse(panel.contextPopover.isShown)
+        XCTAssertEqual(panel.frame, frame)
+
+        board.edit(image, tool: .pen)
+        _ = try show(panel, control: true)
+        try key(53)
+        XCTAssertFalse(panel.contextPopover.isShown)
+        XCTAssertNotNil(panel.inlineCanvas)
+        panel.inlineCanvas?.cancelOperation(nil)
+
+        board.imageTranslationEnabled = true
+        var previews = 0
+        board.previewImage = { _ in previews += 1 }
+        let translated = try show(panel)
+        try XCTUnwrap(translated.first { $0.title == "图片翻译…" }).performClick(nil)
+        XCTAssertEqual(previews, 1)
+        XCTAssertFalse(panel.contextPopover.isShown)
+        _ = try show(panel)
+        board.imageTranslationEnabled = false
+        XCTAssertFalse(panel.contextPopover.isShown)
+        _ = try show(panel)
+        board.hideAll()
+        XCTAssertFalse(panel.contextPopover.isShown)
+
+        let text = try board.pinText("文字贴图")
+        board.reveal(text, at: frame)
+        let textRows = try show(text.panel)
+        XCTAssertFalse(textRows.contains { $0.title == "编辑图片…" })
+        try XCTUnwrap(textRows.first { $0.title == "复制文字" }).performClick(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "文字贴图")
+        let close = try XCTUnwrap(show(text.panel).last)
+        close.performClick(nil)
+        XCTAssertFalse(text.panel.contextPopover.isShown)
+        XCTAssertFalse(board.pins.contains { $0 === text })
+    }
+
     func testPinStylePersistenceAndIsolation() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

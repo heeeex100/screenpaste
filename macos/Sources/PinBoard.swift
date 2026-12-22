@@ -260,7 +260,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
         return pin
     }
 
-    private func installMenu(on panel: NSPanel, pin: ScreenPin) {
+    private func installMenu(on panel: PinPanel, pin: ScreenPin) {
+        panel.contextPopover.close()
         let menu = NSMenu()
         func add(_ title: String, _ action: Selector, key: String = "") {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)

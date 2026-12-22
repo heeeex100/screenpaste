@@ -4,7 +4,27 @@ final class PinPanel: NSPanel {
     var acceptsImageShortcuts = false
     weak var inlineCanvas: PinCanvas?
 
+    private(set) lazy var contextPopover = NSPopover()
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+           !ignoresMouseEvents, let view = contentView, let menu = view.menu {
+            let point = view.convert(event.locationInWindow, from: nil)
+            if view.bounds.contains(point) {
+                // 保留正在输入的文字标注自身的系统菜单。
+                if let editor = firstResponder as? NSTextView,
+                   editor.bounds.contains(editor.convert(event.locationInWindow, from: nil)) {
+                    super.sendEvent(event)
+                    return
+                }
+                contextPopover.close()
+                PinContextMenu(menu: menu).show(contextPopover, at: point, in: view)
+                makeKey()
+                return
+            }
+        }
+        if event.type == .keyDown, contextPopover.isShown,
+           let menu = contextPopover.contentViewController as? PinContextMenu, menu.handleKey(event) { return }
         if event.type == .keyDown, event.keyCode == 53, let inlineCanvas {
             inlineCanvas.cancelOperation(nil)
             return
@@ -12,8 +32,13 @@ final class PinPanel: NSPanel {
         super.sendEvent(event)
     }
 
+    override func orderOut(_ sender: Any?) {
+        contextPopover.close()
+        super.orderOut(sender)
+    }
+
     var copySelection: (() -> Bool)?
-    override var canBecomeKey: Bool { acceptsImageShortcuts }
+    override var canBecomeKey: Bool { acceptsImageShortcuts || contextPopover.isShown }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let inlineCanvas {
@@ -31,6 +56,7 @@ final class PinPanel: NSPanel {
            let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty,
            let item = contentView?.menu?.items.first(where: { $0.keyEquivalent == key }),
            let action = item.action {
+            contextPopover.close()
             if !event.isARepeat {
                 if key == "c", copySelection?() == true { return true }
                 NSApp.sendAction(action, to: item.target, from: item)
