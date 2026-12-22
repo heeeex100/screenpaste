@@ -175,7 +175,10 @@ final class PinEditorTests: XCTestCase {
         XCTAssertFalse(bar.isHidden)
         XCTAssertEqual(bar.frame.midX, host.bounds.midX, accuracy: 0.5)
         let stack = try XCTUnwrap(bar.subviews.compactMap { $0 as? NSStackView }.first)
-        let tools = stack.arrangedSubviews.compactMap { $0 as? NSButton }
+        func button(_ name: String) throws -> NSButton {
+            try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.toolTip?.hasPrefix(name) == true })
+        }
+        let tools = try PinTool.allCases.map { try button($0.rawValue) }
         XCTAssertEqual(tools.count, PinTool.allCases.count)
         for (button, tool) in zip(tools, PinTool.allCases) {
             XCTAssertEqual(button.toolTip, tool.rawValue)
@@ -189,20 +192,63 @@ final class PinEditorTests: XCTestCase {
         host.mouseMoved(with: optionMove)
         XCTAssertTrue(bar.isHidden)
         host.mouseEntered(with: event)
-        try XCTUnwrap(tools.first).performClick(nil)
-        let editor = try XCTUnwrap(pin.editor)
-        XCTAssertEqual(editor.model.tool, .crop)
-        try XCTUnwrap(tools.first { $0.toolTip == "文字" }).performClick(nil)
-        XCTAssertTrue(pin.editor === editor)
-        XCTAssertEqual(editor.model.tool, .text)
-        editor.model.caption = "未定位文字"
-        try XCTUnwrap(tools.last).performClick(nil)
-        XCTAssertEqual(editor.model.tool, .text)
-        XCTAssertEqual(editor.model.caption, "未定位文字")
-        editor.model.cancelText()
-        try XCTUnwrap(tools.last).performClick(nil)
-        XCTAssertEqual(editor.model.tool, .blackout)
+        try button("画笔").performClick(nil)
+        XCTAssertNil(pin.editor)
+        let canvas = try XCTUnwrap(pin.panel.inlineCanvas)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(canvas.frame, host.bounds)
+        XCTAssertEqual(canvas.picture, host.bounds)
+        XCTAssertEqual(canvas.model.tool, .pen)
+        func send(_ type: NSEvent.EventType, _ x: Int, _ y: Int) throws {
+            let pt = canvas.convert(CGPoint(x: x, y: y), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: pt, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: pin.panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            pin.panel.sendEvent(event)
+        }
+        try send(.leftMouseDown, 45, 80)
+        try send(.leftMouseDragged, 170, 80)
+        try send(.leftMouseUp, 210, 80)
+        XCTAssertEqual(canvas.model.document.annotations.first?.start, CGPoint(x: 45, y: 80))
+        XCTAssertLessThan(try pixel(canvas.model.document.flatten(), 140, 80).greenComponent, 0.4)
+        if let path = ProcessInfo.processInfo.environment["CAPIN_PIN_WINDOW_DIR"] {
+            host.mouseEntered(with: event)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
+            let capture = Process()
+            capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            capture.arguments = ["-x", "-o", "-l", String(pin.panel.windowNumber), path + "/inline.png"]
+            try capture.run()
+            capture.waitUntilExit()
+            XCTAssertEqual(capture.terminationStatus, 0)
+        }
+        try button("撤销").performClick(nil)
+        XCTAssertFalse(canvas.model.document.canUndo)
+        canvas.model.history(redo: true)
+        try button("文字").performClick(nil)
+        try send(.leftMouseDown, 40, 120)
+        try send(.leftMouseUp, 40, 120)
+        let field = try XCTUnwrap(canvas.subviews.compactMap { $0 as? NSTextField }.first)
+        try XCTUnwrap(field.currentEditor()).string = "贴图文字"
+        try button("遮挡").performClick(nil)
+        XCTAssertEqual(canvas.model.document.annotations.last?.caption, "贴图文字")
+        XCTAssertNil(pin.editor)
+        try send(.leftMouseDown, 245, 25)
+        try send(.leftMouseDragged, 300, 90)
+        try send(.leftMouseUp, 300, 90)
+        XCTAssertEqual(try pixel(canvas.model.document.flatten(), 268, 56).redComponent, 0)
+        try button("完成").performClick(nil)
+        XCTAssertNil(pin.panel.inlineCanvas)
+        XCTAssertNil(pin.editor)
+        XCTAssertEqual(try pixel(XCTUnwrap(pin.content.image), 268, 56).redComponent, 0)
         XCTAssertEqual(pin.contentFrame, frame)
+        try button("矩形").performClick(nil)
+        try button("详细编辑").performClick(nil)
+        XCTAssertNil(pin.panel.inlineCanvas)
+        let editor = try XCTUnwrap(pin.editor)
+        XCTAssertTrue(editor.model.document.canUndo)
+        editor.model.history(redo: false)
+        XCTAssertEqual(try pixel(editor.model.document.flatten(), 268, 56).redComponent, 1)
+        editor.close()
         board.hideAll()
         XCTAssertTrue(bar.isHidden)
         board.showAll()
@@ -220,6 +266,55 @@ final class PinEditorTests: XCTestCase {
         let text = try board.pinText("文字")
         let textView = try XCTUnwrap(text.panel.contentView)
         XCTAssertFalse(textView.subviews.contains { $0 is PinEditToolbar })
+    }
+
+    func testInlineCropCancelClipboardAndHistory() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        let paste = NSPasteboard.withUniqueName()
+        board.pasteboard = paste
+        defer {
+            for pin in board.pins { board.close(pin) }
+            paste.releaseGlobally()
+        }
+        let pin = try board.pinImage(sample(800, 480))
+        let screen = try XCTUnwrap(NSScreen.main).visibleFrame
+        let frame = CGRect(x: screen.minX + 50, y: screen.minY + 100, width: 400, height: 240)
+        board.reveal(pin, at: frame)
+        board.edit(pin, tool: .pen)
+        let initial = try XCTUnwrap(pin.panel.inlineCanvas)
+        XCTAssertEqual(initial.pixel(CGPoint(x: 20, y: 25)), CGPoint(x: 40, y: 50))
+        XCTAssertTrue(initial.model.edit { try $0.add(mark(.pen, 10, 70, 350, 70)) })
+        initial.cancelOperation(nil)
+        XCTAssertNil(pin.panel.inlineCanvas)
+        XCTAssertEqual(try pixel(XCTUnwrap(pin.content.image), 80, 70).greenComponent, 1)
+        board.edit(pin, tool: .crop)
+        let canvas = try XCTUnwrap(pin.panel.inlineCanvas)
+        XCTAssertTrue(canvas.model.edit { try $0.add(mark(.crop, 40, 50, 680, 410)) })
+        XCTAssertTrue(canvas.model.edit { try $0.add(mark(.blackout, 20, 20, 180, 90)) })
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil, characters: "c",
+            charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
+        XCTAssertTrue(pin.panel.performKeyEquivalent(with: event))
+        XCTAssertNil(pin.panel.inlineCanvas)
+        let png = try XCTUnwrap(paste.data(forType: .png))
+        let image = try XCTUnwrap(NSBitmapImageRep(data: png)?.cgImage)
+        XCTAssertEqual(image.width, 640)
+        XCTAssertEqual(image.height, 360)
+        XCTAssertEqual(try pixel(image, 30, 30).redComponent, 0)
+        XCTAssertEqual(pin.contentFrame, CGRect(x: frame.minX + 20, y: frame.maxY - 205, width: 320, height: 180))
+        board.edit(pin, tool: .pen)
+        let undo = try XCTUnwrap(pin.panel.inlineCanvas)
+        undo.model.history(redo: false)
+        undo.model.history(redo: false)
+        undo.finish?()
+        XCTAssertEqual(pin.contentFrame, frame)
+        XCTAssertEqual(pin.content.image?.width, 800)
+        board.edit(pin, tool: .blackout)
+        let last = try XCTUnwrap(pin.panel.inlineCanvas)
+        XCTAssertTrue(last.model.edit { try $0.add(mark(.blackout, 90, 60, 190, 100)) })
+        board.close(pin)
+        XCTAssertEqual(try pixel(XCTUnwrap(board.recent.first?.content.image), 100, 80).redComponent, 0)
     }
 
     func testEditorReuseCopyDuplicateAndClose() throws {
@@ -250,6 +345,15 @@ final class PinEditorTests: XCTestCase {
         XCTAssertTrue(pin.editor === editor)
         let model = editor.model
         XCTAssertTrue(model.edit { try $0.add(mark(.crop, 2, 2, 32, 22)) })
+        board.edit(pin, tool: .pen)
+        let inline = try XCTUnwrap(pin.panel.inlineCanvas)
+        XCTAssertNil(pin.editor)
+        XCTAssertTrue(inline.model.edit { try $0.add(mark(.pen, 2, 3, 15, 10)) })
+        inline.cancelOperation(nil)
+        XCTAssertTrue(pin.editor === editor)
+        XCTAssertTrue(model.document.dirty)
+        XCTAssertEqual(model.document.base.width, 30)
+        XCTAssertTrue(model.document.annotations.isEmpty)
         editor.confirmDiscard = { false }
         host.mouseEntered(with: event)
         close.performClick(nil)

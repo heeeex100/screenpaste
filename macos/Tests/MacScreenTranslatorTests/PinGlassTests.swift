@@ -158,7 +158,7 @@ final class PinGlassTests: XCTestCase {
             }
             #endif
             XCTAssertTrue(surface.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY)) === button)
-            XCTAssertTrue(surface.hitTest(CGPoint(x: 50, y: 35)) === surface)
+            XCTAssertTrue(surface.hitTest(CGPoint(x: 20, y: 35)) === surface)
             if let path = ProcessInfo.processInfo.environment["CAPIN_PIN_WINDOW_DIR"] {
                 for hovering in [false,true] {
                     if hovering { surface.mouseEntered(with: event) } else { surface.mouseExited(with: event) }

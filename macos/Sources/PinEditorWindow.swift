@@ -2,10 +2,31 @@ import SwiftUI
 
 final class PinPanel: NSPanel {
     var acceptsImageShortcuts = false
+    weak var inlineCanvas: PinCanvas?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53, let inlineCanvas {
+            inlineCanvas.cancelOperation(nil)
+            return
+        }
+        super.sendEvent(event)
+    }
+
     var copySelection: (() -> Bool)?
     override var canBecomeKey: Bool { acceptsImageShortcuts }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let inlineCanvas {
+            let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            if firstResponder is NSTextView && ["z", "y", "c", "x", "v", "a"].contains(key ?? "") {
+                return super.performKeyEquivalent(with: event)
+            }
+            if (flags == .command && (key == "z" || key == "y")) || (flags == [.command, .shift] && key == "z") {
+                inlineCanvas.model.history(redo: key == "y" || flags.contains(.shift))
+                return true
+            }
+        }
         if acceptsImageShortcuts, event.modifierFlags.intersection([.control,.option,.command,.shift]) == .command,
            let key = event.charactersIgnoringModifiers?.lowercased(), !key.isEmpty,
            let item = contentView?.menu?.items.first(where: { $0.keyEquivalent == key }),

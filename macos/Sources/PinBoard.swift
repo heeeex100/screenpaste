@@ -138,7 +138,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     }
 
     @objc private func previewPinned(_ item: NSMenuItem) {
-        guard imageTranslationEnabled, let pin = item.representedObject as? ScreenPin,
+        guard imageTranslationEnabled, let pin = item.representedObject as? ScreenPin, finishInline(pin),
               let image = pin.content.image else { return }
         previewImage?(image)
     }
@@ -186,6 +186,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
             guard editor.windowShouldClose(editor) else { return }
             editor.close()
         }
+        guard finishInline(pin) else { return }
         remember(pin)
         pins.remove(at: index)
         pin.inspector.cancel()
@@ -204,12 +205,24 @@ final class PinBoard: NSObject, NSMenuDelegate {
     }
 
     private func add(_ content: PinContent) -> ScreenPin {
-        let panel = Self.makePanel(for: content, pasteboard: pasteboard)
+        let panel = Self.makePanel(for: content)
         let pin = ScreenPin(content: content, panel: panel)
-        (panel.contentView as? PinSurface)?.onClose = { [weak self, weak pin] in
+        let surface = panel.contentView as? PinSurface
+        surface?.onClose = { [weak self, weak pin] in
             if let pin { self?.close(pin) }
         }
-        (panel.contentView as? PinSurface)?.toolbar?.edit = { [weak self, weak pin] tool in
+        surface?.copyImage = { [weak self, weak pin] in
+            guard let self, let pin else { return }
+            if !pin.content.copy(to: self.pasteboard) { NSSound.beep() }
+        }
+        surface?.toolbar?.undo = { [weak panel] in
+            guard let canvas = panel?.inlineCanvas, canvas.commitCaption() else { return }
+            canvas.model.history(redo: false)
+        }
+        surface?.toolbar?.done = { [weak self, weak pin] in
+            if let pin { _ = self?.finishInline(pin) }
+        }
+        surface?.toolbar?.edit = { [weak self, weak pin] tool in
             if let pin { self?.edit(pin, tool: tool) }
         }
         panel.acceptsImageShortcuts = content.image != nil
@@ -252,12 +265,52 @@ final class PinBoard: NSObject, NSMenuDelegate {
     }
 
     func edit(_ pin: ScreenPin, tool: PinTool? = nil) {
-        guard pins.contains(where: { $0 === pin }), let image = pin.content.image else { return }
-        if let editor = pin.editor {
-            editor.showEditor()
-            if let tool { editor.model.select(tool) }
+        guard pins.contains(where: { $0 === pin }), let image = pin.content.image,
+              let surface = pin.panel.contentView as? PinSurface else { return }
+        if let tool {
+            if let canvas = pin.panel.inlineCanvas {
+                guard canvas.commitCaption() else { return }
+                canvas.model.select(tool)
+                surface.toolbar?.select(canvas.model.tool)
+                pin.panel.makeFirstResponder(canvas)
+                return
+            }
+            let model = makeEditor(pin, image: image)
+            // Keep the detailed session intact until the inline edits are applied.
+            let previousEditor = pin.editor
+            if let editor = previousEditor {
+                let previous = editor.model
+                guard previous.canvas?.draft == nil, previous.commitText() else { return }
+                model.document = previous.document
+                model.color = previous.color
+                model.width = previous.width
+                editor.close()
+            }
+            model.tool = tool
+            let canvas = PinCanvas(model, inline: true)
+            canvas.finish = surface.toolbar?.done
+            canvas.cancel = { [weak surface, weak pin] in
+                surface?.endInline()
+                if let previousEditor, let pin {
+                    pin.editor = previousEditor
+                    previousEditor.showEditor()
+                }
+            }
+            pin.panel.inlineCanvas = canvas
+            surface.beginInline(canvas)
+            pin.panel.makeKey()
+            pin.panel.makeFirstResponder(canvas)
             return
         }
+        if let editor = pin.editor { editor.showEditor(); return }
+        guard finishInline(pin), let current = pin.content.image else { return }
+        let editor = PinEditorWindow(model: makeEditor(pin, image: current))
+        editor.onClose = { [weak pin] in pin?.editor = nil }
+        pin.editor = editor
+        editor.showEditor()
+    }
+
+    private func makeEditor(_ pin: ScreenPin, image: CGImage) -> PinEditor {
         let model = PinEditor(image) { [weak self, weak pin] output, result in
             guard let self, let pin, !pin.lifetime.isCancellationRequested else { return false }
             switch output {
@@ -272,26 +325,55 @@ final class PinBoard: NSObject, NSMenuDelegate {
                 return true
             }
         }
-        if let tool { model.tool = tool }
-        let editor = PinEditorWindow(model: model)
-        editor.onClose = { [weak pin] in pin?.editor = nil }
-        pin.editor = editor
-        editor.showEditor()
+        if let saved = pin.savedDocument { model.document = saved }
+        return model
+    }
+
+    // Publish one snapshot to all pin actions, including OCR, upload, history and copy.
+    private func finishInline(_ pin: ScreenPin) -> Bool {
+        guard let canvas = pin.panel.inlineCanvas else { return true }
+        guard canvas.draft == nil, canvas.commitCaption(), let previous = pin.content.image,
+              let surface = pin.panel.contentView as? PinSurface else { return false }
+        var document = canvas.model.document
+        do {
+            let image = try document.flatten()
+            let old = pin.contentFrame
+            let scaleX = old.width / CGFloat(previous.width), scaleY = old.height / CGFloat(previous.height)
+            let prior = pin.savedDocument?.cropOrigin ?? .zero
+            let origin = document.cropOrigin
+            let size = CGSize(width: CGFloat(image.width) * scaleX, height: CGFloat(image.height) * scaleY)
+            let frame = CGRect(x: old.minX + (origin.x - prior.x) * scaleX,
+                               y: old.maxY - (origin.y - prior.y) * scaleY - size.height,
+                               width: size.width, height: size.height)
+            document.markExported()
+            pin.savedDocument = document
+            pin.content = PinContent(image: image, text: nil)
+            pin.inspector.cancel()
+            pin.inspector.source = ""
+            pin.detail?.close()
+            surface.endInline(image: image)
+            if old != frame { pin.panel.setFrame(frame, display: true) }
+            return true
+        } catch {
+            NSSound.beep()
+            return false
+        }
     }
 
     @objc private func savePinned(_ sender: NSMenuItem) {
-        guard let pin = sender.representedObject as? ScreenPin, let image = pin.content.image else { return }
+        guard let pin = sender.representedObject as? ScreenPin, finishInline(pin), let image = pin.content.image else { return }
         NSApp.activate(ignoringOtherApps: true)
         ImageExport.save(image)
     }
 
     @objc private func copyPinned(_ sender: NSMenuItem) {
         guard let pin = sender.representedObject as? ScreenPin else { return }
+        guard finishInline(pin) else { return }
         if !pin.content.copy(to: pasteboard) { NSSound.beep() }
     }
 
     @objc private func inspectPinned(_ sender: NSMenuItem) {
-        guard let pin = sender.representedObject as? ScreenPin, let services else { return }
+        guard let pin = sender.representedObject as? ScreenPin, finishInline(pin), let services else { return }
         let model = pin.inspector
         if pin.detail == nil {
             let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 430, height: 450),
@@ -317,7 +399,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         }
     }
 
-    private static func makePanel(for content: PinContent, pasteboard: NSPasteboard) -> PinPanel {
+    private static func makePanel(for content: PinContent) -> PinPanel {
         let size = panelSize(for: content)
         let panel = PinPanel(
             contentRect: NSRect(origin: .zero, size: size),
@@ -340,9 +422,6 @@ final class PinBoard: NSObject, NSMenuDelegate {
             panel.backgroundColor = .clear
             surface.installGlass(image, size: size)
             surface.toolTip = "拖动图片移动 · 拖选文字 · 双击空白处复制 · ⌘E 编辑"
-            surface.copyImage = {
-                if !content.copy(to: pasteboard) { NSSound.beep() }
-            }
         } else {
             surface.text = content.text
         }
@@ -370,13 +449,14 @@ final class ScreenPin: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { inspector.cancel() }
 
-    let content: PinContent
+    fileprivate(set) var content: PinContent
+    fileprivate var savedDocument: PinEditDocument?
     let lifetime: PinLifetime
     private(set) var job: TranslationJob
-    let panel: NSPanel
+    let panel: PinPanel
     var contentFrame: CGRect { panel.frame }
 
-    fileprivate init(content: PinContent, panel: NSPanel) {
+    fileprivate init(content: PinContent, panel: PinPanel) {
         self.content = content
         let lifetime = PinLifetime()
         self.lifetime = lifetime
@@ -481,7 +561,37 @@ private final class PinSurface: NSView {
         addSubview(bar)
     }
 
+    private var inline: PinCanvas?
+
+    func beginInline(_ canvas: PinCanvas) {
+        stopInteraction()
+        inline = canvas
+        toolTip = "回车完成 · Esc 取消 · ⌘Z 撤销 · 按住 Option 移动鼠标隐藏工具栏"
+        canvas.frame = bounds
+        glass?.isHidden = true
+        addSubview(canvas, positioned: .below, relativeTo: toolbar)
+        toolbar?.select(canvas.model.tool)
+        closeButton.isHidden = false
+        updateToolbar()
+    }
+
+    func endInline(image: CGImage? = nil) {
+        (window as? PinPanel)?.inlineCanvas = nil
+        inline?.removeFromSuperview()
+        inline = nil
+        toolTip = "拖动图片移动 · 拖选文字 · 双击空白处复制 · ⌘E 详细编辑"
+        if let image {
+            sourceImage = image
+            glass?.picture.image = NSImage(cgImage: image, size: bounds.size)
+        }
+        glass?.isHidden = false
+        toolbar?.select(nil)
+        window?.makeFirstResponder(nil)
+        if !closeButton.isHidden { prepareTextSelection() }
+    }
+
     private func prepareTextSelection() {
+        guard inline == nil else { return }
         guard analysisTask == nil, liveText == nil, let sourceImage, ImageAnalyzer.isSupported else { return }
         analysisTask = Task { [weak self] in
             guard let analysis = try? await ImageAnalyzer().analyze(sourceImage, orientation: .up,
@@ -524,6 +634,7 @@ private final class PinSurface: NSView {
         guard let hit = super.hitTest(point) else { return nil }
         if hit === closeButton || hit.isDescendant(of: closeButton) { return closeButton }
         if let toolbar, hit === toolbar || hit.isDescendant(of: toolbar) { return hit }
+        if let inline { return hit.isDescendant(of: inline) ? hit : inline }
         if dragOrigin == nil, let liveText, NSApp.currentEvent?.type != .rightMouseDown,
            NSApp.currentEvent?.modifierFlags.contains(.control) != true {
             // VisionKit tests against the top-left of the image. AppKit hitTest receives

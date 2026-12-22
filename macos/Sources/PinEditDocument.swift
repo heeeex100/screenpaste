@@ -165,6 +165,11 @@ struct PinEditDocument {
     private var marks: [PinMark] = []
     private var future: [PinMark] = []
     private var exported: UUID?
+    var cropOrigin: CGPoint {
+        marks.filter { $0.tool == .crop }.reduce(.zero) { offset, crop in
+            CGPoint(x: offset.x + max(0, crop.rect.minX), y: offset.y + max(0, crop.rect.minY))
+        }
+    }
     var canUndo: Bool { !marks.isEmpty }
     var canRedo: Bool { !future.isEmpty }
     var dirty: Bool { canUndo && marks.last?.id != exported }

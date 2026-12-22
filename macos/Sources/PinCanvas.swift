@@ -2,6 +2,10 @@ import AppKit
 
 final class PinCanvas: NSView {
     let model: PinEditor
+    let inline: Bool
+    private var textField: NSTextField?
+    var finish: (() -> Void)?
+    var cancel: (() -> Void)?
     private(set) var draft: PinMark?
     private var manual: CGFloat?
     private var offset = CGPoint.zero
@@ -12,7 +16,8 @@ final class PinCanvas: NSView {
     private var scale: CGFloat { window?.backingScaleFactor ?? 1 }
     private var pixels: CGSize { CGSize(width: model.document.base.width, height: model.document.base.height) }
     private var fit: CGFloat {
-        min(2, max(1, bounds.width-28)*scale/pixels.width, max(1, bounds.height-28)*scale/pixels.height)
+        if inline { return min(bounds.width * scale / pixels.width, bounds.height * scale / pixels.height) }
+        return min(2, max(1, bounds.width-28)*scale/pixels.width, max(1, bounds.height-28)*scale/pixels.height)
     }
     private var factor: CGFloat { (manual ?? fit) / scale }
     var picture: CGRect {
@@ -20,10 +25,18 @@ final class PinCanvas: NSView {
         return CGRect(x: (bounds.width-w)/2 + offset.x, y: (bounds.height-h)/2 + offset.y, width: w, height: h)
     }
 
-    init(_ model: PinEditor) {
+    init(_ model: PinEditor, inline: Bool = false) {
+        self.inline = inline
         self.model = model
         super.init(frame: .zero)
         model.canvas = self
+        if inline {
+            autoresizingMask = [.width, .height]
+            wantsLayer = true
+            layer?.cornerRadius = PinGlass.radius
+            layer?.cornerCurve = .continuous
+            layer?.masksToBounds = true
+        }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -39,9 +52,9 @@ final class PinCanvas: NSView {
         offset.x = max(-x, min(x, offset.x))
         offset.y = max(-y, min(y, offset.y))
         needsDisplay = true
-        if model.zoom != (manual ?? fit) {
+        if !inline, model.zoom != (manual ?? fit) {
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.model.canvas === self else { return }
                 let next = self.manual ?? self.fit
                 if self.model.zoom != next { self.model.zoom = next }
             }
@@ -49,7 +62,7 @@ final class PinCanvas: NSView {
     }
 
     func setZoom(_ value: CGFloat?, around point: CGPoint? = nil) {
-        guard draft == nil else { return }
+        guard !inline, draft == nil else { return }
         let center = point ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let old = picture
         manual = value.map { min(8, max(min(fit, 1), $0)) }
@@ -66,7 +79,7 @@ final class PinCanvas: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard draft == nil else { return }
+        guard !inline, draft == nil else { return }
         if !event.modifierFlags.intersection([.command, .control]).isEmpty {
             zoomBy(event.scrollingDeltaY > 0 ? 1.12 : 1/1.12, around: local(event))
         } else {
@@ -83,14 +96,68 @@ final class PinCanvas: NSView {
                 y: max(0, min(pixels.height, ((point.y-picture.minY)/factor).rounded())))
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { inline }
+
+    // Keep AppKit's field editor for input methods and text selection.
+    private func beginCaption(at point: CGPoint) {
+        let field = NSTextField()
+        field.placeholderString = "输入文字，回车确认"
+        field.font = .systemFont(ofSize: max(12, (11 + model.width * 4) * factor))
+        field.textColor = PinEditor.colors[model.color].1
+        field.isBordered = false
+        field.focusRingType = .none
+        field.drawsBackground = true
+        field.target = self
+        field.action = #selector(acceptCaption)
+        (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        let width = min(bounds.width, max(150, bounds.width - point.x))
+        let height = min(bounds.height, field.fittingSize.height + 4)
+        field.frame = CGRect(x: min(point.x, bounds.width - width), y: min(point.y, bounds.height - height),
+                             width: width, height: height)
+        textField = field
+        addSubview(field)
+        window?.makeFirstResponder(field)
+    }
+
+    @objc private func acceptCaption() { _ = commitCaption() }
+
+    @discardableResult
+    func commitCaption() -> Bool {
+        guard let field = textField else { return true }
+        model.caption = String((field.currentEditor()?.string ?? field.stringValue).prefix(256))
+        guard model.commitText() else { return false }
+        field.removeFromSuperview()
+        textField = nil
+        needsDisplay = true
+        return true
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard inline else { super.cancelOperation(sender); return }
+        if draft != nil { cancelStroke() }
+        else if let field = textField {
+            textField = nil
+            field.removeFromSuperview()
+            model.cancelText()
+            needsDisplay = true
+        } else { cancel?() }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if inline && event.keyCode == 36 { finish?(); return }
+        super.keyDown(with: event)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard draft == nil else { return }
         let point = local(event)
         if spaceHeld { pan = point; return }
         guard picture.contains(point) else { return }
         if model.tool == .text {
+            guard commitCaption() else { return }
             model.anchor = pixel(point)
             model.status = "回车确认 · Esc 取消"
+            if inline { beginCaption(at: point) }
         } else {
             window?.makeFirstResponder(self)
             draft = model.mark(at: pixel(point))
@@ -126,7 +193,7 @@ final class PinCanvas: NSView {
         draft = nil
         _ = model.edit { try $0.add(mark) }
     }
-    override func otherMouseDown(with event: NSEvent) { if event.buttonNumber == 2 { pan = local(event) } }
+    override func otherMouseDown(with event: NSEvent) { if !inline, event.buttonNumber == 2 { pan = local(event) } }
     override func otherMouseDragged(with event: NSEvent) { if pan != nil { mouseDragged(with: event) } }
     override func otherMouseUp(with event: NSEvent) { pan = nil }
 
@@ -140,6 +207,10 @@ final class PinCanvas: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         let box = picture
+        if inline {
+            NSColor.windowBackgroundColor.setFill()
+            bounds.fill()
+        }
         c.saveGState()
         c.setShadow(offset: .zero, blur: 8, color: CGColor(gray: 0, alpha: 0.18))
         c.setFillColor(CGColor(gray: 1, alpha: 1))
@@ -166,7 +237,7 @@ final class PinCanvas: NSView {
                 c.setStrokeColor(NSColor.systemCyan.cgColor)
                 c.stroke(mark.rect, width: 1.5/factor)
             } else { mark.draw(in: c) }
-        } else if let anchor = model.anchor {
+        } else if !inline, let anchor = model.anchor {
             let mark = model.mark(at: anchor)
             if model.hasText { mark.draw(in: c) }
             else {

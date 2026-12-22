@@ -6,6 +6,23 @@ final class PinEditToolbar: NSView {
     private let row = NSStackView()
     private let compact = NSButton()
     var edit: ((PinTool?) -> Void)?
+    var undo: (() -> Void)?
+    var done: (() -> Void)?
+    private let undoButton = NSButton()
+    private let doneButton = NSButton()
+    private let detailButton = NSButton()
+    private var tools = [NSButton]()
+    private lazy var detailWidth = detailButton.widthAnchor.constraint(equalToConstant: 28)
+
+    func select(_ tool: PinTool?) {
+        for (button, item) in zip(tools, PinTool.allCases) {
+            button.contentTintColor = item == tool ? .controlAccentColor : nil
+            button.showsBorderOnlyWhileMouseInside = item != tool
+        }
+        undoButton.isHidden = tool == nil
+        doneButton.isHidden = tool == nil
+        superview?.needsLayout = true
+    }
 
     override init(frame: NSRect) {
         material = Self.background()
@@ -26,10 +43,19 @@ final class PinEditToolbar: NSView {
             let button = NSButton()
             configure(button, symbol: tool.icon, label: tool.rawValue)
             button.tag = index
+            tools.append(button)
             row.addArrangedSubview(button)
         }
-        configure(compact, symbol: "pencil.and.outline", label: "编辑图片")
-        compact.tag = -1
+        configure(undoButton, symbol: "arrow.uturn.backward", label: "撤销  ⌘Z")
+        configure(doneButton, symbol: "checkmark.circle.fill", label: "完成编辑  ↩")
+        doneButton.contentTintColor = .controlAccentColor
+        configure(detailButton, symbol: "slider.horizontal.3", label: "详细编辑  ⌘E")
+        detailButton.title = "详细编辑"
+        detailButton.font = .systemFont(ofSize: 12, weight: .medium)
+        detailWidth.isActive = true
+        for button in [undoButton, detailButton, doneButton] { row.addArrangedSubview(button) }
+        select(nil)
+        configure(compact, symbol: "pencil.and.outline", label: "编辑工具")
         addSubview(row)
         addSubview(compact)
     }
@@ -42,6 +68,7 @@ final class PinEditToolbar: NSView {
             let glass = NSGlassEffectView()
             glass.style = .regular
             glass.cornerRadius = 19
+            glass.tintColor = NSColor.windowBackgroundColor.withAlphaComponent(0.45)
             return glass
         }
         #endif
@@ -66,15 +93,39 @@ final class PinEditToolbar: NSView {
         button.setAccessibilityLabel(label)
         button.target = self
         button.action = #selector(choose(_:))
-        button.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        if button !== detailButton { button.widthAnchor.constraint(equalToConstant: 28).isActive = true }
         button.heightAnchor.constraint(equalToConstant: 30).isActive = true
     }
 
     @objc private func choose(_ sender: NSButton) {
-        edit?(sender === compact ? nil : PinTool.allCases[sender.tag])
+        switch sender {
+        case compact:
+            let menu = NSMenu()
+            for button in tools + [undoButton, detailButton, doneButton] where !button.isHidden {
+                let item = menu.addItem(withTitle: button.toolTip ?? "", action: #selector(chooseMenu(_:)), keyEquivalent: "")
+                item.target = self
+                item.image = button.image
+                item.representedObject = button
+            }
+            menu.popUp(positioning: nil, at: .zero, in: compact)
+        case undoButton: undo?()
+        case doneButton: done?()
+        case detailButton: edit?(nil)
+        default: edit?(PinTool.allCases[sender.tag])
+        }
+    }
+
+    @objc private func chooseMenu(_ item: NSMenuItem) {
+        if let button = item.representedObject as? NSButton { choose(button) }
     }
 
     func position(in area: CGRect) {
+        let showLabel = area.width >= 400
+        let labelWidth: CGFloat = showLabel ? 84 : 28
+        if detailWidth.constant != labelWidth {
+            detailWidth.constant = labelWidth
+            detailButton.imagePosition = showLabel ? .imageLeading : .imageOnly
+        }
         let width = row.fittingSize.width + 12
         let narrow = area.width < width + 16
         row.isHidden = narrow
