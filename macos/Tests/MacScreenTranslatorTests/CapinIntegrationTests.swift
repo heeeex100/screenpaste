@@ -307,6 +307,32 @@ final class CapinIntegrationTests: XCTestCase {
         XCTAssertEqual(active, [.capture, .clipboard])
     }
 
+    func testOverlayAcceptsEscapeWithoutChangingForegroundApp() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        var cancellations = 0
+        let overlay = SelectionOverlay(screen: screen, snapshot: try sample(), action: .pinImage) { result, _ in
+            XCTAssertNil(result)
+            cancellations += 1
+        }
+        defer { overlay.orderOut(nil) }
+        XCTAssertTrue(overlay.styleMask.contains(.nonactivatingPanel))
+        XCTAssertTrue(overlay.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
+        XCTAssertEqual(overlay.animationBehavior, .none)
+        // NSApp.isActive 也会反映面板的键盘焦点，前台应用以工作区为准。
+        let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        overlay.present()
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+        XCTAssertTrue(overlay.firstResponder === overlay.contentView)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: overlay.windowNumber, context: nil,
+            characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        overlay.sendEvent(escape)
+        XCTAssertFalse(overlay.isVisible)
+        XCTAssertEqual(cancellations, 1)
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.processIdentifier, foreground)
+    }
+
     func testSelectionReleaseDefaultAndCancellationWithSyntheticFrame() throws {
         let screen = try XCTUnwrap(NSScreen.main)
         for (mode, repin) in [(OutputKind.pinImage, false), (.translate, false), (.recognizeOnly, true), (.recognizeOnly, false)] {

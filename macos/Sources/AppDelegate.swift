@@ -78,10 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // 框选中重新激活应用时只前置遮罩，避免主窗口重新出现并被截入图片。
+        // 框选中点击 Dock 时只恢复框选层的键盘焦点。
         if let selectionOverlay {
-            visibilityController.hideMainWindowForCapture()
-            selectionOverlay.makeKeyAndOrderFront(nil)
+            selectionOverlay.present()
             return false
         }
         openSettings()
@@ -328,29 +327,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func captureRequested(mode: OutputKind = .pinImage) {
         guard mode != .translate || store.plugins.enabled(.image) else { return }
         guard selectionOverlay == nil, !freezing, hotkeyEnabled, store.preview == nil else { return }
-        let previousApp = NSWorkspace.shared.frontmostApplication
         freezing = true
         guard checkRequiredPermissions() else { freezing = false; return }
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { freezing = false; return }
-        Task {
+        Task { [self] in
             defer { freezing = false }
             do {
+                // freeze 已排除本进程的窗口，保留工作台原有的可见性和层级。
                 let snapshot = try await ScreenCapture.freeze(screen)
-                let wasVisible = visibilityController.hideMainWindowForCapture()
                 let overlay = SelectionOverlay(screen: screen, snapshot: snapshot, action: mode,
                                                allowTranslation: store.plugins.enabled(.image)) { [weak self] result, frame in
                     guard let self else { return }
                     self.selectionOverlay = nil
-                    let needsWorkbench = result?.kind == .recognizeOnly || result?.kind == .translate
-                    self.visibilityController.restoreMainWindowAfterCapture(wasVisible: wasVisible)
-                    defer {
-                        if !needsWorkbench, NSApp.isActive, let previousApp,
-                           previousApp.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-                           !previousApp.isTerminated {
-                            previousApp.activate(options: [])
-                        }
-                    }
                     guard let result else { return }
                     switch result.kind {
                     case .copyImage, .savePNG: break
@@ -360,9 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             self.pinBoard.reveal(pin, at: frame)
                         } catch { self.showProblem("无法创建贴图，请重试。") }
                     case .recognizeOnly, .translate:
-                        if !wasVisible {
-                            self.showMainWindow()
-                        }
+                        self.showMainWindow()
                         self.translationPanelController.hide()
                         self.store.processCapture(result.image, mode: result.kind == .translate ? .translation : .ocr)
                     }

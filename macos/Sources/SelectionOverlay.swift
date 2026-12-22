@@ -18,7 +18,10 @@ final class SelectionOverlay: NSPanel {
         self.snapshot = snapshot
         self.defaultAction = action
         self.completion = completion
-        super.init(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        // 在当前桌面接收框选和键盘事件，避免激活 Capin 后切回工作台所在的空间。
+        super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        animationBehavior = .none
         level = .screenSaver
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
@@ -106,9 +109,9 @@ final class SelectionOverlay: NSPanel {
     }
 
     func present() {
-        NSApp.unhide(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        makeKeyAndOrderFront(nil)
+        guard !saving, completion != nil else { return }
+        orderFrontRegardless()
+        makeKey()
         makeFirstResponder(selectionView)
     }
 
@@ -131,8 +134,9 @@ final class SelectionOverlay: NSPanel {
         if kind == .savePNG {
             saving = true
             orderOut(nil)
-            defer { saving = false }
-            guard ImageExport.save(result.image) else { present(); return }
+            let saved = ImageExport.save(result.image)
+            saving = false
+            guard saved else { present(); return }
         } else if kind == .copyImage {
             guard PinContent.writeImage(result.image, to: pasteboard) else { NSSound.beep(); return }
         }

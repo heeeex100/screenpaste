@@ -89,21 +89,6 @@ final class AppVisibilityController: NSObject, ObservableObject, NSWindowDelegat
         mainWindow?.orderOut(nil)
     }
 
-    /// 隐藏主窗口但保留应用本身，供截图面板覆盖真实桌面内容。
-    /// 返回值用于在截图结束或取消时恢复原来的窗口状态。
-    @discardableResult
-    func hideMainWindowForCapture() -> Bool {
-        guard let mainWindow, mainWindow.isVisible else { return false }
-        mainWindow.orderOut(nil)
-        return true
-    }
-
-    func restoreMainWindowAfterCapture(wasVisible: Bool) {
-        guard wasVisible, let mainWindow else { return }
-        mainWindow.orderFrontRegardless()
-        mainWindow.makeKey()
-    }
-
     func showMainWindow(store: TranslationStore, capture: @escaping () -> Void,
                         recognize: @escaping () -> Void,
                         pin: @escaping () -> Void, pinClipboard: @escaping () -> Void,
