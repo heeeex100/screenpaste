@@ -15,8 +15,10 @@ namespace Dodo.Desktop;
 internal sealed class RecognitionOptions : ITextLayoutRecognizer
 {
     private readonly WindowsOcr local=new();
-    private readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "DodoScreenTranslate","ocr-language.txt");
+    private readonly string path;
+    public RecognitionOptions() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "DodoScreenTranslate","ocr-language.txt")) { }
+    internal RecognitionOptions(string languageFile) => path = languageFile;
     internal OcrLanguage Language => File.Exists(path) && Enum.TryParse<OcrLanguage>(File.ReadAllText(path),out var value)
         ? value : OcrLanguage.Automatic;
     internal void SaveLanguage(OcrLanguage lang)
@@ -66,97 +68,50 @@ internal sealed class RecognitionOptions : ITextLayoutRecognizer
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         DesktopStyle.Dialog(dialog);
-        var card = DesktopStyle.Card(BuildSettingsForm(dialog));
+        var card = DesktopStyle.Card(BuildSettingsForm());
         card.Margin = new Thickness(16);
         dialog.Content = card;
         dialog.ShowDialog();
     }
 
-    internal FrameworkElement BuildSettingsForm(Window? dialog = null)
+    internal FrameworkElement BuildSettingsForm()
     {
         var form = new StackPanel();
-        form.Children.Add(DesktopStyle.Heading("OCR 语言"));
-        form.Children.Add(DesktopStyle.Description("文字识别在本机完成。混合语言的截图建议选用「自动」。"));
-
         var lang = new ComboBox { ItemsSource = new[] { "自动", "中文", "英文", "日文", "韩文" } };
         OcrLanguage[] choices = [OcrLanguage.Automatic, OcrLanguage.Chinese, OcrLanguage.English,
             OcrLanguage.Japanese, OcrLanguage.Korean];
-        AddField(lang, "本地 OCR 语言", "VisionLocalLanguage");
-
+        var hint = DesktopStyle.Description("文字仅在本机识别。多种语言混排时，建议选择「自动」。");
+        form.Children.Add(DesktopStyle.Preference("OCR 语言", hint, lang, "VisionLocalLanguage"));
         var status = DesktopStyle.Label("", 13, DesktopStyle.Ink);
-        status.Margin = new Thickness(0, 8, 0, 0);
+        status.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         AutomationProperties.SetAutomationId(status, "VisionSettingsStatus");
         form.Children.Add(status);
-        LoadLanguage();
-        var commands = new StackPanel
+        int saved = -1;
+        try { saved = Math.Max(0, Array.IndexOf(choices, Language)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 12, 0, 0)
-        };
-        var cancel = DesktopStyle.Action("取消", "CancelVision");
-        cancel.IsCancel = dialog is not null;
-        if (dialog is null) cancel.Click += (_, _) => LoadLanguage();
-        var save = DesktopStyle.Action("保存", "SaveVision", primary: true);
-        save.IsDefault = true;
-        save.Margin = new Thickness(8, 0, 0, 0);
-        commands.Children.Add(cancel);
-        commands.Children.Add(save);
-        var divider = new Border { BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = DesktopStyle.Line,
-            Margin = new Thickness(0, 16, 4, 0), Child = commands };
-        DockPanel.SetDock(divider, Dock.Bottom);
-        var panel = new DockPanel();
-        panel.Children.Add(divider);
-        panel.Children.Add(dialog is null ? form : new ScrollViewer
+            status.Text = "无法读取 OCR 语言。";
+            status.Visibility = Visibility.Visible;
+        }
+        lang.SelectedIndex = saved;
+        lang.SelectionChanged += (_, _) =>
         {
-            Content = form,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        });
-
-        save.Click += (_, _) =>
-        {
+            int index = lang.SelectedIndex;
+            if (index < 0 || index == saved) return;
             try
             {
-                if (lang.SelectedIndex < 0) return;
-                SaveLanguage(choices[lang.SelectedIndex]);
-                if (dialog is null) status.Text = "已保存。";
-                else dialog.DialogResult = true;
+                SaveLanguage(choices[index]);
+                saved = index;
+                status.Visibility = Visibility.Collapsed;
             }
-            catch (Exception)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                status.Text = "无法保存 OCR 语言，请重试。";
+                lang.SelectedIndex = saved;
+                status.Text = "无法保存 OCR 语言，已撤销更改。";
+                status.Visibility = Visibility.Visible;
             }
         };
-        return panel;
-
-        void LoadLanguage()
-        {
-            lang.SelectedIndex = -1;
-            try
-            {
-                lang.SelectedIndex = Math.Max(0, Array.IndexOf(choices, Language));
-                status.Text = string.Empty;
-            }
-            catch (Exception)
-            {
-                status.Text = "无法读取 OCR 语言。";
-            }
-        }
-
-        void AddField(Control control, string title, string id)
-        {
-            var label = DesktopStyle.Label(title, 14, DesktopStyle.Ink);
-            label.Width = 96;
-            label.VerticalAlignment = VerticalAlignment.Center;
-            var row = new DockPanel { Margin = new Thickness(0, 13, 4, 0) };
-            row.Children.Add(label);
-            form.Children.Add(row);
-            DesktopStyle.Field(control);
-            AutomationProperties.SetName(control, title);
-            AutomationProperties.SetAutomationId(control, id);
-            row.Children.Add(control);
-        }
-
+        return form;
     }
 }

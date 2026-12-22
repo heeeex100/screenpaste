@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Dodo.Core;
+using Dodo.Providers;
 using Dodo.Windows;
 
 namespace Dodo.Desktop;
@@ -29,15 +30,11 @@ internal sealed class PinWindow : Window
     private Border? pinImageArea;
     private PinPresentation? clickThroughPresentation;
     private Action<bool>? showRecognitionPanel;
-    private Action? translateRecognizedText;
-    private Action<string>? translateSelection;
     private bool copyRecognizedText;
-    private bool translateAfterRecognition;
 
-    internal event Action<string>? OpenTextInWorkbench;
-    internal event Action<string>? PinTranslation;
     internal event Action<int>? ClickThroughEnabled;
     internal int Number { get; }
+    internal Action<PixelImage>? PinEditedCopy { get; set; }
     internal PixelImage? Snapshot { get; }
     private Button? hoverClose;
     internal Action<PixelImage> ImageClipboard { get; set; } = DesktopSelection.CopyImage;
@@ -52,20 +49,15 @@ internal sealed class PinWindow : Window
         }
     }
 
-    internal PinWindow(SelectionSnapshot snapshot, ITranslator translator, int number)
-        : this(snapshot.Image, number, token => translator.TranslateAsync(snapshot.Text, token), null)
-    {
-    }
-
     internal PinWindow(PixelImage image, ITextRecognizer recognizer, ITranslator liveTranslator,
         ITranslationSettings settings, int number, Action<string>? setClipboard = null)
-        : this(image, number, null, token => recognizer.RecognizeAsync(image, token), liveTranslator, settings,
+        : this(image, number, token => recognizer.RecognizeAsync(image, token), liveTranslator, settings,
             setClipboard, layoutRecognizer: recognizer as ITextLayoutRecognizer,
             recognitionLanguage: recognizer is RecognitionOptions options ? () => options.Language : null)
     {
     }
 
-    internal PinWindow(string text, int number) : this(null, number, null, null, clipboardText: text)
+    internal PinWindow(string text, int number) : this(null, number, null, clipboardText: text)
     {
     }
 
@@ -93,14 +85,13 @@ internal sealed class PinWindow : Window
         SynchronizeClickThrough();
     }
 
-    internal void OpenRecognition(bool translate, bool copyText)
+    internal void OpenRecognition(bool copyText)
     {
         copyRecognizedText = copyText;
-        translateAfterRecognition = translate;
         showRecognitionPanel?.Invoke(false);
     }
 
-    private PinWindow(PixelImage? snapshot, int number, Func<CancellationToken, Task<string>>? translateSnapshot,
+    private PinWindow(PixelImage? snapshot, int number,
         Func<CancellationToken, Task<string>>? recognizeSnapshot, ITranslator? liveTranslator = null,
         ITranslationSettings? settings = null, Action<string>? setClipboard = null, string? clipboardText = null,
         ITextLayoutRecognizer? layoutRecognizer = null, Func<OcrLanguage>? recognitionLanguage = null)
@@ -309,7 +300,7 @@ internal sealed class PinWindow : Window
             AutomationProperties.SetLiveSetting(backgroundStatus, AutomationLiveSetting.Polite);
 
             var open = CreateRecognitionCommand(recognizeSnapshot, recognitionLanguage, backgroundStatus);
-            resultArea = CreateRecognitionArea(open, liveTranslator!, resultHeight, recognitionAreaHeight,
+            resultArea = CreateRecognitionArea(open, resultHeight, recognitionAreaHeight,
                 setClipboard ?? Clipboard.SetText, out openRecognition);
         }
         void CopyImage() => CopyPinContent(() =>
@@ -334,14 +325,35 @@ internal sealed class PinWindow : Window
             ImageTranslationWindow? dialog = null;
             translateImage = () =>
             {
+                if (!PluginCatalog.Current.Translation.Enabled) return;
                 if (dialog is null)
                 {
-                    dialog = new ImageTranslationWindow(snapshot, settings, vision.TranslateImageAsync) { Owner = this };
+                    dialog = PluginCatalog.Current.Translation.CreatePreview(snapshot, settings, vision, this);
                     dialog.Closed += (_, _) => dialog = null;
                     dialog.Show();
                 }
-                else dialog.Activate();
+                else { if (dialog.WindowState == WindowState.Minimized) dialog.WindowState = WindowState.Normal; dialog.Activate(); }
             };
+        }
+        PinEditorWindow? editor = null;
+        Closing += (_, e) =>
+        {
+            if (editor is not { IsVisible: true }) return;
+            editor.Close();
+            if (editor is { IsVisible: true }) e.Cancel = true;
+        };
+        void EditImage()
+        {
+            if (snapshot == null) return;
+            if (editor != null)
+            {
+                if (editor.WindowState == WindowState.Minimized) editor.WindowState = WindowState.Normal;
+                editor.Activate();
+                return;
+            }
+            editor = new PinEditorWindow(snapshot, ImageClipboard, PinEditedCopy) { Owner = this };
+            editor.Closed += (_, _) => editor = null;
+            editor.Show();
         }
         var menu = CreateOptions(snapshot is null ? null : CopyImage, SaveImage, clipboardText,
             setClipboard ?? Clipboard.SetText, settings, openRecognition, translateImage);
@@ -357,30 +369,24 @@ internal sealed class PinWindow : Window
             });
             menu.Items.Remove(item);
             menu.Items.Insert(2, item);
+            var edit = MenuAction(menu, "编辑图片…", "PinEdit", EditImage);
+            edit.InputGestureText = "Ctrl+E";
+            menu.Items.Remove(edit);
+            menu.Items.Insert(2, edit);
         }
-        if (translateSnapshot is not null)
-            resultArea = CreateTranslationArea(menu, translateSnapshot, resultHeight);
         var copyEntry = snapshot is null ? null : menu.Items.OfType<MenuItem>()
             .First(item => AutomationProperties.GetAutomationId(item) == "PinCopy");
         MenuItem? selectionItem = null;
-        MenuItem? translateItem = null;
         void PrepareMenu(string? selected)
         {
             if (selectionItem is not null) menu.Items.Remove(selectionItem);
-            if (translateItem is not null) menu.Items.Remove(translateItem);
             selectionItem = null;
-            translateItem = null;
             if (copyEntry is not null)
                 copyEntry.InputGestureText = string.IsNullOrEmpty(selected) ? "Ctrl+C" : "";
             if (string.IsNullOrEmpty(selected)) return;
             selectionItem = DesktopStyle.Command("复制选中文字", "PinCopySelection", "Ctrl+C");
             selectionItem.Click += (_, _) => CopySelection(selected);
             menu.Items.Insert(0, selectionItem);
-            if (translateSelection is null) return;
-            translateItem = DesktopStyle.Command("翻译选中文字", "PinTranslateSelection", "Ctrl+Enter");
-            translateItem.ToolTip = "只将选中的文字发送给已配置的翻译服务";
-            translateItem.Click += (_, _) => translateSelection(selected);
-            menu.Items.Insert(1, translateItem);
         }
 
         if (backgroundStatus is not null)
@@ -451,20 +457,15 @@ internal sealed class PinWindow : Window
                 else if (imageText?.ClearSelection() != true) Close();
             }
             else if (snapshot is not null && Keyboard.Modifiers == ModifierKeys.Control &&
-                e.Key is Key.C or Key.S && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
+                e.Key is Key.C or Key.S or Key.E && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
             {
                 e.Handled = true;
                 if (e.IsRepeat) return;
-                if (e.Key == Key.S) SaveImage();
+                if (e.Key == Key.E) EditImage();
+                else if (e.Key == Key.S) SaveImage();
                 else if (imageText?.GetFocusedSelection() is { } selected) CopySelection(selected);
                 else if (imageText?.IsSelectingRegion == true) ShowCopyStatus("正在局部识别…");
                 else CopyImage();
-            }
-            else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control &&
-                imageText?.GetFocusedSelection() is { } selection)
-            {
-                e.Handled = true;
-                if (!e.IsRepeat) translateSelection?.Invoke(selection);
             }
             else if (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
             {
@@ -592,22 +593,19 @@ internal sealed class PinWindow : Window
         if (openRecognition is not null)
         {
             menu.Items.Add(DesktopStyle.Divider());
-            MenuAction(menu, "查看全文", "PinViewRecognizedText", () => openRecognition(false));
-            MenuAction(menu, "翻译全文", "PinTranslateFullText", () => OpenRecognition(true, false))
-                .ToolTip = "将全文发送给已配置的翻译服务";
-            if (translateImage is not null)
-                MenuAction(menu, "大模型翻译图片…", "PinTranslateImage", translateImage)
-                    .ToolTip = "确认后发送整张贴图，直接从图片翻译";
+            MenuAction(menu, "本地取字", "PinViewRecognizedText", () => openRecognition(false));
             MenuAction(menu, "重新识别", "PinRetryRecognition", () => openRecognition(true)).ToolTip = "按住 Shift 在贴图上拖框，可单独识别框内文字";
         }
-        if (clipboardText is not null)
+        if (translateImage is not null)
         {
-            MenuAction(menu, "在主窗打开", "PinOpenClipboardTextInWorkbench", () => OpenTextInWorkbench?.Invoke(clipboardText));
-        }
-        if (settings is not null)
-        {
-            MenuAction(menu, "翻译设置", "PinTranslationSettingsButton",
-                () => new TranslationSettingsWindow(settings) { Owner = this }.ShowDialog());
+            var separator = DesktopStyle.Divider();
+            menu.Items.Add(separator);
+            var entry = MenuAction(menu, "图片翻译…", "PinTranslateImage", translateImage);
+            entry.ToolTip = "确认后将整张图片发送到大模型";
+            void SyncTranslation() => separator.Visibility = entry.Visibility =
+                PluginCatalog.Current.Translation.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            SyncTranslation();
+            menu.Opened += (_, _) => SyncTranslation();
         }
         menu.Items.Add(DesktopStyle.Divider());
         var topmost = MenuAction(menu, "置顶", "PinTopmost", () => Topmost = !Topmost);
@@ -817,7 +815,7 @@ internal sealed class PinWindow : Window
         return retry => GetOriginal(retry, automatic: false);
     }
 
-    private Border CreateRecognitionArea(Func<bool, Task<string>> getOriginal, ITranslator liveTranslator,
+    private Border CreateRecognitionArea(Func<bool, Task<string>> getOriginal,
         double resultHeight, double areaHeight, Action<string> setClipboard, out Action<bool> showOriginal)
     {
         var status = DesktopStyle.Label(string.Empty, 12, DesktopStyle.Muted);
@@ -852,27 +850,18 @@ internal sealed class PinWindow : Window
         AutomationProperties.SetName(text, "识别原文");
 
         var panel = new StackPanel();
-        panel.Children.Add(header);
-        panel.Children.Add(text);
-        var open = CompactAction("在主窗打开", "PinOpenTextInWorkbenchButton");
-        open.Visibility = Visibility.Collapsed;
-        open.Margin = new Thickness(0, 6, 0, 0);
-        open.HorizontalAlignment = HorizontalAlignment.Left;
-        open.Click += (_, _) =>
-        {
-            if (!string.IsNullOrWhiteSpace(text.Text)) OpenTextInWorkbench?.Invoke(text.Text);
-        };
-        string? ocrSource = null;
-        panel.Children.Add(CreateLiveTranslationArea(text, liveTranslator, resultHeight, setClipboard, open,
-            () => text.Text == ocrSource));
+        var originalPanel = new StackPanel();
+        originalPanel.Children.Add(header);
+        originalPanel.Children.Add(text);
+        panel.Children.Add(originalPanel);
         var area = new Border
         {
-            Padding = new Thickness(9, 6, 9, 7),
+            Padding = new Thickness(15, 10, 15, 11),
             Visibility = Visibility.Collapsed,
             Child = new ScrollViewer
             {
                 Content = panel,
-                Padding = new Thickness(0, 0, 12, 0),
+                Padding = new Thickness(0, 0, 5, 0),
                 MaxHeight = areaHeight,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto
             }
@@ -881,7 +870,6 @@ internal sealed class PinWindow : Window
         text.TextChanged += (_, _) =>
         {
             copy.IsEnabled = !string.IsNullOrWhiteSpace(text.Text);
-            open.IsEnabled = copy.IsEnabled;
             if (text.Visibility == Visibility.Visible)
             {
                 status.Text = copy.IsEnabled ? "原文已编辑。" : "原文为空。";
@@ -896,59 +884,24 @@ internal sealed class PinWindow : Window
         };
         Task<string>? displayedOriginal = null;
         var displayVersion = 0;
-        string? fullDraft = null;
-        string? fullOcrSource = null;
-        bool showingSelection = false;
         collapse.Click += (_, _) =>
         {
             displayVersion++;
             area.Visibility = Visibility.Collapsed;
             Focus();
         };
-        translateSelection = selected =>
-        {
-            if (closed || string.IsNullOrWhiteSpace(selected)) return;
-            displayVersion++;
-            if (!showingSelection && displayedOriginal is not null)
-            {
-                fullDraft = text.Text;
-                fullOcrSource = ocrSource;
-            }
-            showingSelection = true;
-            area.Visibility = Visibility.Visible;
-            text.Text = selected;
-            ocrSource = text.Text;
-            text.Visibility = copy.Visibility = open.Visibility = Visibility.Visible;
-            status.Text = "选中文字";
-            translateRecognizedText?.Invoke();
-        };
         async void ShowOriginal(bool retry)
         {
             if (closed) return;
-            bool translate = translateAfterRecognition;
             bool copyAfter = copyRecognizedText;
-            translateAfterRecognition = copyRecognizedText = false;
+            copyRecognizedText = false;
             var request = ++displayVersion;
             area.Visibility = Visibility.Visible;
             try
             {
                 var original = getOriginal(retry);
-                if (showingSelection)
-                {
-                    showingSelection = false;
-                    if (fullDraft is not null && ReferenceEquals(original, displayedOriginal))
-                    {
-                        text.Text = fullDraft;
-                        ocrSource = fullOcrSource;
-                        status.Text = "原文";
-                    }
-                    else displayedOriginal = null;
-                    fullDraft = null;
-                    fullOcrSource = null;
-                }
                 if (ReferenceEquals(original, displayedOriginal))
                 {
-                    if (translate) translateRecognizedText?.Invoke();
                     if (copyAfter) status.Text = CopyText(text.Text, "已复制", setClipboard);
                     return;
                 }
@@ -956,7 +909,6 @@ internal sealed class PinWindow : Window
                 text.Visibility = Visibility.Collapsed;
                 text.Clear();
                 copy.Visibility = Visibility.Collapsed;
-                open.Visibility = Visibility.Collapsed;
                 status.Text = "正在识别…";
                 var recognized = await original;
                 if (closed || request != displayVersion) return;
@@ -968,16 +920,13 @@ internal sealed class PinWindow : Window
 
                 displayedOriginal = original;
                 text.Text = recognized;
-                ocrSource = text.Text;
                 text.Visibility = Visibility.Visible;
                 copy.Visibility = Visibility.Visible;
-                open.Visibility = Visibility.Visible;
                 status.Text = "原文";
                 if (copyAfter)
                 {
                     status.Text = CopyText(recognized, "已复制", setClipboard);
                 }
-                if (translate) translateRecognizedText?.Invoke();
             }
             catch (OperationCanceledException)
             {
@@ -995,178 +944,6 @@ internal sealed class PinWindow : Window
         showOriginal = ShowOriginal;
         showRecognitionPanel = ShowOriginal;
         return area;
-    }
-
-    private StackPanel CreateLiveTranslationArea(TextBox source, ITranslator translator, double resultHeight,
-        Action<string> setClipboard, Button open, Func<bool> isOcrSource)
-    {
-        var panel = new StackPanel { Margin = new Thickness(0, 7, 0, 0), Visibility = Visibility.Collapsed };
-        var actions = new WrapPanel();
-        var translate = CompactAction("翻译原文", "TranslateRecognitionButton", primary: true);
-        translate.ToolTip = "翻译原文（Ctrl+Enter）";
-        var cancel = CompactAction("取消翻译", "CancelLiveTranslationButton");
-        cancel.Margin = new Thickness(5, 0, 0, 0);
-        cancel.Visibility = Visibility.Collapsed;
-        actions.Children.Add(translate);
-        actions.Children.Add(cancel);
-        open.Margin = new Thickness(5, 0, 0, 0);
-        actions.Children.Add(open);
-        panel.Children.Add(actions);
-        var status = DesktopStyle.Label(string.Empty, 12, DesktopStyle.Muted);
-        status.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetAutomationId(status, "PinnedLiveTranslationStatus");
-        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var copy = CompactAction("复制译文", "CopyLiveTranslationButton");
-        copy.Visibility = Visibility.Collapsed;
-        copy.Margin = new Thickness(5, 0, 0, 0);
-        var header = new DockPanel { Margin = new Thickness(0, 5, 0, 0), Visibility = Visibility.Collapsed };
-        var pin = CompactAction("钉住译文", "PinLiveTranslationButton");
-        pin.Visibility = Visibility.Collapsed;
-        pin.Margin = new Thickness(5, 0, 0, 0);
-        DockPanel.SetDock(pin, Dock.Right);
-        header.Children.Add(pin);
-        DockPanel.SetDock(copy, Dock.Right);
-        header.Children.Add(copy);
-        header.Children.Add(status);
-        panel.Children.Add(header);
-
-        var result = new TextBox
-        {
-            IsReadOnly = true,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            MaxHeight = resultHeight,
-            Margin = new Thickness(0, 5, 0, 0),
-            Visibility = Visibility.Collapsed
-        };
-        DesktopStyle.Field(result, square: true);
-        AutomationProperties.SetAutomationId(result, "PinnedLiveTranslationText");
-        AutomationProperties.SetName(result, "译文");
-        panel.Children.Add(result);
-
-        CancellationTokenSource? active = null;
-
-        void SetStatus(string message)
-        {
-            status.Text = message;
-            header.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        void ClearResult(string message)
-        {
-            result.Clear();
-            result.Visibility = Visibility.Collapsed;
-            pin.Visibility = copy.Visibility = Visibility.Collapsed;
-            SetStatus(message);
-        }
-
-        void UpdateControls()
-        {
-            var hasSource = !string.IsNullOrWhiteSpace(source.Text);
-            panel.Visibility = hasSource ? Visibility.Visible : Visibility.Collapsed;
-            translate.IsEnabled = hasSource && active is null;
-            cancel.Visibility = active is null ? Visibility.Collapsed : Visibility.Visible;
-        }
-
-        void InvalidateTranslation(string message)
-        {
-            var request = active;
-            active = null;
-            request?.Cancel();
-            translate.Content = "翻译原文";
-            ClearResult(message);
-            UpdateControls();
-        }
-
-        async Task TranslateAsync()
-        {
-            var text = source.Text;
-            if (closed || active is not null || string.IsNullOrWhiteSpace(text))
-            {
-                return;
-            }
-
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            active = request;
-            UpdateControls();
-            ClearResult("正在翻译…");
-            try
-            {
-                var translated = isOcrSource()
-                    ? await translator.TranslateOcrAsync(text, request.Token)
-                    : await translator.TranslateAsync(text, request.Token);
-                if (closed || active != request)
-                {
-                    return;
-                }
-
-                if (string.IsNullOrWhiteSpace(translated))
-                {
-                    SetStatus("未收到译文，请重试。");
-                    translate.Content = "重试翻译";
-                    return;
-                }
-
-                result.Text = translated;
-                result.Visibility = Visibility.Visible;
-                pin.Visibility = copy.Visibility = Visibility.Visible;
-                SetStatus("译文");
-                translate.Content = "重新翻译";
-            }
-            catch (Exception error)
-            {
-                if (!closed && active == request)
-                {
-                    SetStatus(error switch
-                    {
-                        OperationCanceledException => "翻译已取消。",
-                        InvalidOperationException or TimeoutException => error.Message,
-                        _ => "翻译失败，请重试。"
-                    });
-                    translate.Content = "重试翻译";
-                }
-            }
-            finally
-            {
-                if (active == request)
-                {
-                    active = null;
-                    if (!closed)
-                    {
-                        UpdateControls();
-                    }
-                }
-            }
-        }
-
-        source.TextChanged += (_, _) => InvalidateTranslation(string.Empty);
-        translate.Click += async (_, _) => await TranslateAsync();
-        cancel.Click += (_, _) => InvalidateTranslation("翻译已取消。");
-        pin.Click += (_, _) =>
-        {
-            if (!closed && !string.IsNullOrWhiteSpace(result.Text)) PinTranslation?.Invoke(result.Text);
-        };
-        copy.Click += (_, _) =>
-        {
-            if (!closed && !string.IsNullOrWhiteSpace(result.Text))
-            {
-                SetStatus(CopyText(result.Text, "已复制译文。", setClipboard));
-            }
-        };
-        PreviewKeyDown += async (_, e) =>
-        {
-            if (!e.Handled && panel.IsVisible && e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
-            {
-                e.Handled = true;
-                if (!e.IsRepeat)
-                {
-                    await TranslateAsync();
-                }
-            }
-        };
-        UpdateControls();
-        translateRecognizedText = () => _ = TranslateAsync();
-        return panel;
     }
 
     private static Button CompactAction(string label, string id, bool primary = false)
@@ -1190,64 +967,6 @@ internal sealed class PinWindow : Window
         {
             return "剪贴板暂不可用，请重试复制。";
         }
-    }
-
-    private Border CreateTranslationArea(ContextMenu menu, Func<CancellationToken, Task<string>> translateSnapshot,
-        double resultHeight)
-    {
-        var translate = DesktopStyle.Command("翻译贴图", "TranslatePinButton");
-        menu.Items.Insert(2, translate);
-        var result = DesktopStyle.Label(string.Empty, 15, DesktopStyle.Ink);
-        AutomationProperties.SetAutomationId(result, "PinnedTranslationResult");
-        AutomationProperties.SetLiveSetting(result, AutomationLiveSetting.Polite);
-        var resultArea = new Border
-        {
-            Padding = new Thickness(9, 6, 9, 7),
-            Visibility = Visibility.Collapsed,
-            Child = new ScrollViewer
-            {
-                Content = result,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = resultHeight
-            }
-        };
-
-        translate.Click += async (_, _) =>
-        {
-            translate.IsEnabled = false;
-            resultArea.Visibility = Visibility.Visible;
-            result.Text = "正在翻译…";
-            try
-            {
-                var translation = await translateSnapshot(lifetime.Token);
-                if (!closed)
-                {
-                    result.Text = translation;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                if (!closed)
-                {
-                    result.Text = "翻译已取消。";
-                }
-            }
-            catch (Exception)
-            {
-                if (!closed)
-                {
-                    result.Text = "翻译失败，请重试。";
-                }
-            }
-            finally
-            {
-                if (!closed)
-                {
-                    translate.IsEnabled = true;
-                }
-            }
-        };
-        return resultArea;
     }
 
     private void EnableFrameDrag(Border frame)

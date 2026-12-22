@@ -51,8 +51,9 @@ internal sealed class ShellIntegration : IDisposable
         noticePath = Path.Combine(Path.GetDirectoryName(settingsPath)!, "hotkeys-registration-notice.txt");
         settings = LoadSettings();
         hotKeys = new(DispatchHotKey);
-        registrationNotice = hotKeys.Load(settings, out string? failureSignature);
+        registrationNotice = hotKeys.Load(EnabledBindings(settings), out string? failureSignature);
 
+        PluginCatalog.Current.Translation.Changed += UpdateTranslationBinding;
         AddMenuItem("截图", commands.PinRegion, HotKeyCommand.PinRegion);
         menu.Items.Add(new Forms.ToolStripSeparator());
         AddMenuItem("钉住剪贴板", commands.PinClipboard, HotKeyCommand.PinClipboard);
@@ -211,6 +212,22 @@ internal sealed class ShellIntegration : IDisposable
         return preview;
     }
 
+    private static Dictionary<HotKeyCommand, HotKeyGesture?> EnabledBindings(Dictionary<HotKeyCommand, HotKeyGesture?> all)
+    {
+        var result = new Dictionary<HotKeyCommand, HotKeyGesture?>(all);
+        if (!PluginCatalog.Current.Translation.Enabled) result.Remove(HotKeyCommand.CaptureTranslate);
+        return result;
+    }
+
+    private void UpdateTranslationBinding()
+    {
+        var next = settings.Where(pair => pair.Key == HotKeyCommand.CaptureTranslate ||
+            pair.Value is HotKeyGesture key && hotKeys.IsActive(pair.Key, key)).ToDictionary();
+        hotKeys.Apply(EnabledBindings(next), () => { });
+        hotKeyPanel?.Refresh(HotKeyCommand.CaptureTranslate);
+        UpdateShortcutHints();
+    }
+
     private void UpdateShortcutHints()
     {
         foreach (var (item, command) in shortcutHints)
@@ -253,7 +270,7 @@ internal sealed class ShellIntegration : IDisposable
                     || pair.Value is not HotKeyGesture gesture || gesture != settings[pair.Key]
                     || hotKeys.IsActive(pair.Key, gesture))
                 .ToDictionary();
-            var error = hotKeys.Apply(activeReplacement, () => SaveSettings(replacement));
+            var error = hotKeys.Apply(EnabledBindings(activeReplacement), () => SaveSettings(replacement));
             if (error is null)
             {
                 settings = new(replacement);
@@ -399,6 +416,7 @@ internal sealed class ShellIntegration : IDisposable
         trayIcon.Dispose();
         ClearRecentItems();
         menu.Dispose();
+        PluginCatalog.Current.Translation.Changed -= UpdateTranslationBinding;
         hotKeys.Dispose();
     }
 }

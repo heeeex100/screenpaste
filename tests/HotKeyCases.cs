@@ -119,6 +119,7 @@ internal static class HotKeyCases
 
     internal static void Run()
     {
+        using var plugins = new PluginFixture();
         var desktop = typeof(MainWindow).Assembly;
         var shell = desktop.GetType("Dodo.Desktop.ShellIntegration", true)!;
         var parse = shell.GetMethod("ParseSettings", BindingFlags.Static | BindingFlags.NonPublic)!
@@ -215,6 +216,17 @@ internal static class HotKeyCases
         Check(!(bool)isActive.Invoke(registration, [first, original])! && (bool)isActive.Invoke(registration, [second, replacement])!,
             "Successful save must replace the active binding");
         Console.WriteLine("PASS HS02: external Windows registration conflict identifies its row and preserves the previous binding until successful retry");
+        var gate = PluginCatalog.Current.Translation;
+        var filtered = shell.GetMethod("EnabledBindings",BindingFlags.Static|BindingFlags.NonPublic)!;
+        foreach (bool enabled in new[] {false,true})
+        {
+            Check(gate.SetEnabled(enabled), "Persist plugin choice");
+            var activeSet = filtered.Invoke(null,[proposed]);
+            Check(apply.Invoke(registration,[activeSet,persist]) is null &&
+                (bool)isActive.Invoke(registration,[second,replacement])! == enabled &&
+                Equals(proposed[second],replacement),"Translation toggle retains shortcut");
+        }
+        Console.WriteLine("PASS toggle releases and restores translation hotkey without changing saved gesture");
         proposed[second] = null;
         proposed[Command(6)] = original;
         proposed[Command(7)] = replacement;
@@ -250,6 +262,12 @@ internal static class HotKeyCases
             var footer = Find<TextBlock>(window, "HotKeySettingsStatus");
             string previousStatus = footer.Text;
             var keycap = Find<Button>(window, "CaptureTranslateHotKeyGesture");
+            foreach (bool enabled in new[] { false, true })
+            {
+                Check(PluginCatalog.Current.Translation.SetEnabled(enabled), "Toggle plugin in panel");
+                ((HotKeySettingsPanel)panel).Refresh(HotKeyCommand.CaptureTranslate);
+                Check(keycap.IsVisible == enabled, "Shortcut row follows plugin state");
+            }
             var row = Find<TextBlock>(window, "CaptureTranslateHotKeyStatus");
             Check(Equals(keycap.Content, "未设置") && !row.IsVisible,
                 "An empty binding must display only its unassigned keycap");

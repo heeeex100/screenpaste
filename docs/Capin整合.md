@@ -37,3 +37,13 @@ Windows 原有的长截图、标注、二维码、局部 OCR、贴图历史等�
 - Mac Release 打包、签名和严格签名校验通过。构建产物在 `macos/dist/Capin.app`，不提交应用包。
 - Windows 使用临时 .NET 10 SDK 执行 `dotnet build Screenpaste.slnx -c Release -p:EnableWindowsTargeting=true`，0 个错误。`tests/PinPresentationCases.cs` 中有 3 条原有的 CS8632 可空引用注解警告。临时测试使用模拟 HTTP 和设置，验证真实翻译服务适配器的按需笔记、失败重试、原服务选择与取消。没有发送在线请求。
 - 实机待验收项目包括 Mac 屏幕录制授权、全局快捷键、跨屏焦点恢复、保存 PNG 对话框和真实云服务。Windows 需在交互桌面运行 `dotnet run --project tests/Offline.csproj`、`dotnet run --project tests/Offline.csproj -- --translation-ui --no-physical-input`，再检查托盘工作台、两种钉译文入口、笔记重试和原有截图操作。旧版验收记录不代表当前版本已通过桌面测试。
+
+## 双端主线合并验证
+
+合并 Windows `239b7d9` 和 Mac `00635b2`。预期两端分别保持最新贴图编辑行为，Windows 本地取字不触发翻译，剪贴板文字进入工作台，剪贴板图片使用插件确认窗口。按需生成和重试笔记不重新翻译，关闭插件后清除笔记、保留译文。保留 Windows 的右键编辑、Ctrl+E 和编辑副本，Mac 的原地工具栏和样式设置不变。
+
+[双端验证记录](https://github.com/heeeex100/screenpaste/actions/runs/51004106891)使用临时验证分支。合并前对照两端源码和测试，验证分支的工作流不进入主线。
+
+- Windows 运行 .NET 10 Release 构建，0 错误，原有 PinPresentationCases.cs 有 4 条 CS8632 警告。Offline 默认用例、`--scroll-qr` 和 `--translation-ui --no-physical-input` 通过，覆盖插件安装和停用、图片发送确认、本地识别、工作台译文钉住和笔记重试，以及裁剪、标注、遮挡和 PNG 导出。
+- macOS 26 的 Swift 测试共 126 项，跳过 2 项需显式启用的真实 Vision 测试，0 失败。Release 构建通过。本机命令行工具缺少 XCTest，另用独立断言程序通过 14 项贴图检查及本机 Release 构建。
+- 本次未做真实键鼠、多屏、跨应用光标、正式分发包或在线服务验收。

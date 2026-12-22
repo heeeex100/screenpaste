@@ -88,6 +88,13 @@ public sealed class MainWindow : Window
         work = new Workbench(recognizer, liveTranslator, StartTranslate);
         settingsView = BuildSettingsView();
         work.PinTranslation = PinTranslation;
+        work.PreviewClipboardImage = image =>
+        {
+            if (PluginCatalog.Current.Translation.Enabled && liveTranslator is ConfiguredTranslator vision)
+                PluginCatalog.Current.Translation.CreatePreview(image, settings, vision).Show();
+            else
+                work.Message("请先在设置中启用图片翻译插件。");
+        };
         workbench = BuildWorkbench();
         SelectSettings();
     }
@@ -173,7 +180,7 @@ public sealed class MainWindow : Window
     private FrameworkElement BuildSettingsView()
     {
         var layout = new Grid();
-        layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 156 });
+        layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 180 });
         layout.ColumnDefinitions.Add(new() { Width = new GridLength(3, GridUnitType.Star) });
 
         var navigation = new StackPanel { Margin = new Thickness(12, 18, 12, 16) };
@@ -204,10 +211,16 @@ public sealed class MainWindow : Window
         Button? selected = null;
         var generalButton = AddPage("常规", "GeneralSettings", () => general);
         AddPage("快捷键", "HotKeySettings", () => shortcutSection);
-        AddPage("OCR 语言", "RecognitionSettings", () =>
-            recognizer is RecognitionOptions options ? options.BuildSettingsForm()
-                : DesktopStyle.Label("当前识别器没有可配置的 OCR 语言。", 13, DesktopStyle.Muted));
-        AddPage("翻译设置", "TranslationSettings", () => new TranslationSettingsForm(settings));
+        navigation.Children.Add(new Border { Height = 1, Background = DesktopStyle.Line, Margin = new Thickness(8, 10, 8, 12) });
+        Button? serviceButton = null;
+        FrameworkElement Service() => new TranslationSettingsForm(settings);
+        AddPage("插件", "Plugins", () => new PluginsPage(() =>
+            SelectPage(serviceButton!, "TranslationSettings", Service)));
+        serviceButton = AddPage("模型服务", "TranslationSettings", Service);
+        void SyncService() => serviceButton.Visibility = PluginCatalog.Current.Translation.Enabled
+            ? Visibility.Visible : Visibility.Collapsed;
+        navigation.Loaded += (_, _) => { SyncService(); PluginCatalog.Current.Translation.Changed += SyncService; };
+        navigation.Unloaded += (_, _) => PluginCatalog.Current.Translation.Changed -= SyncService;
         SelectPage(generalButton, "GeneralSettings", () => general);
         return layout;
 
@@ -219,7 +232,7 @@ public sealed class MainWindow : Window
             {
                 "GeneralSettings" => "M1 5H5 M11 5H21 M5 5A3 3 0 1 0 11 5A3 3 0 1 0 5 5 M1 17H11 M17 17H21 M11 17A3 3 0 1 0 17 17A3 3 0 1 0 11 17",
                 "HotKeySettings" => "M3 4H21Q23 4 23 6V18Q23 20 21 20H3Q1 20 1 18V6Q1 4 3 4Z M5 8H6 M10 8H11 M15 8H16 M19 8H19.5 M5 12H6 M10 12H11 M15 12H16 M19 12H19.5 M8 16H16",
-                "RecognitionSettings" => "M1 7V3Q1 1 3 1H7 M15 1H19Q21 1 21 3V7 M21 15V19Q21 21 19 21H15 M7 21H3Q1 21 1 19V15 M6 8H16 M6 14H13",
+                "Plugins" => "M2 2H10V10H2Z M14 2H22V10H14Z M2 14H10V22H2Z M18 14V22 M14 18H22",
                 "TranslationSettings" => "M1 4H14 M7 1V4 M11 4Q10 13 2 17 M4 8Q6 12 10 14 M12 21L17 9L22 21 M14 17H20",
                 _ => throw new ArgumentOutOfRangeException(nameof(id))
             };
@@ -272,23 +285,12 @@ public sealed class MainWindow : Window
     {
         var general = new StackPanel();
         general.Children.Add(DesktopStyle.Heading("常规"));
-        var closeRow = new Grid { Margin = new Thickness(0, 20, 0, 0) };
-        closeRow.ColumnDefinitions.Add(new() { Width = new GridLength(2, GridUnitType.Star) });
-        closeRow.ColumnDefinitions.Add(new() { Width = new GridLength(3, GridUnitType.Star) });
-        var closeLabel = DesktopStyle.Label("关闭窗口时", 14, DesktopStyle.Ink);
-        closeLabel.VerticalAlignment = VerticalAlignment.Center;
-        closeRow.Children.Add(closeLabel);
         var behavior = new ComboBox
         {
             ItemsSource = new[] { "最小化到任务栏", "询问", "退出" },
-            SelectedIndex = (int)closeBehavior,
-            Margin = new Thickness(6, 0, 0, 0)
+            SelectedIndex = (int)closeBehavior
         };
-        DesktopStyle.Field(behavior);
-        AutomationProperties.SetAutomationId(behavior, "CloseBehavior");
-        AutomationProperties.SetLabeledBy(behavior, closeLabel);
-        var description = DesktopStyle.Label(DescribeCloseBehavior(closeBehavior), 13, DesktopStyle.Muted);
-        description.Margin = new Thickness(0, 10, 0, 0);
+        var description = DesktopStyle.Description(DescribeCloseBehavior(closeBehavior));
         AutomationProperties.SetAutomationId(description, "CloseBehaviorDescription");
         behavior.SelectionChanged += (_, _) =>
         {
@@ -306,10 +308,8 @@ public sealed class MainWindow : Window
                 behavior.SelectedIndex = (int)closeBehavior;
             }
         };
-        Grid.SetColumn(behavior, 1);
-        closeRow.Children.Add(behavior);
-        general.Children.Add(closeRow);
-        general.Children.Add(description);
+        general.Children.Add(DesktopStyle.Preference("关闭窗口时", description, behavior, "CloseBehavior"));
+        if (recognizer is RecognitionOptions options) general.Children.Add(options.BuildSettingsForm());
         status.Margin = new Thickness(0, 6, 0, 0);
         general.Children.Add(status);
         general.Children.Add(new Border { Height = 1, Background = DesktopStyle.Line, Margin = new Thickness(0, 22, 0, 18) });
@@ -404,12 +404,12 @@ public sealed class MainWindow : Window
     {
         Title = $"{CapinBrand.Name} 设置";
         var area = SystemParameters.WorkArea;
-        MinWidth = Math.Min(400, area.Width);
-        MinHeight = 0;
-        Width = Math.Min(640, area.Width);
+        MinWidth = Math.Min(720, area.Width);
+        MinHeight = Math.Min(480, Math.Max(0, area.Height - 20));
+        Width = Math.Min(900, area.Width);
         MaxHeight = Math.Max(0, area.Height - 20);
         SizeToContent = SizeToContent.Manual;
-        Height = Math.Min(438, MaxHeight);
+        Height = Math.Min(600, MaxHeight);
         Content = settingsView;
     }
 
@@ -466,7 +466,7 @@ public sealed class MainWindow : Window
         Activate();
     }
 
-    internal void StartTranslate() => BeginCapture(CaptureGoal.Translate);
+    internal void StartTranslate() { if (PluginCatalog.Current.Translation.Enabled) BeginCapture(CaptureGoal.Translate); }
     internal void StartCapture() => BeginCapture(CaptureGoal.Pin);
     internal void PinWindowAtCursor()
     {
@@ -587,19 +587,23 @@ public sealed class MainWindow : Window
         }
         if(result is null || closed || operation!=version) return;
         var snapshot = result.Image;
+        if (goal == CaptureGoal.Translate && !result.RecognizeOnly)
+        {
+            if (PluginCatalog.Current.Translation.Enabled && liveTranslator is ConfiguredTranslator vision)
+                PluginCatalog.Current.Translation.CreatePreview(snapshot, settings, vision).Show();
+            return;
+        }
         var pin = new PinWindow(snapshot, recognizer, liveTranslator, settings, ++nextPinNumber);
         ShowPin(pin, activate: goal == CaptureGoal.Pin);
         if (result.RecognizeOnly)
-            pin.OpenRecognition(translate: false, copyText: true);
-        else if (goal == CaptureGoal.Translate)
-            pin.OpenRecognition(translate: true, copyText: false);
+            pin.OpenRecognition(copyText: true);
     }
     internal void PinClipboard()
     {
         try {
             var p=PinWindow.FromClipboard(recognizer,liveTranslator,settings,++nextPinNumber);
-            if(p is not null) ShowPin(p); else {ShowWorkbench();work.Message("剪贴板中没有可钉住的图片或文字。支持 PNG、TIFF、位图和纯文本。");}
-        } catch(Exception) {ShowWorkbench();work.Message("剪贴板暂不可用。");}
+            if(p is not null) ShowPin(p); else {MessageBox.Show("剪贴板中没有可钉住的图片或文字。", "Capin");}
+        } catch(Exception) {MessageBox.Show("剪贴板暂不可用。", "Capin");}
     }
     private async Task<DesktopCaptureResult?> CaptureDesktopAsync(CaptureGoal goal, long version, PixelRect? directWindow,
         IntPtr foreground)
@@ -641,9 +645,9 @@ public sealed class MainWindow : Window
                 displays.SequenceEqual(last.Displays) && VisibleWindowBounds(frames, last.Area) == last.Area
                 ? last.Area : null;
             desktopSelection = new DesktopSelection(frames, placeWindow, goal switch {
-                CaptureGoal.Translate => "翻译",
+                CaptureGoal.Translate => "预览翻译",
                 _ => "钉住"
-            }, confirmOnRelease: goal == CaptureGoal.Pin, windowBoundsAtCursor: windowBoundsAtCursor,
+            }, confirmOnRelease: true, windowBoundsAtCursor: windowBoundsAtCursor,
                 windowTargetAtCursor: windowTargetAtCursor) { PreviousArea = previous };
             snapshot = await desktopSelection.SelectAsync();
             if (!closed && operation == version && snapshot is { Scrolling: true, Bounds: { } region })
@@ -741,9 +745,9 @@ public sealed class MainWindow : Window
 
     private void ShowPinAt(PinWindow pinWindow, bool activate, RecentPin? previous)
     {
-        pinWindow.PinTranslation += PinTranslation;
+        pinWindow.PinEditedCopy = image => ShowPin(
+            new PinWindow(image, recognizer, liveTranslator, settings, ++nextPinNumber), activate: true);
         pinWindow.ClickThroughEnabled += number => NotifyPinClickThrough?.Invoke(number);
-        pinWindow.OpenTextInWorkbench+=text=>{ShowWorkbench();work.OpenDraft(text);};
         pinWindow.WindowStartupLocation = WindowStartupLocation.Manual;
         pinWindow.ShowActivated = activate;
         var workArea = SystemParameters.WorkArea;

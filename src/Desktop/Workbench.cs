@@ -26,6 +26,7 @@ internal sealed class Workbench : UserControl
     private readonly Button explain = DesktopStyle.Action("学习笔记", "GenerateNotes", quiet: true);
     private readonly TextBox notes = Editor("WorkbenchNotes", true);
     private StudyTranslation? study;
+    internal Action<PixelImage>? PreviewClipboardImage { get; set; }
     internal Action<string>? PinTranslation { get; set; }
     private CancellationTokenSource? active;
     private Func<Task>? retry;
@@ -111,7 +112,13 @@ internal sealed class Workbench : UserControl
                 Message("剪贴板中没有可翻译的图片或文字。");
                 return;
             }
-            await SubmitAsync(value.Image is null ? value.Text! : "", value.Image);
+            if (value.Image is not null)
+            {
+                try { PreviewClipboardImage?.Invoke(value.Image); }
+                catch (Exception error) { Message(Error(error)); }
+                return;
+            }
+            await SubmitAsync(value.Text!);
         };
         actions.Children.Add(clipboard);
         pin.Margin = explain.Margin = submit.Margin;
@@ -156,6 +163,12 @@ internal sealed class Workbench : UserControl
             }
             UpdateCommands();
         };
+        Loaded += (_, _) =>
+        {
+            PluginCatalog.Current.Learning.Changed += UpdateLearning;
+            UpdateLearning();
+        };
+        Unloaded += (_, _) => PluginCatalog.Current.Learning.Changed -= UpdateLearning;
         target.TextChanged += (_, _) => UpdateCommands();
         UpdateCommands();
         source.PreviewKeyDown += async (_,e) => {
@@ -183,11 +196,24 @@ internal sealed class Workbench : UserControl
         return DesktopStyle.Card(panel);
     }
 
+    private void UpdateLearning()
+    {
+        if (!PluginCatalog.Current.Learning.Enabled)
+        {
+            if (study is not null && active is not null) Cancel();
+            notes.Clear();
+            notes.Visibility = Visibility.Collapsed;
+            explain.Content = "学习笔记";
+        }
+        UpdateCommands();
+    }
+
     private void UpdateCommands()
     {
         submit.IsEnabled = copySource.IsEnabled = !string.IsNullOrWhiteSpace(source.Text);
-        explain.Visibility = study is null ? Visibility.Collapsed : Visibility.Visible;
-        explain.IsEnabled = active is null && study is not null;
+        var canExplain = study is not null && PluginCatalog.Current.Learning.Enabled;
+        explain.Visibility = canExplain ? Visibility.Visible : Visibility.Collapsed;
+        explain.IsEnabled = active is null && canExplain;
         pin.IsEnabled = copyTarget.IsEnabled = !string.IsNullOrWhiteSpace(target.Text);
         cancel.Visibility = active is not null ? Visibility.Visible : Visibility.Collapsed;
         retryButton.Visibility = retry is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -232,7 +258,7 @@ internal sealed class Workbench : UserControl
 
     private async Task ExplainAsync()
     {
-        if (study is not { } result || active is not null) return;
+        if (!PluginCatalog.Current.Learning.Enabled || study is not { } result || active is not null) return;
         if (!string.IsNullOrEmpty(notes.Text))
         {
             notes.Visibility = notes.IsVisible ? Visibility.Collapsed : Visibility.Visible;

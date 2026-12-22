@@ -235,11 +235,17 @@ internal sealed class HotKeySettingsPanel : StackPanel
             status.Text = error.Message;
     }
 
-    private void Refresh(HotKeyCommand command)
+    internal void Refresh(HotKeyCommand command)
     {
         var row = rows[command];
         var gesture = saved[command];
         SetKeyCaption(row.Gesture, gesture?.ToString() ?? "未设置");
+        if (command == HotKeyCommand.CaptureTranslate)
+        {
+            var visibility = PluginCatalog.Current.Translation.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            row.Frame.Visibility = visibility;
+            Children[Children.IndexOf(row.Frame) - 1].Visibility = visibility;
+        }
         SetRowStatus(row, gesture is HotKeyGesture configured && !isActive(command, configured)
             ? "注册失败" : string.Empty);
     }

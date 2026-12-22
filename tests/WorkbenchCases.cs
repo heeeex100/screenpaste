@@ -68,6 +68,11 @@ internal static partial class TranslationWindowCases
             translator.Notes[1].Result.SetResult(new("句意甲", "表达甲", "词汇甲"));
             await Until(() => notes.Text.Contains("词汇甲"), "Retried learning notes");
 
+            var learning = Dodo.Desktop.PluginCatalog.Current.Learning;
+            Require(learning.SetEnabled(false) && !Find<Button>(window, "GenerateNotes").IsVisible &&
+                notes.Text == "" && target.Text == "译文甲", "Disabling notes must preserve the translation");
+            Require(learning.SetEnabled(true) && translator.Notes.Count == 2, "Re-enabling must not send a request");
+
             source.Text = "slow new draft";
             Require(pinned == "译文甲" && notes.Text == "" && notes.Visibility == Visibility.Collapsed,
                 "New draft changed the pin or kept stale notes");
