@@ -284,6 +284,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
                 model.document = previous.document
                 model.color = previous.color
                 model.width = previous.width
+                model.fontSize = previous.fontSize
                 editor.close()
             }
             model.tool = tool
@@ -327,6 +328,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         }
         model.color = pin.penColor
         model.width = pin.penWidth
+        model.fontSize = pin.fontSize
         if let saved = pin.savedDocument { model.document = saved }
         return model
     }
@@ -350,6 +352,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
             document.markExported()
             pin.penColor = canvas.model.color
             pin.penWidth = canvas.model.width
+            pin.fontSize = canvas.model.fontSize
             pin.savedDocument = document
             pin.content = PinContent(image: image, text: nil)
             pin.inspector.cancel()
@@ -455,6 +458,7 @@ final class ScreenPin: NSObject, NSWindowDelegate {
 
     fileprivate(set) var content: PinContent
     fileprivate var penColor = 0
+    fileprivate var fontSize: CGFloat = 27
     fileprivate var penWidth: CGFloat = 4
     fileprivate var savedDocument: PinEditDocument?
     let lifetime: PinLifetime

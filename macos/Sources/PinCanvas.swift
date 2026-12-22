@@ -102,21 +102,36 @@ final class PinCanvas: NSView {
     private func beginCaption(at point: CGPoint) {
         let field = NSTextField()
         field.placeholderString = "输入文字，回车确认"
-        field.font = .systemFont(ofSize: max(12, (11 + model.width * 4) * factor))
-        field.textColor = PinEditor.colors[model.color].1
         field.isBordered = false
         field.focusRingType = .none
         field.drawsBackground = true
         field.target = self
         field.action = #selector(acceptCaption)
         (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        textField = field
+        addSubview(field)
+        updateCaptionStyle()
+        window?.makeFirstResponder(field)
+    }
+
+    func updateCaptionStyle() {
+        guard let field = textField, let anchor = model.anchor else { return }
+        let point = CGPoint(x: picture.minX + anchor.x * factor, y: picture.minY + anchor.y * factor)
+        let input = field.currentEditor()
+        let selection = input?.selectedRange
+        let font = NSFont.systemFont(ofSize: max(12, model.fontSize * factor), weight: .semibold)
+        let color = PinEditor.colors[model.color].1
+        field.font = font
+        // White and black captions must stay visible in either system appearance.
+        field.backgroundColor = color == .white ? .black : .white
+        field.textColor = color
+        input?.font = font
+        input?.textColor = color
         let width = min(bounds.width, max(150, bounds.width - point.x))
         let height = min(bounds.height, field.fittingSize.height + 4)
         field.frame = CGRect(x: min(point.x, bounds.width - width), y: min(point.y, bounds.height - height),
                              width: width, height: height)
-        textField = field
-        addSubview(field)
-        window?.makeFirstResponder(field)
+        if let selection { input?.selectedRange = selection }
     }
 
     @objc private func acceptCaption() { _ = commitCaption() }
@@ -242,7 +257,7 @@ final class PinCanvas: NSView {
             if model.hasText { mark.draw(in: c) }
             else {
                 c.setFillColor(mark.color.cgColor)
-                c.fill(CGRect(origin: anchor, size: CGSize(width: 2/factor, height: 11+4*mark.width)))
+                c.fill(CGRect(origin: anchor, size: CGSize(width: 2/factor, height: mark.fontSize)))
             }
         }
     }

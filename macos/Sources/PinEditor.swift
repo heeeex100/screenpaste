@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor
 final class PinEditor: ObservableObject {
+    static let fontSizes = [18, 27, 36]
     static let widths = [2, 4, 7]
     static let colors: [(String, NSColor)] = [
         ("红色", .init(srgbRed: 228/255, green: 53/255, blue: 70/255, alpha: 1)),
@@ -15,6 +16,7 @@ final class PinEditor: ObservableObject {
     @Published var tool: PinTool = .rectangle
     @Published var color = 0
     @Published var width: CGFloat = 4
+    @Published var fontSize: CGFloat = 27
     @Published var caption = ""
     @Published var anchor: CGPoint?
     @Published var status = ""
@@ -33,7 +35,7 @@ final class PinEditor: ObservableObject {
     }
 
     func mark(at point: CGPoint) -> PinMark {
-        PinMark(tool: tool, start: point, color: Self.colors[color].1, width: width, caption: caption)
+        PinMark(tool: tool, start: point, color: Self.colors[color].1, width: width, fontSize: fontSize, caption: caption)
     }
 
     func edit(_ operation: (inout PinEditDocument) throws -> Void) -> Bool {
@@ -97,7 +99,7 @@ final class PinEditor: ObservableObject {
 struct PinEditorView: View {
     @ObservedObject var model: PinEditor
     @FocusState private var typing: Bool
-    private var colorsVisible: Bool { ![.mosaic, .blackout, .crop].contains(model.tool) }
+    private var colorsVisible: Bool { model.tool.hasStylePalette }
 
     var body: some View {
         GeometryReader { geo in
@@ -162,7 +164,14 @@ struct PinEditorView: View {
                 }
                 Divider().frame(height: 18)
             }
-            if colorsVisible || model.tool == .mosaic {
+            if model.tool == .text {
+                Picker("字号", selection: $model.fontSize) {
+                    ForEach(PinEditor.fontSizes, id: \.self) { size in
+                        Text("\(size)").tag(CGFloat(size))
+                    }
+                }
+                .labelsHidden().pickerStyle(.segmented).fixedSize().help("字号（像素）")
+            } else if colorsVisible || model.tool == .mosaic {
                 ForEach(PinEditor.widths, id: \.self) { w in
                     Button { model.width = CGFloat(w) } label: {
                         Capsule().frame(width: 20, height: CGFloat(w)).frame(width: 30, height: 24)

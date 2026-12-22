@@ -4,6 +4,8 @@ enum PinTool: String, CaseIterable {
     case crop = "裁剪", rectangle = "矩形", arrow = "箭头", pen = "画笔"
     case text = "文字", mosaic = "马赛克", blackout = "遮挡"
 
+    var hasStylePalette: Bool { [.pen, .arrow, .rectangle, .text].contains(self) }
+
     var icon: String {
         switch self {
         case .crop: "crop"
@@ -48,6 +50,7 @@ struct PinMark {
     var path: [CGPoint] = []
     var color: NSColor = .systemRed
     var width: CGFloat = 4
+    var fontSize: CGFloat = 27
     var caption = ""
     var end: CGPoint { path.last ?? start }
     var rect: CGRect {
@@ -96,7 +99,7 @@ struct PinMark {
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
             (caption as NSString).draw(at: start, withAttributes: [
-                .font: NSFont.systemFont(ofSize: 11 + width * 4, weight: .semibold), .foregroundColor: color
+                .font: NSFont.systemFont(ofSize: fontSize, weight: .semibold), .foregroundColor: color
             ])
             NSGraphicsContext.restoreGraphicsState()
         case .blackout:

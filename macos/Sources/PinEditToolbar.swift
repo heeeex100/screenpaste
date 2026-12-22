@@ -50,13 +50,20 @@ final class PinEditToolbar: NSView {
     }
 
     private func refreshChoices() {
-        guard let editor, editor.tool == .pen else { return }
+        guard let editor, editor.tool.hasStylePalette else { return }
+        let isText = editor.tool == .text
+        let sizes = isText ? PinEditor.fontSizes : PinEditor.widths
         for button in choices {
             let index = button.tag
             let isColor = index < PinEditor.colors.count
             let color = isColor ? PinEditor.colors[index].1 : NSColor.labelColor
-            let width = isColor ? 0 : CGFloat(PinEditor.widths[index - PinEditor.colors.count])
-            let selected = isColor ? editor.color == index : editor.width == width
+            let width = isColor ? 0 : CGFloat(sizes[index - PinEditor.colors.count])
+            let selected = isColor ? editor.color == index : (isText ? editor.fontSize : editor.width) == width
+            if !isColor {
+                let label = (isText ? "字号" : "线宽") + " \(Int(width)) px"
+                button.toolTip = label
+                button.setAccessibilityLabel(label)
+            }
             button.setAccessibilityValue(selected ? 1 : 0)
             button.image = NSImage(size: CGSize(width: 24, height: 24), flipped: false) { rect in
                 if selected {
@@ -72,6 +79,12 @@ final class PinEditToolbar: NSView {
                     dot.fill()
                     NSColor.gray.withAlphaComponent(0.4).setStroke()
                     dot.stroke()
+                } else if isText {
+                    let number = NSAttributedString(string: String(Int(width)), attributes: [
+                        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                        .foregroundColor: color
+                    ])
+                    number.draw(at: CGPoint(x: (24 - number.size().width)/2, y: (24 - number.size().height)/2))
                 } else {
                     NSBezierPath(roundedRect: CGRect(x: 4, y: 12 - width/2, width: 16, height: width),
                                  xRadius: width/2, yRadius: width/2).fill()
@@ -82,14 +95,20 @@ final class PinEditToolbar: NSView {
     }
 
     @objc private func applyChoice(_ button: NSButton) {
-        guard let editor, editor.tool == .pen else { return }
+        guard let editor, editor.tool.hasStylePalette else { return }
         if button.tag < PinEditor.colors.count {
             editor.color = button.tag
+        } else if editor.tool == .text {
+            editor.fontSize = CGFloat(PinEditor.fontSizes[button.tag - PinEditor.colors.count])
         } else {
             editor.width = CGFloat(PinEditor.widths[button.tag - PinEditor.colors.count])
         }
         refreshChoices()
-        window?.makeFirstResponder(editor.canvas)
+        if editor.tool == .text && editor.anchor != nil {
+            editor.canvas?.updateCaptionStyle()
+        } else {
+            window?.makeFirstResponder(editor.canvas)
+        }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -100,7 +119,7 @@ final class PinEditToolbar: NSView {
     func select(_ model: PinEditor?) {
         editor = model
         let tool = model?.tool
-        paletteOpen = tool == .pen
+        paletteOpen = tool?.hasStylePalette == true
         refreshChoices()
         for (button, item) in zip(tools, PinTool.allCases) {
             button.contentTintColor = item == tool ? .controlAccentColor : nil
@@ -190,7 +209,7 @@ final class PinEditToolbar: NSView {
         case compact:
             let menu = NSMenu()
             var buttons = tools
-            if editor?.tool == .pen && palette.isHidden { buttons += choices }
+            if editor?.tool.hasStylePalette == true && palette.isHidden { buttons += choices }
             buttons += [undoButton, detailButton, doneButton]
             for button in buttons where !button.isHidden {
                 if button === choices.first || button === undoButton { menu.addItem(.separator()) }
@@ -205,7 +224,7 @@ final class PinEditToolbar: NSView {
         case detailButton: edit?(nil)
         default:
             let tool = PinTool.allCases[sender.tag]
-            if tool == .pen && editor?.tool == .pen {
+            if tool.hasStylePalette && editor?.tool == tool {
                 paletteOpen.toggle()
                 superview?.needsLayout = true
             } else {
@@ -229,7 +248,7 @@ final class PinEditToolbar: NSView {
         let width = row.fittingSize.width + 12
         let fitsPalette = area.width >= palette.frame.width + 12 && area.height >= 116
         palette.isHidden = !paletteOpen || !fitsPalette
-        let narrow = area.width < width + 16 || (editor?.tool == .pen && !fitsPalette)
+        let narrow = area.width < width + 16 || (editor?.tool.hasStylePalette == true && !fitsPalette)
         row.isHidden = narrow
         compact.isHidden = !narrow
         let mainWidth = narrow ? 38 : width
