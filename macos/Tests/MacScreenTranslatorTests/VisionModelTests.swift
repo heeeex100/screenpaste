@@ -3,6 +3,50 @@ import XCTest
 @testable import MacScreenTranslator
 
 final class VisionModelTests: XCTestCase {
+    func testLargeUploadKeepsDimensionsAndReducesBody() throws {
+        let settings = VisionModelSettings(baseURL: "https://vision-test.invalid", model: "test", apiKey: "test")
+        let context = try XCTUnwrap(CGContext(data: nil, width: 1198, height: 442, bitsPerComponent: 8,
+            bytesPerRow: 1198 * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt32.self)
+        var seed: UInt32 = 1234
+        for i in 0..<(1198 * 442) {
+            seed = seed &* 1664525 &+ 1013904223
+            pixels[i] = seed | 0xff000000
+        }
+        let image = try XCTUnwrap(context.makeImage())
+        let original = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        let body = try XCTUnwrap(ImageRecognition.makeRequest(image: image, settings: settings).httpBody)
+        XCTAssertLessThan(body.count, original.count / 2)
+        let json = try JSONSerialization.jsonObject(with: body) as! [String: Any]
+        let messages = json["messages"] as! [[String: Any]]
+        let parts = messages[0]["content"] as! [[String: Any]]
+        let url = (parts[1]["image_url"] as! [String: String])["url"]!
+        XCTAssertTrue(url.hasPrefix("data:image/jpeg;base64,"))
+        let bytes = try XCTUnwrap(Data(base64Encoded: String(url.split(separator: ",")[1])))
+        let decoded = try XCTUnwrap(NSBitmapImageRep(data: bytes))
+        XCTAssertEqual(decoded.pixelsWide, image.width)
+        XCTAssertEqual(decoded.pixelsHigh, image.height)
+    }
+
+    @MainActor
+    func testInterruptedUploadReportsConnectionLoss() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [VisionResponseProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let context = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
+            bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        do {
+            _ = try await ImageRecognition.recognize(try XCTUnwrap(context.makeImage()), configuration: .model(
+                .init(baseURL: "https://vision-test.invalid/reset", model: "test", apiKey: "test")), session: session)
+            XCTFail("Unexpected success")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("-1005"))
+        }
+    }
+
     @MainActor
     func testCloudRecognitionUsesImageRequestAndParsesResponseWithoutNetwork() async throws {
         let configuration = URLSessionConfiguration.ephemeral
@@ -62,6 +106,10 @@ private final class VisionResponseProtocol: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "vision-test.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if request.url?.path.hasPrefix("/reset/") == true {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
