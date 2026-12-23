@@ -102,6 +102,7 @@ final class TranslationStore: ObservableObject {
     private var previousImage: CGImage?
     private(set) var failedImage: CGImage?
     @AppStorage("capinTranslationStyle") var style = TranslationStyle.natural
+    var presentImage: ((CGImage) -> Void)?
     var pluginsChanged: (() -> Void)?
 
     func changePlugin(_ plugin: CapinPlugin, _ change: PluginCatalog.Change) throws {
@@ -136,6 +137,7 @@ final class TranslationStore: ObservableObject {
             status = "请在设置的插件页安装并启用图片翻译。"
             return
         }
+        if let presentImage { presentImage(image); return }
         if isTranslating { cancelTranslation() }
         previewError = nil
         preview = Preview(image: image, hideOnCancel: hideOnCancel)
@@ -224,10 +226,10 @@ final class TranslationStore: ObservableObject {
     typealias LearningOperation = (String, String, String, String, APIProvider) async throws -> LearningNote
     typealias TranslationOperation = (String, String, String, String, APIProvider) async throws -> String
     typealias ImageRecognitionOperation = (CGImage, ImageRecognitionConfiguration) async throws -> String
-    private let imageRecognitionOperation: ImageRecognitionOperation
+    let imageRecognitionOperation: ImageRecognitionOperation
     private let translationOperation: TranslationOperation
     @Published private(set) var activeCaptureMode: CaptureOperation?
-    private let learningOperation: LearningOperation?
+    let learningOperation: LearningOperation?
     private let learningTask = LearningNoteTask()
     @Published private(set) var state: TranslationState = .idle
 
@@ -473,7 +475,12 @@ final class TranslationStore: ObservableObject {
 
     @discardableResult
     func translateClipboard(from pasteboard: NSPasteboard = .general, hideOnCancel: Bool = false) -> Task<Void, Never>? {
-        switch ClipboardInput.read(from: pasteboard) {
+        translateClipboard(ClipboardInput.read(from: pasteboard), hideOnCancel: hideOnCancel)
+    }
+
+    @discardableResult
+    func translateClipboard(_ input: ClipboardInput, hideOnCancel: Bool = false) -> Task<Void, Never>? {
+        switch input {
         case .image(let image):
             previewImage(image, hideOnCancel: hideOnCancel)
             return nil
@@ -693,7 +700,7 @@ final class TranslationStore: ObservableObject {
         String(format: "%.2f 秒", Date().timeIntervalSince(start))
     }
 
-    private nonisolated static func callLearning(text: String, translation: String, apiKey: String, model: String, provider: APIProvider, instruction: String) async throws -> LearningNote {
+    nonisolated static func callLearning(text: String, translation: String, apiKey: String, model: String, provider: APIProvider, instruction: String) async throws -> LearningNote {
         let body: [String: Any] = ["model": model, "temperature": 0.3, "messages": [
             ["role": "system", "content": instruction],
             ["role": "user", "content": "原文：\n\(text)\n\n译文：\n\(translation)"]

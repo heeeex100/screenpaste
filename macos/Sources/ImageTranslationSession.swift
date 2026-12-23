@@ -1,0 +1,168 @@
+import SwiftUI
+
+/// One pinned image owns its requests and results. Only preferences and plugins are shared.
+@MainActor
+final class ImageTranslationSession: ObservableObject {
+    let image: CGImage
+    let store: TranslationStore
+    @Published var language: String
+    @Published var style: TranslationStyle
+    @Published private(set) var result: TranslationDisplayResult?
+    @Published private(set) var translatedLanguage = ""
+    @Published private(set) var confirming = true
+    @Published private(set) var sending = false
+    @Published private(set) var error: String?
+    @Published private(set) var note: LearningNote?
+    @Published private(set) var noteError: String?
+    @Published private(set) var loadingNote = false
+    @Published private(set) var expanded = false
+    @Published private(set) var revision = 0
+    var resize: ((Bool) -> Void)?
+    var close: (() -> Void)?
+    var configure: (() -> Void)?
+    private var upload: Task<Void, Never>?
+    private let notes = LearningNoteTask()
+    private var closed = false
+
+    struct Profile: Equatable {
+        let address, model, key, textModel, textKey: String
+        let provider: APIProvider
+        let shared: Bool
+        @MainActor init(_ store: TranslationStore) {
+            let image = store.imageService
+            (address, model, key) = (image.baseURL, image.model, image.apiKey)
+            (provider, textModel, textKey, shared) = (store.provider, store.model, store.apiKey, store.usesTextService)
+        }
+    }
+    private var translatedWith: Profile?
+
+    init(_ image: CGImage, store: TranslationStore) {
+        self.image = image
+        self.store = store
+        language = store.targetLanguage
+        style = store.style
+    }
+
+    @discardableResult
+    func send(_ displayed: Profile) -> Task<Void, Never>? {
+        guard !closed, confirming, !sending else { return nil }
+        store.refreshPlugins()
+        guard !closed, store.plugins.enabled(.image), store.imageServiceProblem == nil else { return nil }
+        guard displayed == Profile(store) else { error = "服务已更改，请核对后重新确认。"; return nil }
+        var settings = store.imageService
+        do { settings.instruction = try store.plugins.prompt(language: language, style: style) }
+        catch { self.error = error.localizedDescription; return nil }
+        let operation = store.imageRecognitionOperation
+        error = nil
+        sending = true
+        let task = Task { [weak self, image, language] in
+            do {
+                try Task.checkCancellation()
+                let raw = try await operation(image, .model(settings))
+                try Task.checkCancellation()
+                guard let self, !self.closed else { return }
+                let result = try PluginCatalog.parse(raw, allowMissingSource: true)
+                self.clearNotes()
+                self.result = result
+                self.translatedWith = displayed
+                self.translatedLanguage = language
+                self.revision += 1
+                self.confirming = false
+            } catch {
+                guard !Task.isCancelled, let self, !self.closed else { return }
+                self.error = error.localizedDescription
+            }
+            self?.sending = false
+            self?.upload = nil
+        }
+        upload = task
+        return task
+    }
+
+    func retranslate() {
+        setExpanded(false)
+        error = nil
+        confirming = true
+    }
+
+    func cancel() {
+        if sending {
+            upload?.cancel()
+            upload = nil
+            sending = false
+            error = "已取消发送。"
+        } else if loadingNote && expanded {
+            notes.cancel()
+            loadingNote = false
+            noteError = "已取消生成笔记。"
+        } else if expanded {
+            setExpanded(false)
+        } else if confirming && result != nil {
+            confirming = false
+            error = nil
+        } else { close?() }
+    }
+
+    func setExpanded(_ value: Bool) {
+        guard expanded != value else { return }
+        expanded = value
+        resize?(value)
+    }
+
+    @discardableResult
+    func showNotes(retry: Bool = false) -> Task<Void, Never>? {
+        guard !closed, !confirming, let result, store.plugins.enabled(.notes) else { return nil }
+        setExpanded(true)
+        guard !loadingNote, note == nil, retry || noteError == nil else { return nil }
+        guard !result.source.isEmpty else { noteError = "模型未返回原文，无法生成阅读笔记。"; return nil }
+        let profile = Profile(store)
+        guard profile == translatedWith else {
+            noteError = "模型服务已更改，请重新翻译并确认服务。"
+            return nil
+        }
+        guard !profile.textKey.isEmpty, !profile.textModel.isEmpty else {
+            noteError = "请配置文字翻译服务后重试。"
+            return nil
+        }
+        let instruction: String
+        do { instruction = try store.plugins.instruction(.notes) }
+        catch { noteError = error.localizedDescription; return nil }
+        noteError = nil
+        loadingNote = true
+        let operation = store.learningOperation
+        return notes.start(operation: {
+            if let operation {
+                return try await operation(result.source, result.translation, profile.textKey, profile.textModel, profile.provider)
+            }
+            return try await TranslationStore.callLearning(text: result.source, translation: result.translation,
+                apiKey: profile.textKey, model: profile.textModel, provider: profile.provider, instruction: instruction)
+        }, completion: { [weak self] outcome in
+            guard let self else { return }
+            self.loadingNote = false
+            switch outcome {
+            case .success(let value): self.note = value
+            case .failure(let error): self.noteError = error.localizedDescription
+            }
+        })
+    }
+
+    private func clearNotes() {
+        notes.cancel()
+        loadingNote = false
+        note = nil
+        noteError = nil
+    }
+
+    func syncPlugins() {
+        if !store.plugins.enabled(.image) { shutdown(); close?() }
+        else if !store.plugins.enabled(.notes) { clearNotes(); setExpanded(false) }
+    }
+
+    func shutdown() {
+        closed = true
+        upload?.cancel()
+        upload = nil
+        sending = false
+        clearNotes()
+    }
+}

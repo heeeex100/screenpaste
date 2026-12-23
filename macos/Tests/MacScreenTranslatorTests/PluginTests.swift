@@ -226,6 +226,109 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(store.translation, "之前")
     }
 
+    func testImageSessionConsentCacheAndRetranslation() async throws {
+        var images = 0, notes = 0
+        let store = TranslationStore(apiKey: "mock", plugins: try pluginFixture(),
+            learningOperation: { source, translated, _, _, _ in
+                notes += 1
+                XCTAssertEqual(source, "Bird")
+                XCTAssertEqual(translated, "鸟")
+                return LearningNote(summary: "句意", keyPoints: "表达", words: "词汇")
+            }, imageRecognitionOperation: { _, _ in
+                images += 1
+                if images == 2 { throw URLError(.notConnectedToInternet) }
+                return "Bird\n<<<TRANSLATION>>>\n鸟"
+            })
+        store.source = "草稿"
+        store.translation = "draft"
+        let session = ImageTranslationSession(try sample(), store: store)
+        let profile = ImageTranslationSession.Profile(store)
+        XCTAssertEqual(images, 0)
+        let first = session.send(profile)
+        XCTAssertNil(session.send(profile))
+        await first?.value
+        XCTAssertEqual(images, 1)
+        XCTAssertEqual(notes, 0)
+        await session.showNotes()?.value
+        session.cancel()
+        XCTAssertNil(session.showNotes())
+        XCTAssertEqual(images + notes, 2)
+        session.retranslate()
+        await session.send(profile)?.value
+        XCTAssertNotNil(session.error)
+        XCTAssertEqual(session.result?.translation, "鸟")
+        XCTAssertNotNil(session.note)
+        session.cancel()
+        XCTAssertFalse(session.confirming)
+        session.retranslate()
+        await session.send(profile)?.value
+        XCTAssertNil(session.note)
+        XCTAssertEqual(store.source, "草稿")
+        XCTAssertEqual(store.translation, "draft")
+        store.apiKey = "changed"
+        XCTAssertNil(session.showNotes())
+        XCTAssertNotNil(session.noteError)
+        session.retranslate()
+        XCTAssertNil(session.send(profile))
+        XCTAssertEqual(images, 3)
+    }
+
+    func testImageWindowsIgnoreLateResultsAndProtectOtherImages() async throws {
+        var pending: CheckedContinuation<String, Never>?
+        let firstImage = try sample()
+        let store = TranslationStore(apiKey: "mock", plugins: try pluginFixture(),
+            imageRecognitionOperation: { image, _ in
+                if image === firstImage { return await withCheckedContinuation { pending = $0 } }
+                return "<<<TRANSLATION>>>\n第二张"
+            })
+        let a = ImageTranslationSession(firstImage, store: store)
+        let b = ImageTranslationSession(try sample(), store: store)
+        let first = a.send(.init(store))
+        await b.send(.init(store))?.value
+        XCTAssertTrue(a.sending)
+        XCTAssertEqual(b.result?.translation, "第二张")
+        XCTAssertNil(b.showNotes())
+        XCTAssertNotNil(b.noteError)
+        a.shutdown()
+        pending?.resume(returning: "Late\n<<<TRANSLATION>>>\n迟到")
+        await first?.value
+        XCTAssertNil(a.result)
+        XCTAssertEqual(b.result?.translation, "第二张")
+        XCTAssertNil(a.send(.init(store)))
+    }
+
+    func testImageSessionNoteRetryAndPluginShutdown() async throws {
+        var notes = 0, images = 0
+        var pending: CheckedContinuation<LearningNote, Never>?
+        let store = TranslationStore(apiKey: "mock", plugins: try pluginFixture(),
+            learningOperation: { _, _, _, _, _ in
+                notes += 1
+                if notes == 1 { throw URLError(.timedOut) }
+                return await withCheckedContinuation { pending = $0 }
+            }, imageRecognitionOperation: { _, _ in
+                images += 1
+                return "Hi\n<<<TRANSLATION>>>\n你好"
+            })
+        let session = ImageTranslationSession(try sample(), store: store)
+        store.pluginsChanged = { [weak session] in session?.syncPlugins() }
+        await session.send(.init(store))?.value
+        await session.showNotes()?.value
+        XCTAssertNotNil(session.noteError)
+        let task = session.showNotes(retry: true)
+        while pending == nil && session.loadingNote { await Task.yield() }
+        try store.changePlugin(.notes, .enable(false))
+        pending?.resume(returning: LearningNote(summary: "late", keyPoints: "", words: ""))
+        await task?.value
+        XCTAssertFalse(session.expanded)
+        XCTAssertNil(session.note)
+        XCTAssertEqual(session.result?.translation, "你好")
+        XCTAssertEqual(images, 1)
+        var closed = false
+        session.close = { closed = true }
+        try store.changePlugin(.image, .enable(false))
+        XCTAssertTrue(closed)
+    }
+
     func testDisableCancelsPendingUploadAndRejectsLateResult() async throws {
         let started = expectation(description: "upload")
         var pending: CheckedContinuation<String, Never>?

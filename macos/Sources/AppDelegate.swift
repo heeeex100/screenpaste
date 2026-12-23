@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var translationObserver: NSObjectProtocol?
     private let translationPanelController = TranslationResultPanelController()
     private let pinBoard = PinBoard()
+    private let imageWindows = ImageTranslationWindows()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `swift run` 启动的是普通可执行文件，不一定会自动采用 GUI 应用的激活策略。
@@ -38,13 +39,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         pinBoard.services = { [store] in store.pinServices() }
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
-        pinBoard.previewImage = { [weak self] image in
-            self?.translationPanelController.hide()
-            self?.store.previewImage(image, hideOnCancel: true)
-            self?.showMainWindow()
+        store.presentImage = { [weak self] image in
+            guard let self else { return }
+            self.translationPanelController.hide()
+            self.imageWindows.open(image, store: self.store, visibility: self.visibilityController,
+                                   setHotkeyEnabled: { [weak self] in self?.setHotkeyEnabled($0) })
         }
+        pinBoard.previewImage = { [weak self] image in self?.store.previewImage(image) }
         store.pluginsChanged = { [weak self] in
             guard let self else { return }
+            self.imageWindows.syncPlugins()
             self.pinBoard.imageTranslationEnabled = self.store.plugins.enabled(.image)
             self.updateCaptureMenuTitle()
             self.configureGlobalHotkey()
@@ -236,7 +240,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc fileprivate func translateClipboard() {
-        let task = store.translateClipboard(hideOnCancel: true)
+        let input = ClipboardInput.read(from: .general)
+        let task = store.translateClipboard(input)
+        if case .image = input, store.plugins.enabled(.image) { return }
         if task == nil { showMainWindow() }
     }
 
@@ -352,11 +358,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case .recognizeOnly, .translate:
                         self.translationPanelController.hide()
                         if result.kind == .translate {
-                            self.store.previewImage(result.image, hideOnCancel: !self.visibilityController.isReadingInWorkbench)
+                            self.store.previewImage(result.image)
                         } else {
                             self.store.processCapture(result.image, mode: .ocr)
+                            self.showMainWindow()
                         }
-                        self.showMainWindow()
                     }
                 }
                 selectionOverlay = overlay

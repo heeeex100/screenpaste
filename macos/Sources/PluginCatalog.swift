@@ -139,13 +139,14 @@ struct PluginCatalog {
         return prompt
     }
 
-    static func parse(_ text: String) throws -> TranslationDisplayResult {
-        let raw = text.replacingOccurrences(of: "\r\n", with: "\n")
+    static func parse(_ text: String, allowMissingSource: Bool = false) throws -> TranslationDisplayResult {
+        var raw = text.replacingOccurrences(of: "\r\n", with: "\n")
+        if allowMissingSource && raw.hasPrefix("<<<TRANSLATION>>>\n") { raw = "\n" + raw }
         let parts = raw.components(separatedBy: "\n<<<TRANSLATION>>>\n")
         guard parts.count == 2 else { throw TranslationError.message("模型未分开返回原文和译文，请重试。") }
         let source = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
         let translated = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty, !translated.isEmpty else { throw TranslationError.message("原文或译文为空。") }
+        guard allowMissingSource || !source.isEmpty, !translated.isEmpty else { throw TranslationError.message("原文或译文为空。") }
         return TranslationDisplayResult(source: source, translation: translated)
     }
 }
