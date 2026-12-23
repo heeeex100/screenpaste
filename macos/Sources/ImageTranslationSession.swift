@@ -12,6 +12,7 @@ final class ImageTranslationSession: ObservableObject {
     @Published private(set) var confirming = true
     @Published private(set) var sending = false
     @Published private(set) var error: String?
+    @Published private(set) var reply: PluginCatalog.ImageReply?
     @Published private(set) var note: LearningNote?
     @Published private(set) var noteError: String?
     @Published private(set) var loadingNote = false
@@ -86,6 +87,7 @@ final class ImageTranslationSession: ObservableObject {
         guard !closed, store.plugins.enabled(.image), store.imageServiceProblem == nil else { return nil }
         guard displayed == Profile(store) else { error = "服务已更改，请核对后重新确认。"; return nil }
         error = nil
+        reply = nil
         sending = true
         let task = Task { [weak self] in
             do {
@@ -104,7 +106,11 @@ final class ImageTranslationSession: ObservableObject {
                 self.confirming = false
             } catch {
                 guard !Task.isCancelled, let self, !self.closed else { return }
-                self.error = error.localizedDescription
+                if let reply = error as? PluginCatalog.ImageReply {
+                    self.reply = reply
+                } else {
+                    self.error = error.localizedDescription
+                }
             }
             self?.sending = false
             self?.upload = nil
@@ -112,6 +118,8 @@ final class ImageTranslationSession: ObservableObject {
         upload = task
         return task
     }
+
+    func reviewImage() { reply = nil }
 
     func retranslate() {
         setExpanded(false)
@@ -136,6 +144,7 @@ final class ImageTranslationSession: ObservableObject {
         } else if expanded {
             setExpanded(false)
         } else if confirming && result != nil {
+            reply = nil
             confirming = false
             error = nil
         } else { close?() }

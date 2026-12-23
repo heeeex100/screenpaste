@@ -196,7 +196,7 @@ struct ImageTranslationView: View {
     private var output: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Label(session.confirming ? "发送预览" : session.editing ? "调整原文" : "译文", systemImage: "translate").font(.headline)
+                Label(session.reply != nil ? "图片翻译" : session.confirming ? "发送预览" : session.editing ? "调整原文" : "译文", systemImage: "translate").font(.headline)
                 Spacer()
                 if session.confirming {
                     Button("模型服务…") { session.configure?() }.disabled(session.sending)
@@ -213,7 +213,8 @@ struct ImageTranslationView: View {
                     CopyTextButton(text: result.translation, label: "复制")
                 }
             }.buttonStyle(.borderless).paneHeader()
-            if session.confirming { confirmation }
+            if let reply = session.reply { replyPane(reply) }
+            else if session.confirming { confirmation }
             else if session.editing { sourceEditor }
             else if let result = session.result {
                 ScrollView {
@@ -275,6 +276,31 @@ struct ImageTranslationView: View {
             Text(title).foregroundStyle(Reader.muted).fixedSize()
             Spacer()
             content()
+        }
+    }
+
+    private func replyPane(_ reply: PluginCatalog.ImageReply) -> some View {
+        VStack(spacing: 0) {
+            switch reply {
+            case .noText:
+                ContentUnavailableView("未识别到可翻译的文字", systemImage: "text.viewfinder",
+                    description: Text("请重新框选包含清晰文字的区域。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .unstructured(let message):
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Label("模型回复", systemImage: "text.bubble").font(.headline)
+                        Text(message).font(.system(size: fontSize)).lineSpacing(5).textSelection(.enabled)
+                        CopyTextButton(text: message, label: "复制回复")
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            HStack {
+                Button("返回预览") { session.reviewImage() }
+                Spacer()
+                Button(session.result == nil ? "关闭" : "返回译文") { session.cancel() }
+                    .buttonStyle(.borderedProminent)
+            }.paneFooter()
         }
     }
 

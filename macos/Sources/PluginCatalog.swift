@@ -136,17 +136,43 @@ struct PluginCatalog {
         var prompt = try instruction(.image).replacingOccurrences(of: "{language}", with: language)
         prompt += "\n" + style.instruction
         if enabled(.scene) { prompt += "\n" + (try instruction(.scene)) }
+        prompt += "\nIf the image contains no readable text, return only \(Self.noTextMarker), without the translation separator."
         return prompt
     }
 
+    private static let noTextMarker = "<<<NO_TEXT>>>"
+    private static let separator = "<<<TRANSLATION>>>"
+
+    enum ImageReply: Error {
+        case noText
+        case unstructured(String)
+    }
+
     static func parse(_ text: String, allowMissingSource: Bool = false) throws -> TranslationDisplayResult {
-        var raw = text.replacingOccurrences(of: "\r\n", with: "\n")
-        if allowMissingSource && raw.hasPrefix("<<<TRANSLATION>>>\n") { raw = "\n" + raw }
-        let parts = raw.components(separatedBy: "\n<<<TRANSLATION>>>\n")
-        guard parts.count == 2 else { throw TranslationError.message("模型未分开返回原文和译文，请重试。") }
-        let source = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
-        let translated = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard allowMissingSource || !source.isEmpty, !translated.isEmpty else { throw TranslationError.message("原文或译文为空。") }
-        return TranslationDisplayResult(source: source, translation: translated)
+        let raw = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = raw.components(separatedBy: separator).map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if raw == noTextMarker || raw == separator {
+            throw ImageReply.noText
+        }
+        guard !raw.isEmpty else { throw TranslationError.message("模型没有返回内容，请检查图片或更换模型。") }
+        if parts.count == 1 && allowMissingSource { throw ImageReply.unstructured(raw) }
+        guard parts.count == 2 else { throw TranslationError.message("无法区分模型返回的原文和译文，请重试。") }
+        guard allowMissingSource || !parts[0].isEmpty, !parts[1].isEmpty else {
+            throw TranslationError.message("原文或译文为空。")
+        }
+        return TranslationDisplayResult(source: parts[0], translation: parts[1])
+    }
+}
+
+extension PluginCatalog.ImageReply: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .noText: return "未识别到可翻译的文字，请框选包含清晰文字的区域。"
+        case .unstructured: return "模型未提供分开的原文和译文。"
+        }
     }
 }

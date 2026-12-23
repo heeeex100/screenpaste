@@ -213,6 +213,43 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(store.translation, "之前")
     }
 
+    func testImageReplyWithoutTextOrSeparator() async throws {
+        var responses = ["<<<NO_TEXT>>>", "图中没有文字。", "Hi  <<<TRANSLATION>>>  你好", "<<<TRANSLATION>>>"]
+        let store = TranslationStore(apiKey: "mock", plugins: try pluginFixture(),
+            imageRecognitionOperation: { _, config in
+                guard case .model(let settings) = config else { XCTFail(); return "" }
+                XCTAssertTrue(settings.instruction?.contains("<<<NO_TEXT>>>") == true)
+                return responses.removeFirst()
+            })
+        let session = ImageTranslationSession(try sample(), store: store)
+        let profile = ImageTranslationSession.Profile(store)
+        await session.send(profile)?.value
+        guard case .noText? = session.reply else { XCTFail(); return }
+        XCTAssertNil(session.error)
+        XCTAssertNil(session.result)
+        XCTAssertNil(session.showNotes())
+        session.reviewImage()
+        XCTAssertEqual(responses.count, 3)
+        await session.send(profile)?.value
+        guard case .unstructured(let reply)? = session.reply else { XCTFail(); return }
+        XCTAssertEqual(reply, "图中没有文字。")
+        XCTAssertNil(session.result)
+        session.reviewImage()
+        await session.send(profile)?.value
+        XCTAssertEqual(session.result?.source, "Hi")
+        XCTAssertEqual(session.result?.translation, "你好")
+        session.retranslate()
+        await session.send(profile)?.value
+        guard case .noText? = session.reply else { XCTFail(); return }
+        session.cancel()
+        XCTAssertNil(session.reply)
+        XCTAssertEqual(session.result?.translation, "你好")
+        XCTAssertTrue(responses.isEmpty)
+        XCTAssertThrowsError(try PluginCatalog.parse("Hi<<<TRANSLATION>>>", allowMissingSource: true))
+        XCTAssertThrowsError(try PluginCatalog.parse("A<<<TRANSLATION>>>B<<<TRANSLATION>>>C", allowMissingSource: true))
+        XCTAssertThrowsError(try PluginCatalog.parse("  ", allowMissingSource: true))
+    }
+
     func testEditRecognizedSourceOnlySendsTextAndKeepsOriginal() async throws {
         var images = 0
         var sent: [String] = []
