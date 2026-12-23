@@ -72,29 +72,14 @@ final class TranslationStore: ObservableObject {
     @Published private(set) var sendingPreview: Preview?
     var uploading: Bool { sendingPreview != nil }
     @Published private(set) var previewError: String?
-    @Published private var shareImageService: Bool?
-    private let imageDefaults: UserDefaults
-    private static let sharingKey = "capinShareImageService"
-    var usesTextService: Bool {
-        get { shareImageService ?? (visionAPIKey.isEmpty && visionKeyStorageError == nil) }
-        set {
-            shareImageService = newValue
-            imageDefaults.set(newValue, forKey: Self.sharingKey)
-        }
-    }
-
-    // 共享时地址和密钥必须一起取自文字服务，独立地址绝不借用文字密钥。
     var imageService: VisionModelSettings {
-        if usesTextService {
-            return VisionModelSettings(baseURL: provider.baseURL.absoluteString, model: model, apiKey: apiKey)
-        }
-        return VisionModelSettings(baseURL: visionBaseURL, model: visionModel, apiKey: visionAPIKey)
+        VisionModelSettings(baseURL: provider.baseURL.absoluteString, model: model, apiKey: apiKey)
     }
 
     var imageServiceProblem: String? {
         let settings = imageService
         if settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return usesTextService ? "请填写 \(provider.title) API Key。" : "请填写独立图片服务的 API Key。"
+            return "请填写 \(provider.title) API Key。"
         }
         do { _ = try ImageRecognition.endpoint(settings); return nil }
         catch { return error.localizedDescription }
@@ -219,15 +204,13 @@ final class TranslationStore: ObservableObject {
     @Published var isTranslating = false
     @Published var apiKey: String
     @Published var apiKeyStorageError: String?
-    @Published var visionAPIKey = ""
-    @Published var visionKeyStorageError: String?
     @Published var shortcutError: String?
     var registerShortcut: ((HotKeyAction, HotKeyShortcut) -> String?)?
     typealias LearningOperation = (String, String, String, String, APIProvider) async throws -> LearningNote
     typealias TranslationOperation = (String, String, String, String, APIProvider) async throws -> String
     typealias ImageRecognitionOperation = (CGImage, ImageRecognitionConfiguration) async throws -> String
     let imageRecognitionOperation: ImageRecognitionOperation
-    private let translationOperation: TranslationOperation
+    let translationOperation: TranslationOperation
     @Published private(set) var activeCaptureMode: CaptureOperation?
     let learningOperation: LearningOperation?
     private let learningTask = LearningNoteTask()
@@ -236,8 +219,6 @@ final class TranslationStore: ObservableObject {
     @AppStorage("apiProvider") var providerRaw = APIProvider.deepSeek.rawValue
     @AppStorage("deepseekModel") var model = "deepseek-flash"
     @AppStorage("targetLanguage") var targetLanguage = "中文（简体）"
-    @AppStorage("visionBaseURL") var visionBaseURL = "https://api.openai.com/v1"
-    @AppStorage("visionModel") var visionModel = "gpt-4o-mini"
 
     @AppStorage("recognitionLanguage") var recognitionLanguage = "自动识别"
     @AppStorage("captureHotKeyCode") private var captureHotKeyCode = Int(kVK_ANSI_T)
@@ -261,11 +242,9 @@ final class TranslationStore: ObservableObject {
     }
 
     init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(),
-         imageDefaults: UserDefaults = .standard, learningOperation: LearningOperation? = nil,
+         learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
          imageRecognitionOperation: ImageRecognitionOperation? = nil) {
-        self.imageDefaults = imageDefaults
-        self.shareImageService = imageDefaults.object(forKey: Self.sharingKey) as? Bool
         self.imageRecognitionOperation = imageRecognitionOperation ?? { image, configuration in
             try await ImageRecognition.recognize(image, configuration: configuration)
         }
@@ -276,8 +255,6 @@ final class TranslationStore: ObservableObject {
         self.learningOperation = learningOperation
         // 注入密钥和请求以便测试异步流程，不访问钥匙串或真实 API。
         if let apiKey { self.apiKey = apiKey; return }
-        do { visionAPIKey = try KeychainStore.loadVisionAPIKey() ?? "" }
-        catch { visionKeyStorageError = error.localizedDescription }
         AppLogger.shared.info("应用启动")
         let provider = APIProvider(rawValue: UserDefaults.standard.string(forKey: "apiProvider") ?? "deepseek") ?? .deepSeek
         // 首次升级时，把旧版本 UserDefaults 中的明文 Key 一次性迁移到钥匙串。
@@ -342,15 +319,6 @@ final class TranslationStore: ObservableObject {
             AppLogger.shared.error("保存 API Key 失败：\(error.localizedDescription)")
             return false
         }
-    }
-
-    @discardableResult
-    func saveVisionAPIKey() -> Bool {
-        do {
-            try KeychainStore.saveVisionAPIKey(visionAPIKey)
-            visionKeyStorageError = nil
-            return true
-        } catch { visionKeyStorageError = error.localizedDescription; return false }
     }
 
     var logFileURL: URL { AppLogger.shared.fileURL }

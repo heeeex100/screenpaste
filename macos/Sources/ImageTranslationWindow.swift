@@ -119,7 +119,7 @@ struct ImageTranslationView: View {
                     output.frame(width: solo ? width : pair - left).accessibilityHidden(solo && page != 1)
                         .offset(x: solo ? 0 : left)
                         .opacity(!solo || page == 1 ? 1 : 0).allowsHitTesting(!solo || page == 1)
-                    if session.result != nil && !session.confirming {
+                    if session.result != nil && !session.confirming && !session.editing {
                         reading.frame(width: solo ? width : notes > 0 ? notes : noteWidth)
                             .accessibilityHidden(!session.expanded || (solo && page != 2))
                             .offset(x: solo ? 0 : pair)
@@ -142,6 +142,7 @@ struct ImageTranslationView: View {
         }
         .foregroundStyle(Reader.ink).tint(Reader.accent).background(Reader.canvas)
         .onChange(of: session.expanded) { _, value in page = value ? 2 : 1 }
+        .onChange(of: session.editing) { _, _ in page = 1 }
         .onChange(of: session.confirming) { _, _ in page = 1 }
         .onChange(of: session.revision) { _, _ in page = 1 }
     }
@@ -152,8 +153,8 @@ struct ImageTranslationView: View {
             page = value
         })) {
             Text("原图").tag(0)
-            Text(session.confirming ? "发送预览" : "译文").tag(1)
-            if !session.confirming && store.plugins.enabled(.notes) { Text("深入理解").tag(2) }
+            Text(session.confirming ? "发送预览" : session.editing ? "调整原文" : "译文").tag(1)
+            if !session.confirming && !session.editing && store.plugins.enabled(.notes) { Text("深入理解").tag(2) }
         }.labelsHidden().pickerStyle(.segmented).padding(9)
     }
 
@@ -195,10 +196,13 @@ struct ImageTranslationView: View {
     private var output: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Label(session.confirming ? "发送预览" : "译文", systemImage: "translate").font(.headline)
+                Label(session.confirming ? "发送预览" : session.editing ? "调整原文" : "译文", systemImage: "translate").font(.headline)
                 Spacer()
                 if session.confirming {
                     Button("模型服务…") { session.configure?() }.disabled(session.sending)
+                } else if session.editing {
+                    Button("恢复全部原文") { session.draft = session.originalSource }
+                        .disabled(session.sending || session.originalSource.isEmpty || session.draft == session.originalSource)
                 } else if let result = session.result {
                     Text(session.translatedLanguage).font(.caption).foregroundStyle(Reader.muted)
                     Menu("Aa") {
@@ -210,6 +214,7 @@ struct ImageTranslationView: View {
                 }
             }.buttonStyle(.borderless).paneHeader()
             if session.confirming { confirmation }
+            else if session.editing { sourceEditor }
             else if let result = session.result {
                 ScrollView {
                     formatted(result.translation).lineSpacing(6)
@@ -217,7 +222,10 @@ struct ImageTranslationView: View {
                         .padding(24)
                 }.id(session.revision).frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {
-                    Button { session.retranslate() } label: { Label("重新翻译", systemImage: "arrow.clockwise") }
+                    Button("调整原文") { session.editSource() }
+                        .help("保留需要的文字，无需重新发送图片")
+                    Button { session.retranslate() } label: { Image(systemName: "arrow.clockwise") }
+                        .help("重新翻译整张图片").accessibilityLabel("重新翻译整张图片")
                     Spacer()
                     if store.plugins.enabled(.notes) {
                         Button {
@@ -232,10 +240,34 @@ struct ImageTranslationView: View {
         }.background(Reader.result)
     }
 
-    private func safeAddress(_ value: String) -> String {
-        guard let url = URL(string: value), url.host != nil, url.user == nil, url.password == nil,
-              url.query == nil, url.fragment == nil else { return "请检查服务地址" }
-        return value
+    private var sourceEditor: some View {
+        let profile = ImageTranslationSession.Profile(store)
+        return VStack(alignment: .leading, spacing: 0) {
+            TextEditor(text: $session.draft)
+                .font(.system(size: 16)).lineSpacing(5).scrollContentBackground(.hidden)
+                .padding(14).disabled(session.sending)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("仅发送框内文字至 \(profile.provider.title) · \(profile.model)")
+                    .foregroundStyle(Reader.muted)
+                if let issue = store.imageServiceProblem ?? session.error {
+                    Text(issue).foregroundStyle(.red)
+                }
+            }.font(.callout).padding(.horizontal, 16).padding(.bottom, 12)
+            HStack {
+                if session.sending { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(session.sending ? "取消翻译" : "取消") { session.cancel() }
+                if !session.sending {
+                    if store.imageServiceProblem != nil {
+                        Button("配置模型服务") { session.configure?() }
+                    } else {
+                        Button("翻译这些文字") { session.translateDraft(profile) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }.paneFooter()
+        }
     }
 
     private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
@@ -257,8 +289,7 @@ struct ImageTranslationView: View {
                     Divider()
                     Group {
                         field("翻译服务") {
-                            Text(profile.shared ? profile.provider.title : safeAddress(profile.address))
-                                .multilineTextAlignment(.trailing).textSelection(.enabled)
+                            Text(profile.provider.title).textSelection(.enabled)
                         }
                         field("模型") { Text(profile.model).textSelection(.enabled) }
                         field("目标语言") {

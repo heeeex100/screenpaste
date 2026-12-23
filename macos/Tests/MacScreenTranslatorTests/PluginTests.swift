@@ -81,11 +81,8 @@ final class PluginTests: XCTestCase {
 
     func testPinPreviewSharesOnlyTheSelectedService() async throws {
         _ = NSApplication.shared
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
         var requests: [URLRequest] = []
-        let store = TranslationStore(apiKey: "text-only", plugins: try pluginFixture(), imageDefaults: defaults,
+        let store = TranslationStore(apiKey: "text-only", plugins: try pluginFixture(),
             imageRecognitionOperation: { _, config in
                 guard case .model(let settings) = config else { XCTFail(); return "" }
                 requests.append(try ImageRecognition.makeRequest(png: Data([1]), settings: settings))
@@ -113,13 +110,11 @@ final class PluginTests: XCTestCase {
         XCTAssertFalse(windows.settingsWindow?.isVisible == true)
         windows.showSettings(store: store, page: .translation, setHotkeyEnabled: { _ in })
         XCTAssertFalse(window.isVisible)
-        store.usesTextService = false
+        store.apiKey = ""
         XCTAssertNotNil(store.imageServiceProblem)
         XCTAssertNil(store.confirmImage(preview.id))
         XCTAssertTrue(requests.isEmpty)
-        store.visionAPIKey = "image-only"
-        XCTAssertEqual(store.imageService.apiKey, "image-only")
-        store.usesTextService = true
+        store.apiKey = "text-only"
         windows.settingsWindow?.close()
         XCTAssertTrue(window.isVisible)
         XCTAssertEqual(store.preview?.id, preview.id)
@@ -144,16 +139,12 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(store.translation, "你好")
     }
 
-    func testExistingImageKeyAndCancellation() async throws {
-        let name = UUID().uuidString
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        let store = TranslationStore(apiKey: "text-only", plugins: try pluginFixture(), imageDefaults: defaults,
+    func testUnifiedModelAndCancellation() async throws {
+        let store = TranslationStore(apiKey: "text-only", plugins: try pluginFixture(),
             imageRecognitionOperation: { _,_ in "Late\n<<<TRANSLATION>>>\n迟到" })
-        XCTAssertTrue(store.usesTextService)
-        store.visionAPIKey = "existing"
-        XCTAssertFalse(store.usesTextService)
-        XCTAssertEqual(store.imageService.apiKey, "existing")
+        XCTAssertEqual(store.imageService.apiKey, store.apiKey)
+        XCTAssertEqual(store.imageService.model, store.model)
+        XCTAssertEqual(store.imageService.baseURL, store.provider.baseURL.absoluteString)
         store.source = "Keep"
         store.translation = "保留"
         store.previewImage(try sample())
@@ -164,10 +155,6 @@ final class PluginTests: XCTestCase {
         XCTAssertNil(store.sourceImage)
         XCTAssertFalse(store.uploading)
         XCTAssertEqual(store.translation, "保留")
-        store.usesTextService = true
-        let restored = TranslationStore(apiKey: "text-only", imageDefaults: defaults)
-        restored.visionAPIKey = "existing"
-        XCTAssertTrue(restored.usesTextService)
     }
 
     func testPreviewAndConfirmedSingleRequest() async throws {
@@ -224,6 +211,56 @@ final class PluginTests: XCTestCase {
         XCTAssertTrue(store.preview?.image === original.image)
         XCTAssertNil(store.confirmImage(original.id))
         XCTAssertEqual(store.translation, "之前")
+    }
+
+    func testEditRecognizedSourceOnlySendsTextAndKeepsOriginal() async throws {
+        var images = 0
+        var sent: [String] = []
+        var learned: [String] = []
+        let store = TranslationStore(apiKey: "test", plugins: try pluginFixture(),
+            learningOperation: { source, _, key, model, provider in
+                XCTAssertEqual(key, "test")
+                learned.append(source)
+                return LearningNote(summary: source, keyPoints: "", words: "")
+            }, translationOperation: { text, key, _, target, _ in
+                XCTAssertEqual(key, "test")
+                XCTAssertEqual(target, "English")
+                sent.append(text)
+                if sent.count == 1 { throw URLError(.timedOut) }
+                return "Bird"
+            }, imageRecognitionOperation: { _, config in
+                guard case .model(let settings) = config else { XCTFail(); return "" }
+                XCTAssertEqual(settings.apiKey, "test")
+                images += 1
+                return "菜单\n鸟\n<<<TRANSLATION>>>\nMenu Bird"
+            })
+        let session = ImageTranslationSession(try sample(), store: store)
+        let profile = ImageTranslationSession.Profile(store)
+        session.language = "English"
+        await session.send(profile)?.value
+        await session.showNotes()?.value
+        session.editSource()
+        XCTAssertEqual(session.draft, "菜单\n鸟")
+        session.draft = " "
+        XCTAssertNil(session.translateDraft(profile))
+        session.cancel()
+        XCTAssertTrue(sent.isEmpty)
+        session.editSource()
+        session.draft = "鸟"
+        await session.translateDraft(profile)?.value
+        XCTAssertEqual(session.draft, "鸟")
+        XCTAssertEqual(session.result?.translation, "Menu Bird")
+        XCTAssertNotNil(session.note)
+        let request = session.translateDraft(profile)
+        XCTAssertNil(session.translateDraft(profile))
+        await request?.value
+        XCTAssertNil(session.note)
+        XCTAssertEqual(session.result?.translation, "Bird")
+        XCTAssertEqual(session.originalSource, "菜单\n鸟")
+        await session.showNotes()?.value
+        XCTAssertEqual(images, 1)
+        XCTAssertEqual(sent, ["鸟", "鸟"])
+        XCTAssertEqual(learned, ["菜单\n鸟", "鸟"])
     }
 
     func testImageSessionConsentCacheAndRetranslation() async throws {

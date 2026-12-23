@@ -25,15 +25,15 @@ final class ImageTranslationSession: ObservableObject {
     private var closed = false
 
     struct Profile: Equatable {
-        let address, model, key, textModel, textKey: String
+        let model, key: String
         let provider: APIProvider
-        let shared: Bool
         @MainActor init(_ store: TranslationStore) {
-            let image = store.imageService
-            (address, model, key) = (image.baseURL, image.model, image.apiKey)
-            (provider, textModel, textKey, shared) = (store.provider, store.model, store.apiKey, store.usesTextService)
+            (provider, model, key) = (store.provider, store.model, store.apiKey)
         }
     }
+    @Published private(set) var editing = false
+    @Published var draft = ""
+    private(set) var originalSource = ""
     private var translatedWith: Profile?
 
     init(_ image: CGImage, store: TranslationStore) {
@@ -45,23 +45,57 @@ final class ImageTranslationSession: ObservableObject {
 
     @discardableResult
     func send(_ displayed: Profile) -> Task<Void, Never>? {
-        guard !closed, confirming, !sending else { return nil }
-        store.refreshPlugins()
-        guard !closed, store.plugins.enabled(.image), store.imageServiceProblem == nil else { return nil }
-        guard displayed == Profile(store) else { error = "服务已更改，请核对后重新确认。"; return nil }
+        guard confirming else { return nil }
+        let operation = store.imageRecognitionOperation
         var settings = store.imageService
         do { settings.instruction = try store.plugins.prompt(language: language, style: style) }
         catch { self.error = error.localizedDescription; return nil }
-        let operation = store.imageRecognitionOperation
+        return submit(displayed, language: language) { [image] in
+            let raw = try await operation(image, .model(settings))
+            return try PluginCatalog.parse(raw, allowMissingSource: true)
+        }
+    }
+
+    func editSource() {
+        guard let result, !confirming, !sending, !closed else { return }
+        setExpanded(false)
+        draft = result.source
+        error = nil
+        editing = true
+    }
+
+    @discardableResult
+    func translateDraft(_ displayed: Profile) -> Task<Void, Never>? {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard editing, !text.isEmpty else { return nil }
+        let operation = store.translationOperation
+        let target = translatedLanguage
+        return submit(displayed, language: target) {
+            let translated = try await operation(text, displayed.key, displayed.model, target, displayed.provider)
+            guard !translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw TranslationError.message("没有收到译文，请重试。")
+            }
+            return TranslationDisplayResult(source: text, translation: translated)
+        }
+    }
+
+    private func submit(_ displayed: Profile, language: String,
+                        operation: @escaping () async throws -> TranslationDisplayResult) -> Task<Void, Never>? {
+        guard !closed, !sending else { return nil }
+        store.refreshPlugins()
+        guard !closed, store.plugins.enabled(.image), store.imageServiceProblem == nil else { return nil }
+        guard displayed == Profile(store) else { error = "服务已更改，请核对后重新确认。"; return nil }
         error = nil
         sending = true
-        let task = Task { [weak self, image, language] in
+        let task = Task { [weak self] in
             do {
                 try Task.checkCancellation()
-                let raw = try await operation(image, .model(settings))
+                let result = try await operation()
                 try Task.checkCancellation()
                 guard let self, !self.closed else { return }
-                let result = try PluginCatalog.parse(raw, allowMissingSource: true)
+                if !self.editing { self.originalSource = result.source }
+                self.draft = ""
+                self.editing = false
                 self.clearNotes()
                 self.result = result
                 self.translatedWith = displayed
@@ -91,6 +125,10 @@ final class ImageTranslationSession: ObservableObject {
             upload = nil
             sending = false
             error = "已取消发送。"
+        } else if editing {
+            editing = false
+            draft = ""
+            error = nil
         } else if loadingNote && expanded {
             notes.cancel()
             loadingNote = false
@@ -111,7 +149,7 @@ final class ImageTranslationSession: ObservableObject {
 
     @discardableResult
     func showNotes(retry: Bool = false) -> Task<Void, Never>? {
-        guard !closed, !confirming, let result, store.plugins.enabled(.notes) else { return nil }
+        guard !closed, !confirming, !editing, let result, store.plugins.enabled(.notes) else { return nil }
         setExpanded(true)
         guard !loadingNote, note == nil, retry || noteError == nil else { return nil }
         guard !result.source.isEmpty else { noteError = "模型未返回原文，无法生成阅读笔记。"; return nil }
@@ -120,8 +158,8 @@ final class ImageTranslationSession: ObservableObject {
             noteError = "模型服务已更改，请重新翻译并确认服务。"
             return nil
         }
-        guard !profile.textKey.isEmpty, !profile.textModel.isEmpty else {
-            noteError = "请配置文字翻译服务后重试。"
+        guard !profile.key.isEmpty, !profile.model.isEmpty else {
+            noteError = "请配置模型服务后重试。"
             return nil
         }
         let instruction: String
@@ -132,10 +170,10 @@ final class ImageTranslationSession: ObservableObject {
         let operation = store.learningOperation
         return notes.start(operation: {
             if let operation {
-                return try await operation(result.source, result.translation, profile.textKey, profile.textModel, profile.provider)
+                return try await operation(result.source, result.translation, profile.key, profile.model, profile.provider)
             }
             return try await TranslationStore.callLearning(text: result.source, translation: result.translation,
-                apiKey: profile.textKey, model: profile.textModel, provider: profile.provider, instruction: instruction)
+                apiKey: profile.key, model: profile.model, provider: profile.provider, instruction: instruction)
         }, completion: { [weak self] outcome in
             guard let self else { return }
             self.loadingNote = false

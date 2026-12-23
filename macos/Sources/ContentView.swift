@@ -288,7 +288,6 @@ struct SettingsView: View {
     @State private var keyCheck: Task<Void, Never>?
     @State private var keyFeedback = ""
     @State private var editedTranslationKey = false
-    @State private var editedVisionKey = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @ObservedObject var editing = PinEditPreferences.shared
@@ -380,8 +379,7 @@ struct SettingsView: View {
                 Spacer()
                 Button("完成") {
                     let translationSaved = !editedTranslationKey || store.saveAPIKey()
-                    let visionSaved = !editedVisionKey || store.saveVisionAPIKey()
-                    if translationSaved && visionSaved { closeSettings() }
+                    if translationSaved { closeSettings() }
                     else {
                         page = .translation
                         saveFeedback = "密钥未保存，请检查提示后重试"
@@ -419,112 +417,70 @@ struct SettingsView: View {
     }
 
     private var translationSettings: some View {
-        HStack(alignment: .top, spacing: 14) {
-            settingsSection(store.plugins.enabled(.notes) ? "文字翻译与学习" : "文字翻译", icon: "bubble.left.and.bubble.right") {
-                Picker("服务商", selection: Binding(get: { store.providerRaw }, set: { raw in
-                    guard let provider = APIProvider(rawValue: raw), provider != store.provider else { return }
-                    guard !editedTranslationKey || store.saveAPIKey() else {
-                        saveFeedback = "当前密钥未保存，请检查后再切换服务商"
-                        return
-                    }
-                    editedTranslationKey = false
-                    store.provider = provider
-                })) {
-                    ForEach(APIProvider.allCases) { provider in
-                        Text(provider.title).tag(provider.rawValue)
-                    }
+        settingsSection("翻译模型", icon: "cpu") {
+            Text("图片翻译、原文调整和阅读笔记共用这个模型。请选择支持图片输入的模型。")
+                .font(.callout).foregroundStyle(AppTheme.secondary)
+            Picker("服务商", selection: Binding(get: { store.providerRaw }, set: { raw in
+                guard let provider = APIProvider(rawValue: raw), provider != store.provider else { return }
+                guard !editedTranslationKey || store.saveAPIKey() else {
+                    saveFeedback = "当前密钥未保存，请检查后再切换服务商"
+                    return
                 }
-                Text("\(store.provider.title) API Key").font(.caption.weight(.medium))
-                SecureField("输入 API Key", text: Binding(get: { store.apiKey }, set: {
-                    store.apiKey = $0
-                    editedTranslationKey = true
-                }))
-                    .focused($focusedField, equals: .apiKey)
-                if let error = store.apiKeyStorageError {
-                    Text(error).font(.caption).foregroundStyle(.red)
-                }
-                Text("翻译模型").font(.caption.weight(.medium))
-                TextField("模型名称", text: $store.model)
-                    .focused($focusedField, equals: .model)
-                HStack {
-                    Button(keyCheck == nil ? "验证密钥" : "验证中…") {
-                        let provider = store.provider
-                        let key = store.apiKey
-                        keyFeedback = ""
-                        keyCheck = Task {
-                            let result: String
-                            do {
-                                try await provider.verifyKey(key)
-                                result = "密钥验证通过。未测试图片翻译。"
-                            } catch { result = error.localizedDescription }
-                            guard !Task.isCancelled else { return }
-                            keyFeedback = result
-                            keyCheck = nil
-                        }
-                    }.disabled(keyCheck != nil || store.apiKey.isEmpty)
-                        .help("仅向所选服务商查询模型列表，不发送图片或原文")
-                    Spacer()
-                    Button("保存密钥") {
-                        editedTranslationKey = !store.saveAPIKey()
-                        saveFeedback = editedTranslationKey ? "保存失败，请检查上方提示" : "翻译密钥已保存"
-                    }.capinButton().disabled(!editedTranslationKey)
-                }
-                if !keyFeedback.isEmpty {
-                    Text(keyFeedback).font(.caption).fixedSize(horizontal: false, vertical: true)
+                editedTranslationKey = false
+                store.provider = provider
+            })) {
+                ForEach(APIProvider.allCases) { provider in
+                    Text(provider.title).tag(provider.rawValue)
                 }
             }
-            .onChange(of: store.apiKey) { clearKeyCheck() }
-            .onChange(of: store.providerRaw) { clearKeyCheck() }
-            .onDisappear { clearKeyCheck() }
-            if store.plugins.enabled(.image) {
-                imageServiceSettings
+            Text("\(store.provider.title) API Key").font(.caption.weight(.medium))
+            SecureField("输入 API Key", text: Binding(get: { store.apiKey }, set: {
+                store.apiKey = $0
+                editedTranslationKey = true
+            }))
+                .focused($focusedField, equals: .apiKey)
+            if let error = store.apiKeyStorageError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            Text("模型").font(.caption.weight(.medium))
+            TextField("模型名称", text: $store.model)
+                .focused($focusedField, equals: .model)
+            HStack {
+                Button(keyCheck == nil ? "验证密钥" : "验证中…") {
+                    let provider = store.provider
+                    let key = store.apiKey
+                    keyFeedback = ""
+                    keyCheck = Task {
+                        let result: String
+                        do {
+                            try await provider.verifyKey(key)
+                            result = "密钥验证通过。未测试图片翻译。"
+                        } catch { result = error.localizedDescription }
+                        guard !Task.isCancelled else { return }
+                        keyFeedback = result
+                        keyCheck = nil
+                    }
+                }.disabled(keyCheck != nil || store.apiKey.isEmpty)
+                    .help("仅向所选服务商查询模型列表，不发送图片或原文")
+                Spacer()
+                Button("保存密钥") {
+                    editedTranslationKey = !store.saveAPIKey()
+                    saveFeedback = editedTranslationKey ? "保存失败，请检查上方提示" : "密钥已保存"
+                }.capinButton().disabled(!editedTranslationKey)
+            }
+            if !keyFeedback.isEmpty {
+                Text(keyFeedback).font(.caption).fixedSize(horizontal: false, vertical: true)
             }
         }
+        .onChange(of: store.apiKey) { clearKeyCheck() }
+        .onChange(of: store.providerRaw) { clearKeyCheck() }
+        .onDisappear { clearKeyCheck() }
     }
 
     private func clearKeyCheck() {
         keyCheck?.cancel()
         keyCheck = nil
         keyFeedback = ""
-    }
-
-    private var imageServiceSettings: some View {
-        settingsSection("图片翻译", icon: "photo") {
-            Picker("模型来源", selection: $store.usesTextService) {
-                Text("沿用文字服务").tag(true)
-                Text("独立配置").tag(false)
-            }.pickerStyle(.segmented).labelsHidden()
-            if store.usesTextService {
-                Label(store.provider.title + " · " + store.model, systemImage: "link")
-                Text("共用左侧的模型和密钥。请使用支持图片输入的模型。")
-                    .font(.callout).foregroundStyle(AppTheme.secondary)
-            } else {
-                Text("图片服务 Base URL").font(.caption.weight(.medium))
-                TextField("https://api.openai.com/v1", text: $store.visionBaseURL)
-                Text("图片翻译模型").font(.caption.weight(.medium))
-                TextField("支持图片输入的模型名称", text: $store.visionModel)
-                Text("图片翻译 API Key").font(.caption.weight(.medium))
-                SecureField("输入图片服务密钥", text: Binding(get: { store.visionAPIKey }, set: {
-                    store.visionAPIKey = $0
-                    editedVisionKey = true
-                }))
-                if let error = store.visionKeyStorageError {
-                    Text(error).font(.caption).foregroundStyle(.red)
-                }
-                Text("仅确认后才向此服务发送图片。模型需支持 Chat Completions 图片输入。")
-                    .font(.caption).foregroundStyle(AppTheme.secondary)
-                Button("保存图片密钥") {
-                    editedVisionKey = !store.saveVisionAPIKey()
-                    saveFeedback = editedVisionKey ? "保存失败，请检查上方提示" : "图片密钥已保存"
-                }.capinButton().disabled(!editedVisionKey)
-            }
-            if let problem = store.imageServiceProblem {
-                Text(problem).font(.caption).foregroundStyle(.orange)
-            } else {
-                Label("已配置，确认后才发送图片", systemImage: "checkmark.circle")
-                    .font(.caption).foregroundStyle(AppTheme.secondary)
-            }
-        }
     }
 
     private var generalSettings: some View {
