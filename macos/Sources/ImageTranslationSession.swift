@@ -25,13 +25,7 @@ final class ImageTranslationSession: ObservableObject {
     private let notes = LearningNoteTask()
     private var closed = false
 
-    struct Profile: Equatable {
-        let model, key: String
-        let provider: APIProvider
-        @MainActor init(_ store: TranslationStore) {
-            (provider, model, key) = (store.provider, store.model, store.apiKey)
-        }
-    }
+    typealias Profile = TranslationStore.Profile
     @Published private(set) var editing = false
     @Published var draft = ""
     private(set) var originalSource = ""

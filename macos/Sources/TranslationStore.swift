@@ -62,6 +62,23 @@ enum APIProvider: String, CaseIterable, Identifiable {
 /// 保存界面状态，并串联截图、Vision OCR 和可切换的翻译服务。
 @MainActor
 final class TranslationStore: ObservableObject {
+    struct Profile: Equatable {
+        let model, key: String
+        let provider: APIProvider
+        @MainActor init(_ store: TranslationStore) {
+            (provider, model, key) = (store.provider, store.model, store.apiKey)
+        }
+    }
+
+    private struct TranslationContext: Equatable {
+        let profile: Profile
+        let language: String
+        @MainActor init(_ store: TranslationStore) {
+            profile = Profile(store)
+            language = store.targetLanguage
+        }
+    }
+
     struct Preview: Identifiable {
         let id = UUID()
         let image: CGImage
@@ -132,9 +149,9 @@ final class TranslationStore: ObservableObject {
     func confirmImage(_ id: UUID) -> Task<Void, Never>? {
         refreshPlugins()
         guard !uploading, let pending = preview, pending.id == id, imageServiceProblem == nil else { return nil }
-        let language = targetLanguage
+        let context = TranslationContext(self)
         var settings = imageService
-        do { settings.instruction = try plugins.prompt(language: language, style: style) }
+        do { settings.instruction = try plugins.prompt(language: context.language, style: style) }
         catch { previewError = error.localizedDescription; return nil }
         previewError = nil
         preview = nil
@@ -151,12 +168,15 @@ final class TranslationStore: ObservableObject {
                 let response = try await operation(pending.image, .model(settings))
                 try Task.checkCancellation()
                 guard let self, requestID == self.activeRequestID else { return }
+                guard context == TranslationContext(self) else {
+                    self.finishAbortedUpload()
+                    self.rejectChangedSettings()
+                    return
+                }
                 let result = try PluginCatalog.parse(response)
                 self.sendingPreview = nil
                 self.previousImage = nil
                 self.source = result.source
-                self.translatedLanguage = language
-                self.translatedSource = result.source
                 self.translation = result.translation
                 self.isTranslating = false
                 self.state = .succeeded
@@ -187,12 +207,16 @@ final class TranslationStore: ObservableObject {
         didSet { if source != oldValue { invalidateLearningNote() } }
     }
     @Published var translation = "" {
-        didSet { if translation != oldValue { translatedSource = source; invalidateLearningNote() } }
+        didSet {
+            translatedSource = source
+            translatedWith = translation.isEmpty ? nil : TranslationContext(self)
+            invalidateLearningNote()
+        }
     }
     private var translatedSource = ""
-    private var translatedLanguage: String?
+    private var translatedWith: TranslationContext?
     var hasCurrentTranslation: Bool {
-        !translation.isEmpty && translatedSource == source && (translatedLanguage == nil || translatedLanguage == targetLanguage)
+        !translation.isEmpty && translatedSource == source && translatedWith == TranslationContext(self)
     }
     @Published var learningError: String?
     @Published var learningNote: LearningNote?
@@ -430,10 +454,11 @@ final class TranslationStore: ObservableObject {
             return nil
         }
         self.status = status
+        let context = TranslationContext(self)
         let requestID = activeRequestID
         let task = Task { [weak self] in
             guard let self else { return }
-            do { try await self.translateText(text, requestID: requestID) }
+            do { try await self.translateText(text, context: context, requestID: requestID) }
             catch is CancellationError { guard self.activeRequestID == requestID else { return }; self.cancelled() }
             catch { guard self.activeRequestID == requestID else { return }; self.fail(error.localizedDescription) }
         }
@@ -520,21 +545,33 @@ final class TranslationStore: ObservableObject {
         AppLogger.shared.error("翻译流程失败：\(message)")
     }
 
-    private func translateText(_ text: String, requestID: UUID) async throws {
-        AppLogger.shared.info("开始翻译：原文长度 \(text.count)，模型 \(model)，目标语言 \(targetLanguage)")
-        let language = targetLanguage
-        guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+    private func rejectChangedSettings() {
+        cancelled()
+        status = "目标语言或模型服务已修改，请重新翻译。"
+    }
+
+    private func translateText(_ text: String, context: TranslationContext, requestID: UUID) async throws {
+        func isCurrent() -> Bool {
+            guard activeRequestID == requestID else { return false }
+            guard context == TranslationContext(self) else { rejectChangedSettings(); return false }
+            guard source == text else {
+                cancelled()
+                status = "原文已修改，请重新翻译。"
+                return false
+            }
+            return true
+        }
+
+        try Task.checkCancellation()
+        guard isCurrent() else { return }
+        let profile = context.profile
+        guard !profile.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw TranslationError.message("请在设置中填写翻译模型名称。")
         }
-        let result = try await translationOperation(text, apiKey, model, language, provider)
+        AppLogger.shared.info("开始翻译：原文长度 \(text.count)，模型 \(profile.model)，目标语言 \(context.language)")
+        let result = try await translationOperation(text, profile.key, profile.model, context.language, profile.provider)
         try Task.checkCancellation()
-        guard activeRequestID == requestID else { return }
-        guard source == text else {
-            cancelled()
-            status = "原文已修改，请重新翻译。"
-            return
-        }
-        translatedLanguage = language
+        guard isCurrent() else { return }
         translation = result
         status = "翻译完成"
         showsStatus = false
@@ -584,6 +621,7 @@ final class TranslationStore: ObservableObject {
         }, completion: { [weak self] result in
             guard let self, self.source == text, self.translation == translated else { return }
             self.isLoadingLearningNote = false
+            guard self.hasCurrentTranslation else { return }
             switch result {
             case .success(let note): self.learningNote = note
             case .failure(let error): self.learningError = error.localizedDescription; self.status = error.localizedDescription

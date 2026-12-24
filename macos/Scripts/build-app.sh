@@ -50,6 +50,10 @@ cp "${PROJECT_DIR}/Packaging/AppIcon.png" "${RESOURCES_DIR}/AppIcon.png"
 ditto "${PROJECT_DIR}/Packaging/Packages" "${RESOURCES_DIR}/Packages"
 chmod 755 "${MACOS_DIR}/${EXECUTABLE_NAME}"
 
+# Finder can mark a moved bundle as initialized. Preserve unrelated metadata.
+if xattr -p com.apple.FinderInfo "${APP_BUNDLE}" >/dev/null 2>&1; then
+    xattr -d com.apple.FinderInfo "${APP_BUNDLE}"
+fi
 codesign --force --sign "${CODESIGN_IDENTITY}" "${APP_BUNDLE}"
 codesign --verify --strict --verbose=2 "${APP_BUNDLE}"
 

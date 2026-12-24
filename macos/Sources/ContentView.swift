@@ -89,7 +89,7 @@ struct ContentView: View {
         .onChange(of: store.sourceImage.map(ObjectIdentifier.init), initial: true) { _, _ in
             showImage = true
         }
-        .onChange(of: store.targetLanguage) { _, _ in showNotes = false }
+        .onChange(of: store.hasCurrentTranslation) { _, current in if !current { showNotes = false } }
     }
 
     private func showSettings(_ page: SettingsView.Page) {
@@ -201,7 +201,7 @@ struct ContentView: View {
             }.paneHeader()
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if stale { Label("原文或目标语言已修改，请重新翻译", systemImage: "pencil").font(.callout).foregroundStyle(Reader.accent) }
+                    if stale { Label("原文、目标语言或模型服务已修改，请重新翻译", systemImage: "pencil").font(.callout).foregroundStyle(Reader.accent) }
                     if store.translation.isEmpty || store.uploading {
                         Text(store.isTranslating ? store.status : "译文将在这里显示")
                             .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
