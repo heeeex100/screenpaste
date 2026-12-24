@@ -1,0 +1,34 @@
+name: Client regression
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clients-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build Screenpaste.slnx -c Release
+      - run: dotnet run --project tests/Offline.csproj -c Release --no-build
+      - run: dotnet run --project tests/Offline.csproj -c Release --no-build -- --translation-ui --no-physical-input
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift --version
+      - run: swift build --package-path macos -c release
+      - run: swift test --package-path macos
