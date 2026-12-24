@@ -13,12 +13,13 @@ on:
           - macos-latest
           - macos-26
           - macos-15
+          - macos-26-intel
 
 permissions:
   contents: read
 
 concurrency:
-  group: clients-${{ github.workflow }}-${{ github.ref }}
+  group: clients-${{ github.workflow }}-${{ github.ref }}-${{ inputs.macos_runner || github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -35,7 +36,8 @@ jobs:
       - run: dotnet run --project tests/Offline.csproj -c Release --no-build -- --translation-ui --no-physical-input
       - run: dotnet run --project tests/Offline.csproj -c Release --no-build -- --scroll-qr
   macos:
-    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
+    # A rerun can still build when the ARM runner pool cannot acquire the job.
+    runs-on: ${{ inputs.macos_runner || (github.run_attempt > 1 && 'macos-26-intel') || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
