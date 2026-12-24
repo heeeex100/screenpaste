@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let visibilityController = AppVisibilityController()
     private var hotKeyRegistry: HotKeyRegistry<EventHotKeyRef>?
     private var eventHandler: EventHandlerRef?
+    private var scrollCapture: ScrollCapture?
     private var selectionOverlay: SelectionOverlay?
     private var freezing = false
     private var screenshotItem: NSMenuItem?
@@ -120,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         screenshotItem = menu.addItem(withTitle: "截图", action: #selector(startScreenshot), keyEquivalent: "")
         menu.addItem(withTitle: "翻译工作台", action: #selector(showMainWindow), keyEquivalent: "")
         menu.addItem(.separator())
+        menu.addItem(withTitle: "滚动长截图…", action: #selector(startScrollCapture), keyEquivalent: "")
         menu.addItem(withTitle: "截图后选择操作…", action: #selector(captureOptions), keyEquivalent: "")
         menu.addItem(withTitle: "钉住剪贴板", action: #selector(pinClipboard), keyEquivalent: "")
         menu.addItem(.separator())
@@ -184,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func startOCR() {
         captureRequested(mode: .recognizeOnly)
+    }
+
+    @objc private func startScrollCapture() {
+        captureRequested(mode: .scroll)
     }
 
     @objc private func captureOptions() {
@@ -333,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func captureRequested(mode: OutputKind = .pinImage) {
         guard mode != .translate || store.plugins.enabled(.image) else { return }
+        if let scrollCapture { scrollCapture.show(); return }
         guard selectionOverlay == nil, !freezing, hotkeyEnabled, store.preview == nil else { return }
         freezing = true
         guard checkRequiredPermissions() else { freezing = false; return }
@@ -350,6 +357,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard let result else { return }
                     switch result.kind {
                     case .copyImage, .savePNG: break
+                    case .scroll:
+                        do {
+                            self.scrollCapture = try ScrollCapture(first: result.image, screen: screen, frame: frame) { [weak self] image in
+                                guard let self else { return }
+                                self.scrollCapture = nil
+                                guard let image else { return }
+                                let scale = screen.backingScaleFactor
+                                let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+                                let bounds = screen.visibleFrame
+                                let fitted = PinPlacement.beside(.init(origin: frame.origin, size: .zero), size: size, in: bounds)
+                                do { self.pinBoard.reveal(try self.pinBoard.pinImage(image), at: fitted) }
+                                catch { self.showProblem("无法创建长截图贴图。") }
+                            }
+                        } catch { self.showProblem(error.localizedDescription) }
                     case .pinImage:
                         do {
                             let pin = try self.pinBoard.pinImage(result.image)

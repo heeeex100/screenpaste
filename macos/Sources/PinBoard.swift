@@ -45,6 +45,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
         let content: PinContent
         let frame: CGRect
         let style: PinStyle
+        let name: String
+        let favorite: Bool
         let date = Date()
 
         var bytes: Int {
@@ -56,7 +58,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
     private(set) var recent: [ClosedPin] = []
 
     private func remember(_ pin: ScreenPin) {
-        let entry = ClosedPin(content: pin.content, frame: pin.contentFrame, style: pin.style)
+        let entry = ClosedPin(content: pin.content, frame: pin.contentFrame, style: pin.style,
+                              name: pin.name, favorite: pin.favorite)
         guard entry.bytes <= 160 * 1024 * 1024 else { return }
         recent.insert(entry, at: 0)
         while recent.count > 10 || recent.reduce(0, { $0 + $1.bytes }) > 512 * 1024 * 1024 {
@@ -71,6 +74,9 @@ final class PinBoard: NSObject, NSMenuDelegate {
         let entry = recent.remove(at: item.tag)
         let pin = add(entry.content)
         pin.style = entry.style
+        pin.name = entry.name
+        pin.favorite = entry.favorite
+        installMenu(on: pin.panel, pin: pin)
         let screen = NSScreen.screens.max {
             $0.visibleFrame.overlap(entry.frame) < $1.visibleFrame.overlap(entry.frame)
         }
@@ -113,14 +119,25 @@ final class PinBoard: NSObject, NSMenuDelegate {
         (pin.panel.contentView as? PinSurface)?.updateToolbar()
     }
 
+    private func restore(_ pin: ScreenPin) {
+        showPanel(pin)
+        if pin.restoreDetail { pin.detail?.orderFrontRegardless() }
+        if pin.restoreEditor { pin.editor?.orderFrontRegardless() }
+        pin.restoreDetail = false
+        pin.restoreEditor = false
+    }
+
     @objc func showAll() {
-        for pin in pins where !pin.panel.isVisible {
-            showPanel(pin)
-            if pin.restoreDetail { pin.detail?.orderFrontRegardless() }
-            pin.restoreDetail = false
-            if pin.restoreEditor { pin.editor?.orderFrontRegardless() }
-            pin.restoreEditor = false
+        for pin in pins where !pin.panel.isVisible { restore(pin) }
+    }
+
+    @objc private func locate(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let pin = pins.first(where: { $0.id == id }) else { return }
+        pin.panel.ignoresMouseEvents = false
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(pin.contentFrame) }) {
+            pin.panel.center()
         }
+        restore(pin)
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -136,11 +153,24 @@ final class PinBoard: NSObject, NSMenuDelegate {
         _ = action("显示全部贴图", #selector(showAll), enabled: pins.contains { !$0.panel.isVisible })
         _ = action("恢复鼠标点击", #selector(restoreClicks), enabled: pins.contains { $0.panel.ignoresMouseEvents })
         menu.addItem(.separator())
+        if !pins.isEmpty {
+            menu.addItem(.sectionHeader(title: "显示单张 · \(pins.count) 张"))
+            for (index, pin) in pins.enumerated().sorted(by: { $0.element.favorite && !$1.element.favorite }) {
+                let kind = pin.content.image.map { "图片  \($0.width) × \($0.height)" } ?? "文字"
+                let title = pin.name.isEmpty ? "\(kind) · \(index + 1)" : pin.name
+                let item = action(title, #selector(locate(_:)))
+                item.representedObject = pin.id
+                let symbol = pin.favorite ? "star.fill" : (pin.panel.isVisible ? "eye" : "eye.slash")
+                item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                item.toolTip = "显示这张贴图并恢复鼠标点击"
+            }
+            menu.addItem(.separator())
+        }
         menu.addItem(.sectionHeader(title: "最近关闭 · 退出后清空"))
         for (index, entry) in recent.enumerated() {
             let kind = entry.content.image.map { "图片  \($0.width) × \($0.height)" } ?? "文字"
             let time = entry.date.formatted(date: .omitted, time: .standard)
-            action("\(index + 1).  \(kind)    \(time)", #selector(reopen(_:))).tag = index
+            action("\(index + 1).  \(entry.name.isEmpty ? kind : entry.name)    \(time)", #selector(reopen(_:))).tag = index
         }
         _ = action("清空记录", #selector(clearHistory), enabled: !recent.isEmpty)
     }
@@ -212,6 +242,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         pin.detail = nil
         (pin.panel.contentView as? PinSurface)?.stopInteraction()
         pin.panel.contentView?.menu = nil
+        pin.qrTask?.cancel()
         pin.lifetime.cancel()
         pin.panel.orderOut(nil)
         pin.panel.close()
@@ -270,6 +301,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         }
         add(pin.content.image == nil ? "复制文字" : "复制图片", #selector(copyPinned(_:)), key: pin.content.image == nil ? "" : "c")
         if pin.content.image != nil {
+            add("识别二维码…", #selector(readQR(_:)))
             add("保存图片…", #selector(savePinned(_:)), key: "s")
             add("编辑图片…", #selector(editPinned(_:)), key: "e")
         }
@@ -278,9 +310,46 @@ final class PinBoard: NSObject, NSMenuDelegate {
         }
         add(pin.content.image == nil ? "打开翻译…" : "本地取字…", #selector(inspectPinned(_:)))
         menu.addItem(.separator())
+        add("重命名…", #selector(renamePin(_:)))
+        add(pin.favorite ? "取消收藏" : "收藏贴图", #selector(toggleFavorite(_:)))
         add("鼠标穿透（在菜单栏「贴图管理」恢复）", #selector(enablePassThrough(_:)))
         add("关闭贴图", #selector(closePinned(_:)))
         panel.contentView?.menu = menu
+    }
+
+    @objc private func readQR(_ sender: NSMenuItem) {
+        guard let pin = sender.representedObject as? ScreenPin, pin.qrTask == nil,
+              finishInline(pin), let image = pin.content.image else { return }
+        pin.qrTask = Task { [weak self, weak pin] in
+            let values = await Task.detached(priority: .userInitiated) { try? PinQR.read(image) }.value
+            guard let self, let pin, !Task.isCancelled else { return }
+            pin.qrTask = nil
+            guard pin.content.image === image, pin.panel.inlineCanvas == nil, pin.panel.isVisible else { return }
+            PinQR.present(values, pasteboard: self.pasteboard)
+        }
+    }
+
+    @objc private func toggleFavorite(_ sender: NSMenuItem) {
+        guard let pin = sender.representedObject as? ScreenPin else { return }
+        pin.favorite.toggle()
+        installMenu(on: pin.panel, pin: pin)
+    }
+
+    @objc private func renamePin(_ sender: NSMenuItem) {
+        guard let pin = sender.representedObject as? ScreenPin else { return }
+        let alert = NSAlert()
+        alert.messageText = "重命名贴图"
+        alert.informativeText = "名称仅在本次使用期间保留，留空恢复默认名称。"
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = pin.name
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn {
+            pin.name = String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+        }
     }
 
     @objc private func editPinned(_ sender: NSMenuItem) {
@@ -472,6 +541,10 @@ final class PinBoard: NSObject, NSMenuDelegate {
 
 @MainActor
 final class ScreenPin: NSObject, NSWindowDelegate {
+    let id = UUID()
+    var name = ""
+    fileprivate(set) var favorite = false
+    fileprivate var qrTask: Task<Void, Never>?
     private(set) lazy var inspector = PinInspector(pin: self)
     fileprivate var restoreEditor = false
     fileprivate(set) var editor: PinEditorWindow?

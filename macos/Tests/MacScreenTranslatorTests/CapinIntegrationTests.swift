@@ -335,7 +335,7 @@ final class CapinIntegrationTests: XCTestCase {
 
     func testSelectionReleaseDefaultAndCancellationWithSyntheticFrame() throws {
         let screen = try XCTUnwrap(NSScreen.main)
-        for (mode, repin) in [(OutputKind.pinImage, false), (.translate, false), (.recognizeOnly, true), (.recognizeOnly, false)] {
+        for (mode, repin) in [(OutputKind.pinImage, false), (.scroll, false), (.translate, false), (.recognizeOnly, true), (.recognizeOnly, false)] {
             var results = [OutputKind?]()
             let overlay = SelectionOverlay(screen: screen, snapshot: try sample(), action: mode) { result, _ in
                 results.append(result?.kind)
@@ -348,7 +348,7 @@ final class CapinIntegrationTests: XCTestCase {
             }
             view.mouseDown(with: try event(.leftMouseDown, CGPoint(x: 10, y: 20)))
             view.mouseUp(with: try event(.leftMouseUp, CGPoint(x: 210, y: 140)))
-            if mode == .pinImage || mode == .translate {
+            if mode == .pinImage || mode == .translate || mode == .scroll {
                 XCTAssertEqual(results, [mode])
             } else {
                 XCTAssertTrue(results.isEmpty)

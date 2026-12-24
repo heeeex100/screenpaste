@@ -23,6 +23,7 @@ enum OutputKind: Int {
     case pinImage
     case recognizeOnly
     case translate
+    case scroll
 }
 
 /// 确认后的合成图。只保存这一张裁剪结果，不保存整屏帧。

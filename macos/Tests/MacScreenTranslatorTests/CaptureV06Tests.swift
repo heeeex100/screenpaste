@@ -1,0 +1,131 @@
+import AppKit
+import CoreImage
+import XCTest
+@testable import MacScreenTranslator
+
+final class CaptureV06Tests: XCTestCase {
+    private func rows(_ values: [UInt8], width: Int = 48) throws -> CGImage {
+        let bytes = Data(values.flatMap { value in
+            Array(repeating: [value, UInt8(72), UInt8(99), UInt8(255)], count: width).flatMap { $0 }
+        })
+        let provider = try XCTUnwrap(CGDataProvider(data: bytes as CFData))
+        return try XCTUnwrap(CGImage(width: width, height: values.count, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    func testStitchRecoversAfterMissAndPreservesExactPixels() throws {
+        let original = try rows(Array(0..<100))
+        var session = try ScrollStitcher(original)
+        XCTAssertEqual(try session.append(original), .same)
+        XCTAssertEqual(try session.append(rows(Array(77..<177))), .unmatched)
+        XCTAssertEqual(try session.append(rows(Array(50..<150), width: 47)), .unmatched)
+        XCTAssertEqual(session.count, 1)
+        XCTAssertEqual(try session.append(rows(Array(76..<176))), .added)
+        XCTAssertEqual(try session.append(rows(Array(120..<220))), .added)
+        let result = try session.finish()
+        XCTAssertEqual(result.height, 220)
+        let expected = try rows(Array(0..<220))
+        XCTAssertEqual(result.dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+    }
+
+    func testStitchRejectsBlankAndRepeatingOverlaps() throws {
+        let blank = [UInt8](repeating: 0, count: 100)
+        var first = try ScrollStitcher(rows(blank))
+        XCTAssertEqual(try first.append(rows(Array(blank.prefix(80)) + Array(1...20))), .unmatched)
+        let repeated = (0..<100).map { UInt8($0 % 10) }
+        var second = try ScrollStitcher(rows(repeated))
+        XCTAssertEqual(try second.append(rows(Array(repeated.prefix(80)) + Array(100..<120))), .unmatched)
+        XCTAssertTrue(ScrollStitcher.fits(width: 1000, height: 32_000))
+        XCTAssertFalse(ScrollStitcher.fits(width: 1001, height: 32_000))
+        XCTAssertFalse(ScrollStitcher.fits(width: 10, height: 32_001))
+    }
+
+    func testLocalQRAndBlankImage() throws {
+        let payload = "https://example.invalid/capin?item=6"
+        let filter = try XCTUnwrap(CIFilter(name: "CIQRCodeGenerator"))
+        filter.setValue(Data(payload.utf8), forKey: "inputMessage")
+        let qr = try XCTUnwrap(filter.outputImage).transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let extent = qr.extent.insetBy(dx: -40, dy: -40)
+        let image = qr.composited(over: CIImage(color: .white))
+        let bitmap = try XCTUnwrap(CIContext(options: [.useSoftwareRenderer: true]).createCGImage(image, from: extent))
+        XCTAssertEqual(try PinQR.read(bitmap), [payload])
+        var document = PinEditDocument(bitmap)
+        try document.add(PinMark(tool: .blackout, start: .zero,
+                                 path: [CGPoint(x: bitmap.width, y: bitmap.height)], color: .black))
+        XCTAssertEqual(try PinQR.read(document.flatten()), [])
+        XCTAssertEqual(try PinQR.read(rows([UInt8](repeating: 0, count: 256), width: 256)), [])
+    }
+
+    @MainActor
+    func testManualScrollCapturesOnlyOnDemandAndCompletesOnce() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let next = try rows(Array(60..<160))
+        var calls = 0
+        var heights: [Int] = []
+        let session = try ScrollCapture(first: first, screen: screen, frame: CGRect(x: 100, y: 100, width: 48, height: 100),
+                                        capture: { calls += 1; return next }) { heights.append($0?.height ?? 0) }
+        defer { session.cancelCapture() }
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title.hasPrefix("滚动长截图 ·") })
+        let view = try XCTUnwrap(panel.contentView as? NSStackView)
+        view.layoutSubtreeIfNeeded()
+        let buttons = try XCTUnwrap(view.arrangedSubviews.last as? NSStackView)
+        let actions = buttons.arrangedSubviews.compactMap { $0 as? NSButton }
+        let append = try XCTUnwrap(actions.first { $0.title == "接下一段" })
+        let done = try XCTUnwrap(actions.first { $0.title == "完成钉住" })
+        if let folder = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            panel.displayIfNeeded()
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(
+                to: URL(fileURLWithPath: folder).appendingPathComponent("scroll-controls.png"))
+        }
+        XCTAssertTrue(view.bounds.contains(buttons.frame))
+        XCTAssertTrue(append.frame.width > 30)
+        XCTAssertEqual(calls, 0)
+        append.performClick(nil)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(calls, 1)
+        done.performClick(nil)
+        for _ in 0..<200 where heights.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        session.cancelCapture()
+        XCTAssertEqual(heights, [160])
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testSinglePinRecoveryAndFavoriteSurviveReopen() throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        defer { for pin in board.pins { board.close(pin) } }
+        let other = try board.pinText("private fixture")
+        let pin = try board.pinImage(rows(Array(0..<120)))
+        pin.name = "Reference"
+        let commands = try XCTUnwrap(pin.panel.contentView?.menu)
+        XCTAssertNotNil(commands.item(withTitle: "识别二维码…"))
+        XCTAssertNil(other.panel.contentView?.menu?.item(withTitle: "识别二维码…"))
+        let star = try XCTUnwrap(commands.item(withTitle: "收藏贴图"))
+        NSApp.sendAction(try XCTUnwrap(star.action), to: star.target, from: star)
+        board.hideAll()
+        let menu = NSMenu()
+        board.menuNeedsUpdate(menu)
+        XCTAssertFalse(menu.items.contains { $0.title.contains("private fixture") })
+        let item = try XCTUnwrap(menu.items.first { $0.representedObject is UUID })
+        XCTAssertEqual(item.title, "Reference")
+        pin.panel.ignoresMouseEvents = true
+        NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item)
+        XCTAssertTrue(pin.panel.isVisible)
+        XCTAssertFalse(pin.panel.ignoresMouseEvents)
+        XCTAssertFalse(other.panel.isVisible)
+        board.close(pin)
+        let reopen = NSMenuItem()
+        reopen.tag = 0
+        board.reopen(reopen)
+        XCTAssertEqual(board.pins.last?.name, "Reference")
+        XCTAssertTrue(board.pins.last?.favorite == true)
+    }
+}

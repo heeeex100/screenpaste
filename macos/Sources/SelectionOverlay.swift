@@ -30,11 +30,12 @@ final class SelectionOverlay: NSPanel {
         contentView = selectionView
         selectionView.hint = switch action {
         case .pinImage: allowTranslation ? "松手钉住，右键贴图可翻译" : "松手钉住，右键贴图可取字"
+        case .scroll: "框选滚动正文，避开固定标题与滚动条，松手开始"
         case .translate: "拖动框选，松手预览翻译"
         case .recognizeOnly: "拖动框选，回车识别并复制"
         default: "拖动框选，回车复制图片"
         }
-        if action == .pinImage || action == .translate {
+        if action == .pinImage || action == .translate || action == .scroll {
             selectionView.released = { [weak self] in self?.commit(action) }
         } else {
             selectionView.doubleClicked = { [weak self] in self?.commit(action) }
@@ -49,11 +50,12 @@ final class SelectionOverlay: NSPanel {
             bar.layer?.shadowRadius = 7
             bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
             for (kind, title) in [(OutputKind.pinImage, "钉住"), (.copyImage, "复制"), (.savePNG, "保存"),
-                                  (.recognizeOnly, "识别并复制"),
+                                  (.scroll, "长截图"), (.recognizeOnly, "识别并复制"),
                                   (.translate, "预览翻译")] {
                 if kind == .translate && !allowTranslation { continue }
                 let button = NSButton(title: title + (kind == action ? " ↩" : ""), target: self, action: #selector(choose(_:)))
                 let symbol: String = switch kind {
+                case .scroll: "arrow.up.and.down"
                 case .pinImage: "pin"
                 case .copyImage: "doc.on.doc"
                 case .savePNG: "square.and.arrow.down"
@@ -83,7 +85,7 @@ final class SelectionOverlay: NSPanel {
                 bar.isHidden = rect == nil
                 if let rect {
                     let bounds = self.selectionView.bounds.insetBy(dx: 6, dy: 6)
-                    let compact = bounds.width < 590
+                    let compact = bounds.width < 710
                     for button in self.actions {
                         button.imagePosition = compact ? .imageOnly : .imageLeading
                         button.toolTip = button.title
