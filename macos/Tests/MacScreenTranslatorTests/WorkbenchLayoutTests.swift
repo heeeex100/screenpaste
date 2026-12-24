@@ -89,7 +89,7 @@ final class WorkbenchLayoutTests: XCTestCase {
     }
 
 
-    func testModelSettingsFollowImagePlugin() throws {
+    func testModelSettingsKeepOneSharedKeyAcrossImagePluginChanges() throws {
         _ = NSApplication.shared
         let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(installed: false))
         let view = SettingsView(setHotkeyEnabled: { _ in }, selection: SettingsSelection(.translation))
@@ -103,12 +103,15 @@ final class WorkbenchLayoutTests: XCTestCase {
         func secureFields(_ view: NSView) -> Int {
             (view is NSSecureTextField ? 1 : 0) + view.subviews.map(secureFields).reduce(0, +)
         }
-        for (name, change, count) in [("default", nil, 1), ("installed", PluginCatalog.Change.install(), 2),
-                                      ("disabled", .enable(false), 1), ("enabled", .enable(true), 2)] {
+        for (name, change, enabled) in [("default", nil, false), ("installed", PluginCatalog.Change.install(), true),
+                                      ("disabled", .enable(false), false), ("enabled", .enable(true), true)] {
             if let change { try store.changePlugin(.image, change) }
             RunLoop.current.run(until: Date().addingTimeInterval(0.08))
             host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(secureFields(host), count, name)
+            XCTAssertEqual(store.plugins.enabled(.image), enabled, name)
+            XCTAssertEqual(secureFields(host), 1, name)
+            XCTAssertEqual(store.imageService.apiKey, "fixture", name)
+            XCTAssertEqual(store.imageService.model, store.model, name)
             try preview(window, name: "models-\(name).png")
         }
     }

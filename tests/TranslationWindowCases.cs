@@ -120,6 +120,9 @@ internal static partial class TranslationWindowCases
             }
             Require(calls.Count == 0, "Preview is local");
             const string submit = "ImageTranslationSubmit";
+            settings.Save(settings.Load(), "replacement-fixture");
+            Click(window, submit);
+            Require(calls.Count == 0, "New credential requires fresh image confirmation");
             Click(window, submit);
             Click(window, submit);
             await Until(() => calls.Count == 1 && calls[0].Token.IsCancellationRequested &&
@@ -433,6 +436,7 @@ internal static partial class TranslationWindowCases
         private TranslationProfile saved = TranslationProfile.Default;
         public TranslationProfile Load() => saved;
         public bool HasKey(string provider) => KeyPresent;
+        public string ReadKey(string provider) => KeyPresent ? $"fixture-{KeyWrites}" : throw new InvalidOperationException();
         public void Save(TranslationProfile profile, string newKey)
         {
             saved = profile;

@@ -23,7 +23,7 @@ internal sealed class Workbench : UserControl
     private readonly Button copySource = DesktopStyle.Action("复制原文", "CopyWorkbenchSource", quiet: true);
     private readonly Button copyTarget = DesktopStyle.Action("复制译文", "CopyWorkbenchResult", quiet: true);
     private readonly Button pin = DesktopStyle.Action("钉住译文", "PinWorkbenchResult", quiet: true);
-    private readonly Button explain = DesktopStyle.Action("学习笔记", "GenerateNotes", quiet: true);
+    private readonly Button explain = DesktopStyle.Action("深入理解", "GenerateNotes", quiet: true);
     private readonly TextBox notes = Editor("WorkbenchNotes", true);
     private StudyTranslation? study;
     internal Action<PixelImage>? PreviewClipboardImage { get; set; }
@@ -171,6 +171,12 @@ internal sealed class Workbench : UserControl
         Unloaded += (_, _) => PluginCatalog.Current.Learning.Changed -= UpdateLearning;
         target.TextChanged += (_, _) => UpdateCommands();
         UpdateCommands();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || active is null) return;
+            e.Handled = true;
+            Cancel();
+        };
         source.PreviewKeyDown += async (_,e) => {
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
             { e.Handled = true; if (!e.IsRepeat && submit.IsEnabled) await SubmitAsync(source.Text); }
@@ -203,7 +209,7 @@ internal sealed class Workbench : UserControl
             if (study is not null && active is not null) Cancel();
             notes.Clear();
             notes.Visibility = Visibility.Collapsed;
-            explain.Content = "学习笔记";
+            explain.Content = "深入理解";
         }
         UpdateCommands();
     }
@@ -252,7 +258,7 @@ internal sealed class Workbench : UserControl
         study = null;
         notes.Clear();
         notes.Visibility = Visibility.Collapsed;
-        explain.Content = "学习笔记";
+        explain.Content = "深入理解";
         target.Clear();
     }
 
@@ -262,7 +268,7 @@ internal sealed class Workbench : UserControl
         if (!string.IsNullOrEmpty(notes.Text))
         {
             notes.Visibility = notes.IsVisible ? Visibility.Collapsed : Visibility.Visible;
-            explain.Content = notes.Visibility == Visibility.Visible ? "收起笔记" : "学习笔记";
+            explain.Content = notes.Visibility == Visibility.Visible ? "收起笔记" : "深入理解";
             if (notes.Visibility == Visibility.Visible) notes.BringIntoView();
             return;
         }

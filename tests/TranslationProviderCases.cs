@@ -41,6 +41,7 @@ internal static class TranslationProviderCases
         }
 
         using var plugins = new PluginFixture();
+        await CheckDestinationChanges();
         var catalog = Dodo.Desktop.PluginCatalog.Current;
         var module = catalog.Translation.Module;
         var image = new PixelImage(1, 1, [10, 20, 30, 255]);
@@ -134,6 +135,47 @@ internal static class TranslationProviderCases
         await Failure<TimeoutException>(new ApiTranslator(timedClient, TranslationProfile.Default, Key)
             .TranslateAsync(Source, default));
         Console.WriteLine("PASS T02: HTTP 401/429, malformed/empty payload, cancellation, timeout");
+    }
+
+    private sealed class FixtureSettings : ITranslationSettings
+    {
+        public TranslationProfile Profile = TranslationProfile.Default;
+        public string Credential = Key;
+        public TranslationProfile Load() => Profile;
+        public bool HasKey(string provider) => true;
+        public string ReadKey(string provider) => Credential;
+        public void Save(TranslationProfile profile, string newKey) => throw new NotSupportedException();
+    }
+
+    private static async Task CheckDestinationChanges()
+    {
+        var settings = new FixtureSettings();
+        var initial = settings.Profile;
+        int calls = 0;
+        using var client = new HttpClient(new Stub((_, _) =>
+        {
+            if (++calls == 2) settings.Profile = initial with { TargetLanguage = "英语" };
+            return Task.FromResult(Reply(HttpStatusCode.OK, """{"choices":[{"message":{"content":"译文"}}]}"""));
+        }));
+        var translator = new Dodo.Desktop.ConfiguredTranslator(client, settings);
+        var study = await translator.TranslateForStudyAsync(Source, default);
+        foreach (var changed in new[] { initial with { Provider = "DeepSeek" },
+            initial with { Model = "other" }, initial with { TargetLanguage = "日语" } })
+        {
+            settings.Profile = changed;
+            await Failure<InvalidOperationException>(study.ExplainAsync(default));
+        }
+        settings.Profile = initial;
+        settings.Credential = "rotated-fixture";
+        await Failure<InvalidOperationException>(study.ExplainAsync(default));
+        settings.Credential = Key;
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Failure<OperationCanceledException>(translator.TranslateForStudyAsync(Source, cancelled.Token));
+        Require(calls == 1, "Stale notes or cancelled translation reached HTTP");
+        await Failure<InvalidOperationException>(translator.TranslateForStudyAsync(Source, default));
+        Require(calls == 2, "Expected one in-flight language change");
+        Console.WriteLine("PASS translation destination, key rotation, cancellation and late response");
     }
 
     private static async Task<T> Failure<T>(Task operation) where T : Exception

@@ -8,7 +8,7 @@ using Dodo.Windows;
 
 namespace Dodo.Desktop;
 
-internal sealed class ConfiguredTranslator(HttpClient client, TranslationSettings settings) : IStudyTranslator, ILearningNotesProvider
+internal sealed class ConfiguredTranslator(HttpClient client, ITranslationSettings settings) : IStudyTranslator, ILearningNotesProvider
 {
     public Task<LearningNotes> GenerateAsync(string source, string translation, CancellationToken cancellationToken)
     {
@@ -26,13 +26,30 @@ internal sealed class ConfiguredTranslator(HttpClient client, TranslationSetting
 
     public async Task<StudyTranslation> TranslateForStudyAsync(string text, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var profile = settings.Load();
+        var key = settings.ReadKey(profile.Provider);
         var id = Guid.NewGuid();
-        var api = new ApiTranslator(client, profile, settings.ReadKey(profile.Provider), id);
-        var translated = await api.TranslateAsync(text, token);
-        return new StudyTranslation(translated, retryToken =>
-            new ApiLearningNotes(PluginCatalog.Current.Learning.Module, client, profile, settings.ReadKey(profile.Provider), id)
-                .GenerateAsync(text, translated, retryToken));
+
+        void CheckDestination(CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (settings.Load() != profile || settings.ReadKey(profile.Provider) != key)
+                throw new InvalidOperationException("目标语言或模型服务已修改，请重新翻译。");
+        }
+
+        var translated = await new ApiTranslator(client, profile, key, id).TranslateAsync(text, token);
+        CheckDestination(token);
+        return new StudyTranslation(translated, async retryToken =>
+        {
+            CheckDestination(retryToken);
+            var learning = PluginCatalog.Current.Learning;
+            if (!learning.Enabled) throw new InvalidOperationException("深入理解已关闭。");
+            var notes = await new ApiLearningNotes(learning.Module, client, profile, key, id)
+                .GenerateAsync(text, translated, retryToken);
+            CheckDestination(retryToken);
+            return notes;
+        });
     }
 
     internal Task<ImageTranslation> TranslateImageAsync(PixelImage image, TranslationProfile confirmed, CancellationToken token)

@@ -9,5 +9,6 @@ public interface ITranslationSettings
 {
     TranslationProfile Load();
     bool HasKey(string provider);
+    string ReadKey(string provider);
     void Save(TranslationProfile profile, string newKey);
 }

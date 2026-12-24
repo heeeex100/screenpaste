@@ -17,10 +17,14 @@ internal sealed class ImageTranslationWindow : Window, ILearningNotesProvider
     internal ILearningNotesProvider? NotesProvider { get; set; }
     private readonly ITranslationSettings settings;
     private TranslationProfile? translatedWith;
+    private string? translatedKey;
+
+    private bool Matches(TranslationProfile? profile, string? key) =>
+        profile != null && key != null && profile == settings.Load() && key == settings.ReadKey(profile.Provider);
 
     public Task<LearningNotes> GenerateAsync(string source, string translation, CancellationToken token)
     {
-        if (!PluginCatalog.Current.Learning.Enabled || translatedWith != settings.Load() || NotesProvider == null)
+        if (!PluginCatalog.Current.Learning.Enabled || !Matches(translatedWith, translatedKey) || NotesProvider == null)
             throw new InvalidOperationException("翻译设置已更改，请重新翻译。");
         return NotesProvider.GenerateAsync(source, translation, token);
     }
@@ -237,6 +241,7 @@ internal sealed class ImageTranslationWindow : Window, ILearningNotesProvider
         };
 
         TranslationProfile? profile=null;
+        string? previewKey=null;
         bool confirming=true;
         void Display(bool ask)
         {
@@ -274,7 +279,8 @@ internal sealed class ImageTranslationWindow : Window, ILearningNotesProvider
             {
                 profile=settings.Load();
                 destination.Text=$"服务　{profile.Provider}\n模型　{profile.Model}\n译为　{profile.TargetLanguage}";
-                submit.IsEnabled=settings.HasKey(profile.Provider);
+                previewKey=settings.HasKey(profile.Provider) ? settings.ReadKey(profile.Provider) : null;
+                submit.IsEnabled=previewKey!=null;
                 if(!submit.IsEnabled) status.Text="请在翻译设置中保存密钥并选择支持图片的模型。";
             }
             catch(Exception){submit.IsEnabled=false;status.Text="读取翻译设置失败。";}
@@ -300,11 +306,19 @@ internal sealed class ImageTranslationWindow : Window, ILearningNotesProvider
             status.Text="正在翻译…";
             try
             {
-                if(profile!=settings.Load()){Display(true);return;}
+                if (!Matches(profile, previewKey))
+                {
+                    Display(true);
+                    status.Text="服务已更改，请核对后重新确认。";
+                    return;
+                }
                 var result=await translate(image,profile,request.Token);
                 request.Token.ThrowIfCancellationRequested();
+                if (!Matches(profile, previewKey))
+                    throw new InvalidOperationException("目标语言或模型服务已修改，请重新翻译。");
                 if(string.IsNullOrWhiteSpace(result.Text))throw new InvalidOperationException("没有收到译文。");
                 translatedWith=profile;
+                translatedKey=previewKey;
                 output.Text=result.Text;
                 output.ScrollToHome();
                 sourceText = result.Source;

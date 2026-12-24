@@ -151,7 +151,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 if store.isTranslating {
                     ProgressView().controlSize(.small)
-                    Button("取消") { store.cancelTranslation() }.capinButton()
+                    Button("取消") { store.cancelTranslation() }.capinButton().keyboardShortcut(.cancelAction)
                 } else if let image = store.sourceImage, showImage {
                     if store.plugins.enabled(.image) {
                         Button("图片翻译…") { store.previewImage(image) }.capinButton()
