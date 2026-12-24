@@ -199,7 +199,7 @@ final class PinEditorTests: XCTestCase {
             let expected = view.toolCursor
             XCTAssertTrue(view.toolBadge.isHidden)
             move(to: outside)
-            XCTAssertTrue(target.activate(options: [.activateIgnoringOtherApps]))
+            XCTAssertTrue(target.activate(options: []))
             try await settle()
             move(to: canvas)
             try await settle()
