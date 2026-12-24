@@ -351,7 +351,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // freeze 已排除本进程的窗口，保留工作台原有的可见性和层级。
                 let snapshot = try await ScreenCapture.freeze(screen)
                 let overlay = SelectionOverlay(screen: screen, snapshot: snapshot, action: mode,
-                                               allowTranslation: store.plugins.enabled(.image)) { [weak self] result, frame in
+                                               allowTranslation: store.plugins.enabled(.image),
+                                               confirmImageUpload: store.confirmImageUpload) { [weak self] result, frame in
                     guard let self else { return }
                     self.selectionOverlay = nil
                     guard let result else { return }

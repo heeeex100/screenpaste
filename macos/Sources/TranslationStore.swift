@@ -103,6 +103,9 @@ final class TranslationStore: ObservableObject {
     }
     private var previousImage: CGImage?
     private(set) var failedImage: CGImage?
+    @Published var confirmImageUpload = UserDefaults.standard.object(forKey: "capinConfirmImageUpload") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(confirmImageUpload, forKey: "capinConfirmImageUpload") }
+    }
     @AppStorage("capinTranslationStyle") var style = TranslationStyle.natural
     var presentImage: ((CGImage) -> Void)?
     var pluginsChanged: (() -> Void)?

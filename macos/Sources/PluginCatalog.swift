@@ -13,7 +13,7 @@ enum CapinPlugin: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .image: "先预览，确认后发送图片，一次获取原文和译文。"
+        case .image: "将图片发送至所选模型，一次获取原文和译文。"
         case .scene: "区分论文、代码、聊天和软件界面，不增加请求。"
         case .notes: "按需整理句意、表达和重点词汇。"
         }

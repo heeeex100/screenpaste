@@ -418,6 +418,11 @@ struct SettingsView: View {
 
     private var translationSettings: some View {
         settingsSection("翻译模型", icon: "cpu") {
+            Toggle("发送图片前确认", isOn: $store.confirmImageUpload)
+                .toggleStyle(.switch)
+            Text("关闭后，主动翻译框选、贴图或剪贴板图片时，会直接将整张图片发送给所选模型。")
+                .font(.callout).foregroundStyle(AppTheme.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
             Text("图片翻译、原文调整和阅读笔记共用这个模型。请选择支持图片输入的模型。")
                 .font(.callout).foregroundStyle(AppTheme.secondary)
             Picker("服务商", selection: Binding(get: { store.providerRaw }, set: { raw in

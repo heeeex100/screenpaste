@@ -89,6 +89,43 @@ final class WorkbenchLayoutTests: XCTestCase {
     }
 
 
+    func testCompactImagePromptAndDirectReader() async throws {
+        _ = NSApplication.shared
+        let sample = NSImage(size: NSSize(width: 600, height: 180), flipped: false) { bounds in
+            NSColor(srgbRed: 0.93, green: 0.96, blue: 0.99, alpha: 1).setFill()
+            bounds.fill()
+            ("FIELD NOTES   /   06" as NSString).draw(at: CGPoint(x: 30, y: 114), withAttributes: [
+                .font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.systemBlue])
+            ("The forest wakes at first light." as NSString).draw(at: CGPoint(x: 30, y: 52), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 32, weight: .medium), .foregroundColor: NSColor.black])
+            return true
+        }
+        let image = try XCTUnwrap(sample.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var calls = 0
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(), imageRecognitionOperation: { _, _ in
+            calls += 1
+            return "The forest wakes at first light.<<<TRANSLATION>>>晨光初现，森林苏醒。"
+        })
+        let saved = store.confirmImageUpload
+        defer { store.confirmImageUpload = saved }
+        let windows = ImageTranslationWindows()
+        let visibility = AppVisibilityController()
+        store.confirmImageUpload = true
+        let prompt = windows.open(image, store: store, visibility: visibility, setHotkeyEnabled: { _ in })
+        defer { prompt.close() }
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertLessThan(prompt.frame.width, 500)
+        XCTAssertEqual(calls, 0)
+        try preview(prompt, name: "mac-image-prompt.png")
+        store.confirmImageUpload = false
+        let direct = windows.open(image, store: store, visibility: visibility, setHotkeyEnabled: { _ in })
+        defer { direct.close() }
+        for _ in 0..<100 where direct.frame.width < 500 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertGreaterThan(direct.frame.width, 500)
+        XCTAssertEqual(calls, 1)
+        XCTAssertLessThan(prompt.frame.width, 500)
+    }
+
     func testModelSettingsKeepOneSharedKeyAcrossImagePluginChanges() throws {
         _ = NSApplication.shared
         let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(installed: false))

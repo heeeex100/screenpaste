@@ -300,6 +300,65 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(learned, ["菜单\n鸟", "鸟"])
     }
 
+    func testImageConfirmationPreferenceOnlyAffectsNewCommands() async throws {
+        var calls = 0
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(), imageRecognitionOperation: { _, _ in
+            calls += 1
+            if calls == 2 { throw URLError(.timedOut) }
+            return "Hello<<<TRANSLATION>>>你好"
+        })
+        let saved = store.confirmImageUpload
+        defer { store.confirmImageUpload = saved }
+        store.confirmImageUpload = true
+        let waiting = ImageTranslationSession(try sample(), store: store)
+        XCTAssertNil(waiting.start())
+        store.confirmImageUpload = false
+        XCTAssertFalse(TranslationStore(apiKey: "fixture", plugins: store.plugins).confirmImageUpload)
+        XCTAssertNil(waiting.start())
+        XCTAssertEqual(calls, 0)
+        waiting.shutdown()
+
+        let session = ImageTranslationSession(try sample(), store: store)
+        await session.start()?.value
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(session.result?.translation, "你好")
+        XCTAssertNil(session.start())
+        await session.retranslate()?.value
+        XCTAssertNotNil(session.error)
+        XCTAssertNil(session.start())
+        XCTAssertEqual(calls, 2)
+        session.cancel()
+        store.confirmImageUpload = true
+        XCTAssertNil(session.retranslate())
+        XCTAssertTrue(session.confirming)
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testDirectImageTranslationStillChecksKeyPluginAndCancellation() async throws {
+        var calls = 0
+        let store = TranslationStore(apiKey: "", plugins: try pluginFixture(), imageRecognitionOperation: { _, _ in
+            calls += 1
+            return "Hello<<<TRANSLATION>>>你好"
+        })
+        let saved = store.confirmImageUpload
+        defer { store.confirmImageUpload = saved }
+        store.confirmImageUpload = false
+        let image = try sample()
+        let missingKey = ImageTranslationSession(image, store: store)
+        XCTAssertNil(missingKey.start())
+        store.apiKey = "fixture"
+        XCTAssertNil(missingKey.start())
+        let cancelled = ImageTranslationSession(image, store: store)
+        let task = try XCTUnwrap(cancelled.start())
+        cancelled.cancel()
+        await task.value
+        XCTAssertNil(cancelled.start())
+        try store.changePlugin(.image, .enable(false))
+        let disabled = ImageTranslationSession(image, store: store)
+        XCTAssertNil(disabled.start())
+        XCTAssertEqual(calls, 0)
+    }
+
     func testImageSessionConsentCacheAndRetranslation() async throws {
         var images = 0, notes = 0
         let store = TranslationStore(apiKey: "mock", plugins: try pluginFixture(),

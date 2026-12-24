@@ -9,7 +9,11 @@ final class ImageTranslationSession: ObservableObject {
     @Published var style: TranslationStyle
     @Published private(set) var result: TranslationDisplayResult?
     @Published private(set) var translatedLanguage = ""
-    @Published private(set) var confirming = true
+    @Published private(set) var confirming = true {
+        didSet { if oldValue != confirming { showConfirmation?(confirming) } }
+    }
+    var showConfirmation: ((Bool) -> Void)?
+    private var started = false
     @Published private(set) var sending = false
     @Published private(set) var error: String?
     @Published private(set) var reply: PluginCatalog.ImageReply?
@@ -38,9 +42,23 @@ final class ImageTranslationSession: ObservableObject {
         style = store.style
     }
 
+    // Only a new translation command may bypass the prompt, never view updates or retries.
+    @discardableResult
+    func start() -> Task<Void, Never>? {
+        guard !started, !closed, confirming else { return nil }
+        started = true
+        return sendIfRequested()
+    }
+
+    private func sendIfRequested() -> Task<Void, Never>? {
+        guard !store.confirmImageUpload, store.imageServiceProblem == nil else { return nil }
+        return send(Profile(store))
+    }
+
     @discardableResult
     func send(_ displayed: Profile) -> Task<Void, Never>? {
-        guard confirming else { return nil }
+        guard confirming, !sending, !closed else { return nil }
+        started = true
         let operation = store.imageRecognitionOperation
         var settings = store.imageService
         do { settings.instruction = try store.plugins.prompt(language: language, style: style) }
@@ -115,10 +133,13 @@ final class ImageTranslationSession: ObservableObject {
 
     func reviewImage() { reply = nil }
 
-    func retranslate() {
+    @discardableResult
+    func retranslate() -> Task<Void, Never>? {
+        guard result != nil, !confirming, !sending, !closed, !editing else { return nil }
         setExpanded(false)
         error = nil
         confirming = true
+        return sendIfRequested()
     }
 
     func cancel() {
