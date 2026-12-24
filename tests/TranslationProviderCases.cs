@@ -104,6 +104,8 @@ internal static class TranslationProviderCases
         foreach (var (status, body, expected) in new[] {
             (HttpStatusCode.Unauthorized, ServerDetail, "认证"),
             (HttpStatusCode.TooManyRequests, ServerDetail, "限制"),
+            (HttpStatusCode.RequestTimeout, ServerDetail, "超时"),
+            (HttpStatusCode.GatewayTimeout, ServerDetail, "超时"),
             (HttpStatusCode.OK, ServerDetail, "无法读取"),
             (HttpStatusCode.OK, """{"choices":[]}""", "完整译文") })
         {

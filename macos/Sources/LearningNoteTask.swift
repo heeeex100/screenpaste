@@ -12,6 +12,7 @@ final class LearningNoteTask {
         cancel()
         let id = requestID
         let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let result: Result<LearningNote, Error>
             do { result = .success(try await operation()) }
             catch { result = .failure(error) }

@@ -106,12 +106,12 @@ final class VisionModelTests: XCTestCase {
 
     func testParsesTextAndRejectsErrorMalformedResponses() throws {
         let valid = Data(#"{"choices":[{"message":{"content":"  original text\n"}}]}"#.utf8)
-        XCTAssertEqual(try ImageRecognition.parseResponse(valid, statusCode: 200), "original text")
+        XCTAssertEqual(try ChatCompletion.parse(valid, status: 200, image: true), "original text")
         for status in [400, 401, 403, 404, 422, 429, 500] {
-            XCTAssertThrowsError(try ImageRecognition.parseResponse(valid, statusCode: status))
+            XCTAssertThrowsError(try ChatCompletion.parse(valid, status: status, image: true))
         }
         for body in ["{}", "invalid", #"{"error":{"message":"bad"}}"#] {
-            XCTAssertThrowsError(try ImageRecognition.parseResponse(Data(body.utf8), statusCode: 200))
+            XCTAssertThrowsError(try ChatCompletion.parse(Data(body.utf8), status: 200, image: true))
         }
     }
 }

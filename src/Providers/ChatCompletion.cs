@@ -98,7 +98,8 @@ internal static class ChatCompletion
 
     private static string GetErrorMessage(HttpResponseMessage response) => response.StatusCode switch
     {
-        HttpStatusCode.BadRequest or HttpStatusCode.NotFound => "服务拒绝了请求，请检查地址和模型设置。",
+        HttpStatusCode.RequestTimeout or HttpStatusCode.GatewayTimeout => "服务请求超时，请重试。",
+        HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.UnprocessableEntity => "服务拒绝了请求，请检查地址和模型设置。",
         HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "服务认证失败，请检查 API Key 和访问权限。",
         HttpStatusCode.PaymentRequired => "服务余额不足，请检查账户。",
         HttpStatusCode.TooManyRequests => RetryMessage(response.Headers.RetryAfter),

@@ -602,8 +602,6 @@ final class TranslationStore: ObservableObject {
             status = learningError!
             return nil
         }
-        learningError = nil
-        isLoadingLearningNote = true
         let text = source
         let translated = translation
         let key = apiKey
@@ -612,6 +610,8 @@ final class TranslationStore: ObservableObject {
         let instruction: String
         do { instruction = try plugins.instruction(.notes) }
         catch { refreshPlugins(); status = error.localizedDescription; return nil }
+        learningError = nil
+        isLoadingLearningNote = true
         let operation = learningOperation ?? { text, translation, key, model, provider in
             try await Self.callLearning(text: text, translation: translation, apiKey: key,
                                         model: model, provider: provider, instruction: instruction)
@@ -640,70 +640,16 @@ final class TranslationStore: ObservableObject {
     }
 
     private nonisolated static func callChatCompletion(text: String, apiKey: String, model: String, targetLanguage: String, provider: APIProvider) async throws -> String {
-        let requestID = UUID().uuidString.prefix(8)
-        let startedAt = Date()
         let body: [String: Any] = ["model": model, "temperature": 0.2, "messages": [
             ["role": "system", "content": "你是专业翻译。准确、完整、自然地翻译用户提供的内容，不得删减、概括、改写或补充原文信息。只输出译文，不要解释、前言或引号。保留原有段落、换行、项目符号、编号、专有名词、变量名、代码和占位符。根据上下文选择准确含义。"],
             ["role": "user", "content": "请将下面的内容翻译成\(targetLanguage)：\n\n原文：\n\(text)"]
         ]]
         var request = URLRequest(url: provider.baseURL.appendingPathComponent("chat/completions"))
-        request.httpMethod = "POST"; request.timeoutInterval = 60
+        request.httpMethod = "POST"; request.timeoutInterval = 45
         request.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let data: Data
-        let response: URLResponse
-        AppLogger.shared.info("\(provider.title) 请求开始 [\(requestID)]：模型 \(model)，原文长度 \(text.count)，超时 60 秒")
-        do { (data, response) = try await URLSession.shared.data(for: request) }
-        catch let error as URLError where error.code == .timedOut {
-            AppLogger.shared.error("\(provider.title) 请求超时 [\(requestID)]：耗时 \(Self.elapsed(since: startedAt))")
-            throw TranslationError.message("网络请求超时，请重试（详见日志）")
-        }
-        catch let error as URLError where error.code == .cancelled {
-            AppLogger.shared.info("\(provider.title) 请求已取消 [\(requestID)]：耗时 \(Self.elapsed(since: startedAt))")
-            throw CancellationError()
-        }
-        catch {
-            AppLogger.shared.error("\(provider.title) 网络请求失败 [\(requestID)]：\(error.localizedDescription)，耗时 \(Self.elapsed(since: startedAt))")
-            throw TranslationError.message("网络请求失败：\(error.localizedDescription)（详见日志）")
-        }
-        guard let http = response as? HTTPURLResponse else {
-            AppLogger.shared.error("\(provider.title) 响应无效 [\(requestID)]：不是 HTTP 响应")
-            throw TranslationError.message("服务器响应无效（详见日志）")
-        }
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let serverMessage = (json?["error"] as? [String: Any])?["message"] as? String
-        AppLogger.shared.info("\(provider.title) 响应收到 [\(requestID)]：HTTP \(http.statusCode)，\(data.count) bytes，耗时 \(Self.elapsed(since: startedAt))")
-        guard (200..<300).contains(http.statusCode) else {
-            AppLogger.shared.error("\(provider.title) 返回错误 [\(requestID)]：HTTP \(http.statusCode)\(serverMessage.map { "，\($0)" } ?? "")")
-            switch http.statusCode {
-            case 401: throw TranslationError.message("API Key 无效，请检查后重试（详见日志）")
-            case 402, 403: throw TranslationError.message("账户或额度不足，请检查 \(provider.title) 账户（详见日志）")
-            case 429: throw TranslationError.message("请求过于频繁，请稍后重试（详见日志）")
-            case 500...599: throw TranslationError.message("翻译服务暂时不可用，请重试（详见日志）")
-            default: throw TranslationError.message(serverMessage ?? "请求失败（HTTP \(http.statusCode)，详见日志）")
-            }
-        }
-        if let serverMessage {
-            AppLogger.shared.error("\(provider.title) 成功状态中包含错误 [\(requestID)]：\(serverMessage)")
-            throw TranslationError.message(serverMessage)
-        }
-        guard let choices = json?["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let content = message["content"] as? String else {
-            AppLogger.shared.error("\(provider.title) 返回格式异常 [\(requestID)]：未找到 choices[0].message.content")
-            throw TranslationError.message("\(provider.title) 返回格式异常（详见日志）")
-        }
-        let result = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !result.isEmpty else {
-            AppLogger.shared.error("\(provider.title) 返回空译文 [\(requestID)]")
-            throw TranslationError.message("\(provider.title) 返回了空译文（详见日志）")
-        }
-        return result
-    }
-
-    private nonisolated static func elapsed(since start: Date) -> String {
-        String(format: "%.2f 秒", Date().timeIntervalSince(start))
+        return try await ChatCompletion.send(request)
     }
 
     nonisolated static func callLearning(text: String, translation: String, apiKey: String, model: String, provider: APIProvider, instruction: String) async throws -> LearningNote {
@@ -712,15 +658,11 @@ final class TranslationStore: ObservableObject {
             ["role": "user", "content": "原文：\n\(text)\n\n译文：\n\(translation)"]
         ]]
         var request = URLRequest(url: provider.baseURL.appendingPathComponent("chat/completions"))
-        request.httpMethod = "POST"; request.timeoutInterval = 60
+        request.httpMethod = "POST"; request.timeoutInterval = 45
         request.setValue("Bearer \(apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = json["choices"] as? [[String: Any]], let message = choices.first?["message"] as? [String: Any],
-              let content = message["content"] as? String else { throw TranslationError.message("学习笔记生成失败") }
+        let content = try await ChatCompletion.send(request)
         return try LearningNoteParser.parse(content)
     }
 }

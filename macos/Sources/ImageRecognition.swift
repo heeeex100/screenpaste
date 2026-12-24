@@ -38,29 +38,7 @@ enum ImageRecognition {
             }.value
             try Task.checkCancellation()
             AppLogger.shared.info("大模型图片识别请求开始：像素 \(image.width)x\(image.height)，请求字节 \(request.httpBody?.count ?? 0)")
-            let data: Data
-            let response: URLResponse
-            do { (data, response) = try await session.data(for: request) }
-            catch let error as URLError where error.code == .cancelled { throw CancellationError() }
-            catch let error as URLError where error.code == .timedOut {
-                throw TranslationError.message("图片识别请求超时，请重试。")
-            }
-            catch let error as URLError {
-                AppLogger.shared.error("图片翻译网络错误：\(error.errorCode)")
-                switch error.code {
-                case .networkConnectionLost:
-                    throw TranslationError.message("上传连接中断（-1005），未收到翻译结果。请检查网络或代理，或缩小截图范围后重试。")
-                case .notConnectedToInternet:
-                    throw TranslationError.message("网络已断开，请联网后重试。")
-                default: throw error
-                }
-            }
-            try Task.checkCancellation()
-            guard let http = response as? HTTPURLResponse else {
-                throw TranslationError.message("图片识别服务响应无效。")
-            }
-            AppLogger.shared.info("大模型图片识别响应：HTTP \(http.statusCode)")
-            return try parseResponse(data, statusCode: http.statusCode)
+            return try await ChatCompletion.send(request, image: true, session: session)
         }
     }
 
@@ -123,28 +101,6 @@ enum ImageRecognition {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "messages": [["role": "user", "content": content]]])
         return request
-    }
-
-    static func parseResponse(_ data: Data, statusCode: Int) throws -> String {
-        guard (200..<300).contains(statusCode) else {
-            switch statusCode {
-            case 401: throw TranslationError.message("服务拒绝了密钥（HTTP 401）。请打开「模型服务」核对所选服务商和 API Key。")
-            case 402, 403: throw TranslationError.message("图片识别账户权限或额度不足。")
-            case 550: throw TranslationError.message("服务或网关拒绝了请求（HTTP 550）。请检查服务地址和代理设置。")
-            case 413: throw TranslationError.message("图片超过服务的上传限制，请缩小截图范围后重试。")
-            case 429: throw TranslationError.message("图片识别请求过于频繁，请稍后重试。")
-            case 400, 404, 422: throw TranslationError.message("图片识别请求被拒绝（HTTP \(statusCode)），请检查接口地址、模型名称及图片输入支持。")
-            default: throw TranslationError.message("图片识别服务请求失败（HTTP \(statusCode)）。")
-            }
-        }
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              json["error"] == nil,
-              let choices = json["choices"] as? [[String: Any]],
-              let message = choices.first?["message"] as? [String: Any],
-              let text = message["content"] as? String else {
-            throw TranslationError.message("图片识别服务返回格式异常，请使用兼容 Chat Completions 图片输入的接口。")
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

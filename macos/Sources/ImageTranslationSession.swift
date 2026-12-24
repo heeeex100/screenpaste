@@ -180,6 +180,10 @@ final class ImageTranslationSession: ObservableObject {
         }, completion: { [weak self] outcome in
             guard let self else { return }
             self.loadingNote = false
+            guard Profile(self.store) == profile else {
+                self.noteError = "模型服务已更改，请重新翻译并确认服务。"
+                return
+            }
             switch outcome {
             case .success(let value): self.note = value
             case .failure(let error): self.noteError = error.localizedDescription
