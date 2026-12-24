@@ -1,3 +1,5 @@
+#nullable enable annotations
+
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
