@@ -4,6 +4,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS test environment
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-26
+          - macos-15
 
 permissions:
   contents: read
@@ -25,7 +34,7 @@ jobs:
       - run: dotnet run --project tests/Offline.csproj -c Release --no-build
       - run: dotnet run --project tests/Offline.csproj -c Release --no-build -- --translation-ui --no-physical-input
   macos:
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
