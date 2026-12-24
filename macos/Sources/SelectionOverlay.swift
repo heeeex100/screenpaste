@@ -49,8 +49,9 @@ final class SelectionOverlay: NSPanel {
             bar.layer?.shadowOpacity = 0.24
             bar.layer?.shadowRadius = 7
             bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
-            for (kind, title) in [(OutputKind.pinImage, "钉住"), (.copyImage, "复制"), (.savePNG, "保存"),
-                                  (.scroll, "长截图"), (.recognizeOnly, "识别并复制"),
+            // 长截图在主操作左侧，给右侧的识别和翻译按钮留出空间。
+            for (kind, title) in [(OutputKind.pinImage, "钉住"), (.scroll, "长截图"), (.copyImage, "复制"),
+                                  (.savePNG, "保存"), (.recognizeOnly, "识别并复制"),
                                   (.translate, "预览翻译")] {
                 if kind == .translate && !allowTranslation { continue }
                 let button = NSButton(title: title + (kind == action ? " ↩" : ""), target: self, action: #selector(choose(_:)))
