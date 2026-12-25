@@ -118,7 +118,7 @@ final class CapinIntegrationTests: XCTestCase {
             }
             XCTAssertTrue(results.isEmpty)
             XCTAssertNil(pasteboard.data(forType: .png))
-            let preview = bar.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "预览翻译" }
+            let preview = bar.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "确认翻译" }
             XCTAssertEqual(preview != nil, attempt == 4)
             switch attempt {
             case 0: view.keyDown(with: try key(36))

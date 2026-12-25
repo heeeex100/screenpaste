@@ -45,7 +45,6 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        window.contentMinSize = CGSize(width: 356, height: 350)
         let width = min(1024, bounds.width - 48), height = min(564, bounds.height - 24)
         let offset = CGFloat(sessions.count % 5) * 20
         let frame = CGRect(x: bounds.midX - width / 2 + offset, y: bounds.midY - height / 2 - offset,
@@ -57,11 +56,21 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
             let area = display?.visibleFrame ?? bounds
             if compact {
                 if window.isVisible { readerFrame = window.frame }
-                let size = CGSize(width: min(452, area.width), height: min(500, area.height))
+                window.contentMinSize = .zero
+                window.styleMask = [.titled, .fullSizeContentView]
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.isMovableByWindowBackground = true
+                let size = CGSize(width: min(390, area.width), height: min(168, area.height))
                 let dialog = CGRect(x: readerFrame.midX - size.width / 2, y: readerFrame.midY - size.height / 2,
                                     width: size.width, height: size.height)
                 window.setFrame(window.constrainFrameRect(dialog, to: display), display: true)
             } else {
+                window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+                window.titleVisibility = .visible
+                window.titlebarAppearsTransparent = false
+                window.isMovableByWindowBackground = false
+                window.contentMinSize = CGSize(width: 356, height: 350)
                 window.setFrame(window.constrainFrameRect(readerFrame, to: display), display: true)
             }
         }
@@ -114,7 +123,6 @@ struct ImageTranslationView: View {
     @ObservedObject var session: ImageTranslationSession
     @ObservedObject var store: TranslationStore
     @AppStorage("imageTranslationTextSize") private var fontSize = 17.0
-    @State private var inspecting = false
     @State private var page = 1
     @State private var split = 0.5
     @State private var noteWidth: CGFloat = 316
@@ -131,13 +139,16 @@ struct ImageTranslationView: View {
                         Button("取消翻译") { session.cancel() }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let reply = session.reply { replyPane(reply) }
-                else { confirmation }
+                else { confirmation.ignoresSafeArea(.container, edges: .top) }
             } else { reader }
         }
         .foregroundStyle(Reader.ink).tint(Reader.accent).background(Reader.canvas)
         .onChange(of: session.expanded) { _, value in page = value ? 2 : 1 }
         .onChange(of: session.editing) { _, _ in page = 1 }
         .onChange(of: session.confirming) { _, _ in page = 1 }
+        .onChange(of: session.reply != nil) { _, hasReply in
+            if session.confirming { session.showConfirmation?(!hasReply) }
+        }
         .onChange(of: session.revision) { _, _ in page = 1 }
     }
 
@@ -299,14 +310,6 @@ struct ImageTranslationView: View {
         }
     }
 
-    private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack {
-            Text(title).foregroundStyle(Reader.muted).fixedSize()
-            Spacer()
-            content()
-        }
-    }
-
     private func replyPane(_ reply: PluginCatalog.ImageReply) -> some View {
         VStack(spacing: 0) {
             switch reply {
@@ -324,7 +327,7 @@ struct ImageTranslationView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             HStack {
-                Button("返回预览") { session.reviewImage() }
+                Button("返回确认") { session.reviewImage() }
                 Spacer()
                 Button(session.result == nil ? "关闭" : "返回译文") { session.cancel() }
                     .buttonStyle(.borderedProminent)
@@ -334,60 +337,30 @@ struct ImageTranslationView: View {
 
     private var confirmation: some View {
         let profile = ImageTranslationSession.Profile(store)
-        return VStack(spacing: 0) {
+        let issue = store.imageServiceProblem ?? session.error
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(issue == nil ? "发送图片并翻译？" : "图片未能翻译")
+                .font(.system(size: 17, weight: .semibold))
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("翻译这张图片？").font(.title2.bold())
-                        Spacer()
-                        Button("模型服务…") { session.configure?() }
-                            .buttonStyle(.link)
-                    }
-                    Button { inspecting = true } label: {
-                        Image(decorative: session.image, scale: scale)
-                            .resizable().scaledToFit().padding(6)
-                            .frame(maxWidth: .infinity).frame(height: 126)
-                            .background(Reader.canvas, in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(alignment: .bottomTrailing) {
-                                Image(systemName: "plus.magnifyingglass").padding(6)
-                                    .background(.regularMaterial, in: Circle()).padding(6)
-                            }
-                    }.buttonStyle(.plain).accessibilityLabel("放大查看原图")
-                        .popover(isPresented: $inspecting) { original.frame(width: 560, height: 370) }
-                    Text("将发送整张图片，请先检查是否包含敏感信息。")
-                        .font(.callout).foregroundStyle(Reader.muted).fixedSize(horizontal: false, vertical: true)
-                    Divider()
-                    Group {
-                        field("翻译服务") { Text(profile.provider.title).textSelection(.enabled) }
-                        field("模型") { Text(profile.model).lineLimit(2).textSelection(.enabled) }
-                        field("目标语言") {
-                            Picker("目标语言", selection: $session.language) {
-                                ForEach(Reader.languages, id: \.self) { Text($0).tag($0) }
-                            }.labelsHidden().fixedSize()
-                        }
-                        field("翻译风格") {
-                            Picker("翻译风格", selection: $session.style) {
-                                ForEach(TranslationStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                            }.labelsHidden().fixedSize()
-                        }
-                    }
-                    if let issue = store.imageServiceProblem ?? session.error {
-                        Text(issue).font(.callout).foregroundStyle(.red).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }.padding(20)
-            }
-            Divider()
+                Text(issue ?? "整张图片将发送至 \(profile.provider.title)（\(profile.model)）。\n请确认图片中没有敏感信息。")
+                    .foregroundStyle(Reader.muted).lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }.scrollBounceBehavior(.basedOnSize)
             HStack {
                 Spacer()
                 Button(session.result == nil ? "取消" : "返回译文") { session.cancel() }
                 if store.imageServiceProblem != nil {
                     Button("配置模型服务") { session.configure?() }.buttonStyle(.borderedProminent)
                 } else {
-                    Button("发送图片并翻译") { session.send(profile) }.buttonStyle(.borderedProminent)
+                    Button(issue == nil ? "发送并翻译" : "重新发送") { session.send(profile) }
+                        .buttonStyle(.borderedProminent)
                 }
-            }.controlSize(.large).padding(.horizontal, 20).padding(.vertical, 14)
-        }.background(Reader.result)
+            }.controlSize(.large)
+        }
+        .padding(22)
+        .frame(maxWidth: 390, maxHeight: 168)
+        .background(Reader.result)
     }
 
     private var reading: some View {

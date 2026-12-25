@@ -115,6 +115,8 @@ final class WorkbenchLayoutTests: XCTestCase {
         defer { prompt.close() }
         try await Task.sleep(nanoseconds: 250_000_000)
         XCTAssertLessThan(prompt.frame.width, 500)
+        XCTAssertLessThan(prompt.frame.height, 210)
+        XCTAssertFalse(prompt.styleMask.contains(.resizable))
         XCTAssertEqual(calls, 0)
         try preview(prompt, name: "mac-image-prompt.png")
         store.confirmImageUpload = false
@@ -122,6 +124,7 @@ final class WorkbenchLayoutTests: XCTestCase {
         defer { direct.close() }
         for _ in 0..<100 where direct.frame.width < 500 { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertGreaterThan(direct.frame.width, 500)
+        XCTAssertTrue(direct.styleMask.contains(.resizable))
         XCTAssertEqual(calls, 1)
         XCTAssertLessThan(prompt.frame.width, 500)
     }

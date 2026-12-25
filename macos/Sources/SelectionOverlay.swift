@@ -32,7 +32,7 @@ final class SelectionOverlay: NSPanel {
         selectionView.hint = switch action {
         case .pinImage: allowTranslation ? "松手钉住，右键贴图可翻译" : "松手钉住，右键贴图可取字"
         case .scroll: "框选滚动正文，避开固定标题与滚动条，松手开始"
-        case .translate: confirmImageUpload ? "拖动框选，松手预览翻译" : "松手后直接发送选区图片并翻译"
+        case .translate: confirmImageUpload ? "拖动框选，松手后确认发送" : "松手后直接发送选区图片并翻译"
         case .recognizeOnly: "拖动框选，回车识别并复制"
         default: "拖动框选，回车复制图片"
         }
@@ -53,7 +53,7 @@ final class SelectionOverlay: NSPanel {
             // 长截图在主操作左侧，给右侧的识别和翻译按钮留出空间。
             for (kind, title) in [(OutputKind.pinImage, "钉住"), (.scroll, "长截图"), (.copyImage, "复制"),
                                   (.savePNG, "保存"), (.recognizeOnly, "识别并复制"),
-                                  (.translate, confirmImageUpload ? "预览翻译" : "直接翻译")] {
+                                  (.translate, confirmImageUpload ? "确认翻译" : "直接翻译")] {
                 if kind == .translate && !allowTranslation { continue }
                 let button = NSButton(title: title + (kind == action ? " ↩" : ""), target: self, action: #selector(choose(_:)))
                 let symbol: String = switch kind {
