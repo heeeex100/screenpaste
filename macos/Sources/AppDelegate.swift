@@ -5,7 +5,7 @@ import CoreGraphics
 
 /// 管理应用生命周期，以及 SwiftUI Scene 之外的 AppKit 能力：菜单栏、全局快捷键和系统权限。
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store: TranslationStore
 
     override convenience init() {
@@ -31,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var translationObserver: NSObjectProtocol?
     private let translationPanelController = TranslationResultPanelController()
     private let pinBoard = PinBoard()
+    private var searchWindow: NSWindow?
     private var historyWindow: NSWindow?
     private let imageWindows = ImageTranslationWindows()
 
@@ -40,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 保留 Dock 图标，关闭或隐藏窗口后仍可从 Dock 重新打开。
         visibilityController.appearance.apply()
         NSApp.setActivationPolicy(.regular)
+        pinBoard.showSearch = { [weak self] in self?.showPinSearch() }
         pinBoard.services = { [store] in store.pinServices() }
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
         store.presentImage = { [weak self] image in
@@ -164,6 +166,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateClipboardMenuTitle() {
         clipboardMenuItem?.title = "翻译剪贴板  \(store.clipboardShortcutTitle)"
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === searchWindow { searchWindow = nil }
+    }
+
+    private func showPinSearch() {
+        NSApp.activate()
+        if let searchWindow { searchWindow.makeKeyAndOrderFront(nil); return }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 494, height: 462),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.level = .floating
+        window.title = "搜索贴图"
+        window.contentMinSize = CGSize(width: 360, height: 240)
+        window.contentView = NSHostingView(rootView: PinSearch(board: pinBoard) { [weak window] in window?.close() })
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        searchWindow = window
     }
 
     @objc private func showTranslationHistory() {

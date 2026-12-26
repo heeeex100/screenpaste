@@ -33,7 +33,20 @@ extension PinContent {
 /// 贴图板只保存每张贴图自己的像素或文字，以及那张贴图的任务。
 /// 不调用 `TranslationStore`。新建时窗口保持隐藏，`reveal` 之后才显示。
 @MainActor
-final class PinBoard: NSObject, NSMenuDelegate {
+final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
+    @Published private(set) var searchRevision = 0
+    var showSearch: (() -> Void)?
+    @objc private func searchPins() { showSearch?() }
+
+    func searchText(for pin: ScreenPin) async -> String? {
+        if let text = pin.content.text ?? pin.indexedText { return text }
+        guard let image = pin.content.image, let services = services?() else { return nil }
+        let text = try? await services.recognize(image)
+        guard !Task.isCancelled, pin.content.image === image, !pin.lifetime.isCancellationRequested else { return nil }
+        pin.indexedText = text
+        return text
+    }
+
     private let preferences: PinEditPreferences
 
     init(preferences: PinEditPreferences? = nil) {
@@ -132,7 +145,12 @@ final class PinBoard: NSObject, NSMenuDelegate {
     }
 
     @objc private func locate(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? UUID, let pin = pins.first(where: { $0.id == id }) else { return }
+        guard let id = sender.representedObject as? UUID else { return }
+        locatePin(id)
+    }
+
+    func locatePin(_ id: UUID) {
+        guard let pin = pins.first(where: { $0.id == id }) else { return }
         pin.panel.ignoresMouseEvents = false
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(pin.contentFrame) }) {
             pin.panel.center()
@@ -149,6 +167,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
             item.isEnabled = enabled
             return item
         }
+        _ = action("搜索贴图…", #selector(searchPins), enabled: !pins.isEmpty)
         _ = action("隐藏全部贴图", #selector(hideAll), enabled: pins.contains { $0.panel.isVisible })
         _ = action("显示全部贴图", #selector(showAll), enabled: pins.contains { !$0.panel.isVisible })
         _ = action("恢复鼠标点击", #selector(restoreClicks), enabled: pins.contains { $0.panel.ignoresMouseEvents })
@@ -192,7 +211,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     }
 
     var pinTranslation: ((String) -> Void)?
-    private(set) var pins: [ScreenPin] = []
+    private(set) var pins: [ScreenPin] = [] { didSet { searchRevision += 1 } }
 
     @discardableResult
     func pinImage(_ image: CGImage) throws -> ScreenPin {
@@ -332,6 +351,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
     @objc private func toggleFavorite(_ sender: NSMenuItem) {
         guard let pin = sender.representedObject as? ScreenPin else { return }
         pin.favorite.toggle()
+        searchRevision += 1
         installMenu(on: pin.panel, pin: pin)
     }
 
@@ -349,6 +369,7 @@ final class PinBoard: NSObject, NSMenuDelegate {
         NSApp.activate()
         if alert.runModal() == .alertFirstButtonReturn {
             pin.name = String(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))
+            searchRevision += 1
         }
     }
 
@@ -447,6 +468,8 @@ final class PinBoard: NSObject, NSMenuDelegate {
             pin.style.fontSize = canvas.model.fontSize
             pin.savedDocument = document
             pin.content = PinContent(image: image, text: nil)
+            pin.indexedText = nil
+            searchRevision += 1
             pin.inspector.cancel()
             pin.inspector.source = ""
             pin.detail?.close()
@@ -544,6 +567,7 @@ final class ScreenPin: NSObject, NSWindowDelegate {
     let id = UUID()
     var name = ""
     fileprivate(set) var favorite = false
+    fileprivate var indexedText: String?
     fileprivate var qrTask: Task<Void, Never>?
     private(set) lazy var inspector = PinInspector(pin: self)
     fileprivate var restoreEditor = false

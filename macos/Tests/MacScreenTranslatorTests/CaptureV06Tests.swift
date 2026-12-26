@@ -15,6 +15,30 @@ final class CaptureV06Tests: XCTestCase {
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
     }
 
+    @MainActor
+    func testLocalPinSearchDoesNotTranslateOrUnhideOtherPins() async throws {
+        _ = NSApplication.shared
+        let board = PinBoard()
+        let image = try board.pinImage(rows(Array(0..<80)))
+        let text = try board.pinText("草稿")
+        defer { board.close(image); board.close(text) }
+        var count = 0
+        board.services = {
+            PinServices(recognize: { _ in count += 1; return "Forest" }, translate: { _ in XCTFail(); return "" })
+        }
+        let a = await board.searchText(for: image)
+        let b = await board.searchText(for: image)
+        let c = await board.searchText(for: text)
+        XCTAssertEqual(a, "Forest")
+        XCTAssertEqual(b, a)
+        XCTAssertEqual(c, "草稿")
+        XCTAssertEqual(count, 1)
+        board.hideAll()
+        board.locatePin(image.id)
+        XCTAssertTrue(image.panel.isVisible)
+        XCTAssertFalse(text.panel.isVisible)
+    }
+
     func testStitchRecoversAfterMissAndPreservesExactPixels() throws {
         let original = try rows(Array(0..<100))
         var session = try ScrollStitcher(original)
