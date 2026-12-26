@@ -151,7 +151,6 @@ struct ContentView: View {
             }
             HStack(spacing: 10) {
                 if store.isTranslating {
-                    ProgressView().controlSize(.small)
                     Button("取消") { store.cancelTranslation() }.capinButton().keyboardShortcut(.cancelAction)
                 } else if let image = store.sourceImage, showImage {
                     if store.plugins.enabled(.image) {
@@ -205,22 +204,25 @@ struct ContentView: View {
                 Label("原文、目标语言或模型服务已修改，请重新翻译", systemImage: "pencil")
                     .font(.callout).foregroundStyle(Reader.accent).padding(10)
             }
-            if !store.partialTranslation.isEmpty {
-                ScrollView {
-                    Text(store.partialTranslation).font(.system(size: fontSize)).lineSpacing(5)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(18)
-                }
-            } else if store.translation.isEmpty || store.uploading {
-                Text(store.isTranslating ? store.status : "译文将在这里显示")
+            let streaming = !store.partialTranslation.isEmpty
+            if streaming || (!store.translation.isEmpty && !store.uploading) {
+                TranslationReader(text: streaming ? store.partialTranslation : store.translation,
+                                  size: CGFloat(fontSize), findRequest: findRequest, streaming: streaming)
+            } else if store.isTranslating {
+                TranslationWaiting(title: store.state == .recognizing ? "正在识别文字" : "正在翻译")
+            } else {
+                Text("译文将在这里显示")
                     .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
                     .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else {
-                TranslationReader(text: store.translation, size: CGFloat(fontSize), findRequest: findRequest)
             }
             HStack(spacing: 16) {
-                CopyTextButton(text: store.translation).disabled(!store.hasCurrentTranslation || store.uploading)
-                Button { pinText(store.translation) } label: { Label("钉住", systemImage: "pin") }
-                    .buttonStyle(.borderless).disabled(!store.hasCurrentTranslation || store.uploading)
+                if streaming {
+                    TranslationActivity()
+                } else if !store.isTranslating {
+                    CopyTextButton(text: store.translation).disabled(!store.hasCurrentTranslation || store.uploading)
+                    Button { pinText(store.translation) } label: { Label("钉住", systemImage: "pin") }
+                        .buttonStyle(.borderless).disabled(!store.hasCurrentTranslation || store.uploading)
+                }
                 Spacer(minLength: 0)
                 if canLearn {
                     Button {
@@ -586,6 +588,7 @@ struct CopyTextButton: View {
     let text: String
     var label = "复制译文"
     var iconOnly = false
+    var glass = false
     @State private var copied = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resetTask: Task<Void, Never>?
@@ -593,7 +596,8 @@ struct CopyTextButton: View {
     @ViewBuilder var body: some View {
         if iconOnly {
             copyButton.readingIcon(copied ? "已复制" : label)
-        } else { copyButton.buttonStyle(.borderless) }
+        } else if glass { copyButton.capinButton() }
+        else { copyButton.buttonStyle(.borderless) }
     }
 
     private var copyButton: some View {

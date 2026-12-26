@@ -197,17 +197,34 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     var pasteboard: NSPasteboard = .general
     var services: (() -> PinServices)?
     var previewImage: ((CGImage) -> Void)?
+    var makeTranslation: ((CGImage, PinPanel) -> ImageTranslationSession?)?
+    var readTranslation: ((TranslationHistory.Entry) -> Void)?
     var imageTranslationEnabled = false {
         didSet {
             guard imageTranslationEnabled != oldValue else { return }
-            for pin in pins { installMenu(on: pin.panel, pin: pin) }
+            for pin in pins {
+                if !imageTranslationEnabled { pin.panel.translationFace?.turnBack(animated: false) }
+                installMenu(on: pin.panel, pin: pin)
+            }
         }
     }
 
     @objc private func previewPinned(_ item: NSMenuItem) {
-        guard imageTranslationEnabled, let pin = item.representedObject as? ScreenPin, finishInline(pin),
-              let image = pin.content.image else { return }
-        previewImage?(image)
+        guard let pin = item.representedObject as? ScreenPin else { return }
+        translate(pin)
+    }
+
+    func translate(_ pin: ScreenPin) {
+        guard imageTranslationEnabled, pins.contains(where: { $0 === pin }), pin.panel.translationFace == nil,
+              finishInline(pin), let image = pin.content.image,
+              let surface = pin.panel.contentView as? PinSurface, let glass = surface.glass else { return }
+        guard let makeTranslation else { previewImage?(image); return }
+        guard let session = makeTranslation(image, pin.panel) else { return }
+        surface.stopInteraction()
+        let face = PinTranslation(panel: pin.panel, front: glass, session: session, pasteboard: pasteboard)
+        face.present(close: { [weak self, weak pin] in
+            if let pin { self?.close(pin) }
+        }, details: { [weak self] entry in self?.readTranslation?(entry) })
     }
 
     var pinTranslation: ((String) -> Void)?
@@ -254,6 +271,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             editor.close()
         }
         guard finishInline(pin) else { return }
+        pin.panel.translationFace?.turnBack(animated: false)
         remember(pin)
         pins.remove(at: index)
         pin.inspector.cancel()
@@ -277,6 +295,10 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         let pin = ScreenPin(content: content, panel: panel, style: preferences.style)
         let surface = panel.contentView as? PinSurface
         if content.image != nil { surface?.observeToolbar(preferences) }
+        panel.restorePinControls = { [weak surface] in surface?.restoreControls() }
+        surface?.onTranslate = { [weak self, weak pin] in
+            if let pin { self?.translate(pin) }
+        }
         surface?.onClose = { [weak self, weak pin] in
             if let pin { self?.close(pin) }
         }
@@ -339,6 +361,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         add("鼠标穿透（在菜单栏「贴图管理」恢复）", #selector(enablePassThrough(_:)))
         add("关闭贴图", #selector(closePinned(_:)))
         panel.contentView?.menu = menu
+        (panel.contentView as? PinSurface)?.canTranslate = imageTranslationEnabled && pin.content.image != nil
     }
 
     @objc private func readQR(_ sender: NSMenuItem) {
@@ -611,6 +634,42 @@ final class ScreenPin: NSObject, NSWindowDelegate {
 
 private final class PinSurface: NSView {
     var onClose: (() -> Void)?
+    var onTranslate: (() -> Void)?
+    var canTranslate = false {
+        didSet {
+            guard canTranslate != oldValue else { return }
+            if canTranslate { addSubview(translateButton) } else { translateButton.removeFromSuperview() }
+            needsLayout = true
+            updateToolbar()
+        }
+    }
+    private var showingTranslation: Bool { (window as? PinPanel)?.translationFace != nil }
+    private lazy var translateButton: NSButton = {
+        let button = NSButton(title: "", target: self, action: #selector(translatePin))
+        button.image = NSImage(systemSymbolName: "translate", accessibilityDescription: "图片翻译")
+        button.imagePosition = .imageOnly
+        button.setAccessibilityLabel("图片翻译")
+        button.isHidden = true
+        button.toolTip = "图片翻译 · 翻到背面"
+        button.controlSize = .small
+        button.bezelStyle = .circular
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            button.bezelStyle = .glass
+            button.borderShape = .circle
+        }
+        #endif
+        return button
+    }()
+    @objc private func translatePin() { onTranslate?() }
+
+    func restoreControls() {
+        if let window, window.isVisible, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
+            closeButton.isHidden = window.ignoresMouseEvents
+            if !closeButton.isHidden { prepareTextSelection() }
+        }
+        updateToolbar()
+    }
     lazy var closeButton: NSButton = {
         let button = NSButton(title: "", target: self, action: #selector(closePin))
         button.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭贴图")
@@ -642,6 +701,7 @@ private final class PinSurface: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func mouseEntered(with event: NSEvent) {
+        guard !showingTranslation else { return }
         bypassToolbar = event.modifierFlags.contains(.option)
         closeButton.isHidden = window?.ignoresMouseEvents != false
         updateToolbar()
@@ -653,6 +713,7 @@ private final class PinSurface: NSView {
     private var bypassToolbar = false
 
     override func mouseMoved(with event: NSEvent) {
+        guard !showingTranslation else { super.mouseMoved(with: event); return }
         // AppKit sends mouseDragged, not mouseMoved, while a drag is held.
         endInterruptedDrag()
         let bypass = event.modifierFlags.contains(.option)
@@ -696,7 +757,7 @@ private final class PinSurface: NSView {
     }
 
     private func updatePointer(at location: CGPoint, force: Bool = false) {
-        guard glass != nil, let window, !window.ignoresMouseEvents,
+        guard !showingTranslation, glass != nil, let window, !window.ignoresMouseEvents,
               let hit = hitTest(superview?.convert(location, from: nil) ?? location) else { return }
         let cursor: NSCursor
         if dragOrigin != nil {
@@ -748,6 +809,7 @@ private final class PinSurface: NSView {
         if let appliedCursor, NSCursor.current === appliedCursor { NSCursor.arrow.set() }
         appliedCursor = nil
         closeButton.isHidden = true
+        translateButton.isHidden = true
         toolbar?.isHidden = true
     }
 
@@ -764,6 +826,9 @@ private final class PinSurface: NSView {
     }
 
     func updateToolbar() {
+        if showingTranslation { hideControls(); return }
+        translateButton.isHidden = !canTranslate || closeButton.isHidden || inline != nil || bypassToolbar
+            || bounds.width < 64 || bounds.height < 64
         // Keep the Done button reachable if the user hides the bar mid-edit.
         let hidden: Bool
         switch visibility {
@@ -775,7 +840,7 @@ private final class PinSurface: NSView {
             || bounds.width < 56 || bounds.height < 80
     }
 
-    private var glass: PinGlass?
+    private(set) var glass: PinGlass?
 
     private var sourceImage: CGImage?
     private var liveText: ImageAnalysisOverlayView?
@@ -920,14 +985,21 @@ private final class PinSurface: NSView {
         let inset = max(0, min(3, floor((side-size)/2)))
         let origin = CGPoint(x: inset, y: bounds.maxY-size-inset)
         closeButton.frame = NSRect(origin: origin, size: CGSize(width: size, height: size))
+        translateButton.frame = NSRect(x: bounds.maxX - size - inset, y: origin.y, width: size, height: size)
         toolbar?.position(in: bounds)
         updateToolbar()
         refreshPointer()
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        showingTranslation ? nil : super.menu(for: event)
+    }
+
     // Keep the background material out of dragging, double-click and context menu handling.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
+        if showingTranslation { return hit }
+        if hit === translateButton || hit.isDescendant(of: translateButton) { return translateButton }
         if hit === closeButton || hit.isDescendant(of: closeButton) { return closeButton }
         if let toolbar, hit === toolbar || hit.isDescendant(of: toolbar) { return hit }
         if let inline { return hit.isDescendant(of: inline) ? hit : inline }
@@ -958,7 +1030,7 @@ private final class PinSurface: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
-        guard let window, glass != nil else { super.mouseDown(with: event); return }
+        guard !showingTranslation, let window, glass != nil else { super.mouseDown(with: event); return }
         // VisionKit can forward a text press through the responder chain. Never
         // turn that same press into a panel drag or reset the user's selection.
         if let liveText, let hit = hitTest(superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),

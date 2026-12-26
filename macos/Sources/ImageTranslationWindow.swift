@@ -1,7 +1,79 @@
 import SwiftUI
+import QuartzCore
+
+/// Keep the reader at its destination layout while the window opens around it.
+/// Avoid a temporary switch to narrow-window tabs during expansion.
+@MainActor final class ImagePageMotion: ObservableObject {
+    @Published var readerSize: CGSize?
+    static let duration = 0.34
+}
 
 private final class ImageReaderWindow: NSWindow {
     weak var session: ImageTranslationSession?
+    let motion = ImagePageMotion()
+    private var frameLink: CADisplayLink?
+    private var startTime = 0.0
+    private var originFrame = CGRect.zero
+    private var destination = CGRect.zero
+    private var compact = true
+    private var readerFrame = CGRect.zero
+
+    func show(compact next: Bool, preferred: CGRect, on fallback: NSScreen?) {
+        guard !styleMask.contains(.fullScreen) else { return }
+        let initial = readerFrame.isEmpty
+        guard initial || next != compact else { return }
+        stopMotion()
+        let display = initial ? fallback : screen ?? fallback
+        let area = display?.visibleFrame ?? preferred
+        let from = initial ? preferred : frame
+        if initial { readerFrame = preferred }
+        else if next && motion.readerSize == nil { readerFrame = frame }
+        compact = next
+        let size = next ? CGSize(width: min(390, area.width), height: min(168, area.height)) :
+            CGSize(width: min(readerFrame.width, area.width), height: min(readerFrame.height, area.height))
+        let x = min(max(area.minX, from.midX - size.width / 2), area.maxX - size.width)
+        let y = min(max(area.minY, from.midY - size.height / 2), area.maxY - size.height)
+        destination = CGRect(origin: CGPoint(x: x, y: y), size: size)
+        let animate = isVisible && !isMiniaturized && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        contentMinSize = .zero
+        styleMask = next ? [.titled, .fullSizeContentView] : [.titled, .closable, .miniaturizable, .resizable]
+        titleVisibility = next ? .hidden : .visible
+        titlebarAppearsTransparent = next
+        isMovableByWindowBackground = next
+        guard animate else { finishMotion(); return }
+        originFrame = from
+        motion.readerSize = next ? nil : contentRect(forFrameRect: destination).size
+        setFrame(from, display: false)
+        startTime = CACurrentMediaTime()
+        let link = displayLink(target: self, selector: #selector(tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        frameLink = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let duration = compact ? 0.25 : ImagePageMotion.duration
+        let t = min(1, max(0, (link.targetTimestamp - startTime) / duration))
+        guard t < 1, isVisible else { finishMotion(); return }
+        // Ease out without overshooting the screen edge.
+        let f = 1 - pow(1 - t, 3) * (1 + 2 * t)
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * f }
+        setFrame(CGRect(x: mix(originFrame.minX, destination.minX), y: mix(originFrame.minY, destination.minY),
+                        width: mix(originFrame.width, destination.width), height: mix(originFrame.height, destination.height)),
+                 display: false)
+    }
+
+    private func finishMotion() {
+        stopMotion()
+        setFrame(destination, display: true)
+        if !compact { contentMinSize = CGSize(width: 356, height: 350) }
+        motion.readerSize = nil
+    }
+
+    func stopMotion() {
+        frameLink?.invalidate()
+        frameLink = nil
+    }
 
     // A pinned screenshot floats above normal windows. Cover it only while reading.
     override func becomeKey() {
@@ -54,30 +126,9 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
         let offset = CGFloat(sessions.count % 5) * 20
         let frame = CGRect(x: bounds.midX - width / 2 + offset, y: bounds.midY - height / 2 - offset,
                            width: width, height: height)
-        var readerFrame = window.constrainFrameRect(frame, to: screen)
+        let preferred = window.constrainFrameRect(frame, to: screen)
         session.showConfirmation = { [weak window] compact in
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
-            let display = window.screen ?? screen
-            let area = display?.visibleFrame ?? bounds
-            if compact {
-                if window.isVisible { readerFrame = window.frame }
-                window.contentMinSize = .zero
-                window.styleMask = [.titled, .fullSizeContentView]
-                window.titleVisibility = .hidden
-                window.titlebarAppearsTransparent = true
-                window.isMovableByWindowBackground = true
-                let size = CGSize(width: min(390, area.width), height: min(168, area.height))
-                let dialog = CGRect(x: readerFrame.midX - size.width / 2, y: readerFrame.midY - size.height / 2,
-                                    width: size.width, height: size.height)
-                window.setFrame(window.constrainFrameRect(dialog, to: display), display: true)
-            } else {
-                window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-                window.titleVisibility = .visible
-                window.titlebarAppearsTransparent = false
-                window.isMovableByWindowBackground = false
-                window.contentMinSize = CGSize(width: 356, height: 350)
-                window.setFrame(window.constrainFrameRect(readerFrame, to: display), display: true)
-            }
+            window?.show(compact: compact, preferred: preferred, on: screen)
         }
         session.showConfirmation?(true)
         sessions[window] = session
@@ -108,7 +159,7 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
             } else { return }
             window.setFrame(rect, display: true)
         }
-        let host = NSHostingView(rootView: ImageTranslationView(session: session, store: store))
+        let host = NSHostingView(rootView: ImageTranslationView(session: session, store: store, motion: window.motion))
         host.sizingOptions = []
         window.contentView = host
         if sessions.count == 1 { visibility.settingsWindow?.orderOut(nil) }
@@ -120,6 +171,7 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        (window as? ImageReaderWindow)?.stopMotion()
         sessions.removeValue(forKey: window)?.shutdown()
     }
 }
@@ -127,6 +179,16 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
 struct ImageTranslationView: View {
     @ObservedObject var session: ImageTranslationSession
     @ObservedObject var store: TranslationStore
+    @ObservedObject var motion: ImagePageMotion
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Stage { case prompt, waiting, reply, reader }
+    private var stage: Stage {
+        if !session.confirming || !session.partial.isEmpty { return .reader }
+        if session.sending { return .waiting }
+        return session.reply == nil ? .prompt : .reply
+    }
+
     @AppStorage("imageTranslationTextSize") private var fontSize = 17.0
     @State private var findRequest = 0
     @State private var page = 1
@@ -136,20 +198,26 @@ struct ImageTranslationView: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
-        Group {
-            if !session.partial.isEmpty { reader }
-            else if session.confirming {
-                if session.sending {
-                    VStack(spacing: 18) {
-                        ProgressView()
-                        Text("正在翻译图片…").font(.headline)
-                        Button("取消翻译") { session.cancel() }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let reply = session.reply { replyPane(reply) }
-                else { confirmation.ignoresSafeArea(.container, edges: .top) }
-            } else { reader }
+        ZStack {
+            switch stage {
+            case .waiting:
+                TranslationWaiting(title: "正在翻译图片", cancel: { session.cancel() })
+                    .ignoresSafeArea(.container, edges: .top)
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+            case .prompt:
+                confirmation.ignoresSafeArea(.container, edges: .top).transition(.opacity)
+            case .reply:
+                if let reply = session.reply { replyPane(reply).transition(.opacity) }
+            case .reader:
+                reader.frame(width: motion.readerSize?.width, height: motion.readerSize?.height)
+                    .transition(reduceMotion ? .identity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 10))
+                        .animation(.easeOut(duration: 0.23).delay(0.08)),
+                        removal: .opacity.animation(.easeOut(duration: 0.13))))
+            }
         }
-        .foregroundStyle(Reader.ink).tint(Reader.accent).background(Reader.canvas)
+        .frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: stage)
+        .foregroundStyle(Reader.ink).tint(Reader.accent).background(stage == .reader ? Reader.canvas : Reader.result)
         .onChange(of: session.expanded) { _, value in page = value ? 2 : 1 }
         .onChange(of: session.editing) { _, _ in page = 1 }
         .onChange(of: session.confirming) { _, _ in page = 1 }
@@ -204,7 +272,7 @@ struct ImageTranslationView: View {
         })) {
             Text("原图").tag(0)
             Text(session.editing ? "调整原文" : "译文").tag(1)
-            if !session.editing && store.plugins.enabled(.notes) { Text("深入理解").tag(2) }
+            if !session.editing && !session.sending && store.plugins.enabled(.notes) { Text("深入理解").tag(2) }
         }.labelsHidden().pickerStyle(.segmented).padding(9)
     }
 
@@ -233,23 +301,17 @@ struct ImageTranslationView: View {
         }.background(Reader.canvas)
     }
 
-    private func formatted(_ translation: String) -> Text {
-        let parts = translation.components(separatedBy: "\n\n")
-        let body = Font.system(size: fontSize)
-        guard let first = parts.first, parts.count > 1, first.count <= 32, !first.contains("\n") else {
-            return Text(translation).font(body)
-        }
-        return Text(first).font(.system(size: fontSize + 3, weight: .semibold))
-            + Text("\n\n" + parts.dropFirst().joined(separator: "\n\n")).font(body)
-    }
-
     private var output: some View {
-        VStack(spacing: 0) {
+        let streaming = !session.partial.isEmpty
+        let editing = session.editing && !streaming
+        return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Label(session.editing ? "调整原文" : "译文", systemImage: "translate").font(.headline)
+                Label(editing ? "调整原文" : "译文", systemImage: "translate").font(.headline)
                 Spacer()
-                if !session.partial.isEmpty { ProgressView().controlSize(.small) }
-                else if session.editing {
+                if streaming {
+                    Text(session.editing ? session.translatedLanguage : session.language)
+                        .font(.caption).foregroundStyle(Reader.muted).lineLimit(1)
+                } else if editing {
                     Button("恢复全部原文") { session.draft = session.originalSource }
                         .disabled(session.sending || session.originalSource.isEmpty || session.draft == session.originalSource)
                 } else if let result = session.result {
@@ -267,34 +329,34 @@ struct ImageTranslationView: View {
                     CopyTextButton(text: result.translation, label: "复制")
                 }
             }.buttonStyle(.borderless).paneHeader()
-            if !session.partial.isEmpty {
-                ScrollView {
-                    formatted(session.partial).lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading).padding(24)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack {
-                    Text("翻译中…").foregroundStyle(Reader.muted)
-                    Spacer()
-                    Button("取消翻译") { session.cancel() }
-                }.paneFooter()
-            } else if session.editing { sourceEditor }
-            else if let result = session.result {
-                TranslationReader(text: result.translation, size: fontSize, findRequest: findRequest)
-                    .id(session.revision).frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack {
-                    Button("调整原文") { session.editSource() }
-                        .help("保留需要的文字，无需重新发送图片")
-                    Button { session.retranslate() } label: { Image(systemName: "arrow.clockwise") }
-                        .help("重新翻译整张图片").accessibilityLabel("重新翻译整张图片")
-                    Spacer()
-                    if store.plugins.enabled(.notes) {
-                        Button {
-                            if session.expanded && page == 1 { page = 2 }
-                            else if session.expanded { session.setExpanded(false) } else { session.showNotes() }
-                        } label: { Label(session.expanded && page == 2 ? "收起笔记" : "深入理解", systemImage: "sparkles") }
-                            .buttonStyle(.borderedProminent)
-                            .help("仅将原文与译文发送给 \(store.provider.title) 生成笔记")
-                    }
-                }.paneFooter()
+            if editing { sourceEditor }
+            else if streaming || session.result != nil {
+                TranslationReader(text: streaming ? session.partial : session.result?.translation ?? "",
+                                  size: fontSize, findRequest: findRequest, streaming: streaming)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if streaming {
+                    HStack {
+                        TranslationActivity()
+                        Spacer()
+                        Button("取消翻译") { session.cancel() }.help("取消翻译  Esc")
+                    }.paneFooter()
+                } else {
+                    HStack {
+                        Button("调整原文") { session.editSource() }
+                            .help("保留需要的文字，无需重新发送图片")
+                        Button { session.retranslate() } label: { Image(systemName: "arrow.clockwise") }
+                            .help("重新翻译整张图片").accessibilityLabel("重新翻译整张图片")
+                        Spacer()
+                        if store.plugins.enabled(.notes) {
+                            Button {
+                                if session.expanded && page == 1 { page = 2 }
+                                else if session.expanded { session.setExpanded(false) } else { session.showNotes() }
+                            } label: { Label(session.expanded && page == 2 ? "收起笔记" : "深入理解", systemImage: "sparkles") }
+                                .buttonStyle(.borderedProminent)
+                                .help("仅将原文与译文发送给 \(store.provider.title) 生成笔记")
+                        }
+                    }.paneFooter()
+                }
             }
         }.background(Reader.result)
     }
@@ -313,7 +375,7 @@ struct ImageTranslationView: View {
                 }
             }.font(.callout).padding(.horizontal, 16).padding(.bottom, 12)
             HStack {
-                if session.sending { ProgressView().controlSize(.small) }
+                if session.sending { TranslationActivity() }
                 Spacer()
                 Button(session.sending ? "取消翻译" : "取消") { session.cancel() }
                 if !session.sending {

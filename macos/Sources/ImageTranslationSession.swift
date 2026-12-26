@@ -83,6 +83,14 @@ final class ImageTranslationSession: ObservableObject {
         }
     }
 
+    // An explicit reader command must never send the same image again, including
+    // when the history budget is exceeded or the user cleared their history.
+    var readerEntry: TranslationHistory.Entry? {
+        guard !closed, !confirming, let result, let profile = translatedWith else { return nil }
+        return .init(result: result, provider: profile.provider, model: profile.model,
+                     language: translatedLanguage, image: image, style: style, scene: store.plugins.enabled(.scene))
+    }
+
     func editSource() {
         guard let result, !confirming, !sending, !closed else { return }
         setExpanded(false)

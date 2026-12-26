@@ -51,7 +51,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.imageWindows.open(image, store: self.store, visibility: self.visibilityController,
                                    setHotkeyEnabled: { [weak self] in self?.setHotkeyEnabled($0) })
         }
-        pinBoard.previewImage = { [weak self] image in self?.store.previewImage(image) }
+        pinBoard.makeTranslation = { [weak self] image, panel in
+            guard let self else { return nil }
+            self.store.refreshPlugins()
+            guard self.store.plugins.enabled(.image) else { return nil }
+            self.translationPanelController.hide()
+            let session = ImageTranslationSession(image, store: self.store)
+            session.configure = { [weak self, weak panel] in
+                guard let self else { return }
+                panel?.level = .normal
+                self.visibilityController.showSettings(store: self.store, page: .translation,
+                    setHotkeyEnabled: { [weak self] in self?.setHotkeyEnabled($0) }) { [weak panel] in
+                        panel?.level = .floating
+                    }
+            }
+            return session
+        }
+        pinBoard.readTranslation = { [weak self] entry in
+            guard let self, let image = entry.image else { return }
+            self.imageWindows.open(image, store: self.store, visibility: self.visibilityController,
+                                   restoring: entry, setHotkeyEnabled: { [weak self] in self?.setHotkeyEnabled($0) })
+        }
         store.pluginsChanged = { [weak self] in
             guard let self else { return }
             self.imageWindows.syncPlugins()
@@ -429,7 +449,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     case .recognizeOnly, .translate:
                         self.translationPanelController.hide()
                         if result.kind == .translate {
-                            self.store.previewImage(result.image)
+                            do {
+                                let pin = try self.pinBoard.pinImage(result.image)
+                                self.pinBoard.reveal(pin, at: frame)
+                                self.pinBoard.translate(pin)
+                            } catch { self.showProblem("无法创建翻译贴图，请重试。") }
                         } else {
                             self.store.processCapture(result.image, mode: .ocr)
                             self.showMainWindow()

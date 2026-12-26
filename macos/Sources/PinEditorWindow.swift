@@ -6,10 +6,20 @@ final class PinPanel: NSPanel {
 
     private(set) lazy var contextPopover = NSPopover()
 
+    var translationFace: PinTranslation?
+    var restorePinControls: (() -> Void)?
     var endInterruptedDrag: (() -> Void)?
     var trackTextDrag: ((NSEvent) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
+        if let translationFace {
+            if event.type == .keyDown && event.keyCode == 53 {
+                if !event.isARepeat { translationFace.turnBack() }
+                return
+            }
+            super.sendEvent(event)
+            return
+        }
         // A different window may have received mouseUp. Reset before AppKit
         // chooses a target, so the new press can still reach Live Text.
         if event.type == .leftMouseDown || event.type == .rightMouseDown { endInterruptedDrag?() }
@@ -48,6 +58,14 @@ final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { acceptsImageShortcuts || contextPopover.isShown }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let translationFace {
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "c" {
+                translationFace.copy()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
         if let inlineCanvas {
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             let key = event.charactersIgnoringModifiers?.lowercased()

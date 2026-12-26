@@ -35,7 +35,7 @@ final class WorkbenchLayoutTests: XCTestCase {
     }
 
     // Liquid Glass 由窗口服务器合成，离屏缓存无法呈现。只截取本测试的样例窗口。
-    private func preview(_ window: NSWindow, name: String) throws {
+    private func preview(_ window: NSWindow, name: String, center: Bool = true) throws {
         if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
             let host = try XCTUnwrap(window.contentView)
             host.layoutSubtreeIfNeeded()
@@ -50,7 +50,7 @@ final class WorkbenchLayoutTests: XCTestCase {
         NSApp.activate(ignoringOtherApps: true)
         window.title = "Capin"
         window.animationBehavior = .none
-        window.center()
+        if center { window.center() }
         window.makeKeyAndOrderFront(nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.9))
         let capture = Process()
@@ -138,6 +138,169 @@ final class WorkbenchLayoutTests: XCTestCase {
         XCTAssertEqual(AppearanceController(defaults: defaults).mode, .system)
     }
 
+
+    func testTranslateInPlaceAndFlipBack() async throws {
+        _ = NSApplication.shared
+        let sample = NSImage(size: NSSize(width: 720, height: 253), flipped: false) { bounds in
+            NSColor(srgbRed: 0.10, green: 0.115, blue: 0.15, alpha: 1).setFill()
+            bounds.fill()
+            ("FIELD NOTES    /    06" as NSString).draw(at: CGPoint(x: 34, y: 192), withAttributes: [
+                .font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.systemTeal])
+            ("The forest wakes at first light.\nMist rises from the valley, and a trail appears\nbetween the pines." as NSString)
+                .draw(at: CGPoint(x: 34, y: 46), withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 27, weight: .medium), .foregroundColor: NSColor.white])
+            return true
+        }
+        let image = try XCTUnwrap(sample.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let text = "田野笔记   /   06\n\n晨光初现，森林苏醒。薄雾从山谷中升起，一条小径在松林间显现。"
+        let board = PinBoard()
+        let paste = NSPasteboard.withUniqueName()
+        board.pasteboard = paste
+        var calls = 0
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(), imageRecognitionOperation: { _,_ in
+            calls += 1
+            ChatCompletion.progress?("Field notes<<<TRANSLATION>>>田野笔记   /   06")
+            try await Task.sleep(for: .milliseconds(150))
+            return "Field notes<<<TRANSLATION>>>" + text
+        })
+        let saved = store.confirmImageUpload
+        store.confirmImageUpload = true
+        board.imageTranslationEnabled = true
+        board.makeTranslation = { source, _ in ImageTranslationSession(source, store: store) }
+        let pin = try board.pinImage(image)
+        defer {
+            store.confirmImageUpload = saved
+            board.close(pin)
+            paste.releaseGlobally()
+        }
+        let panel = pin.panel
+        let area = try XCTUnwrap(NSScreen.main).visibleFrame
+        let frame = CGRect(x: floor(area.midX - 360), y: floor(area.midY - 126), width: 720, height: 253)
+        board.reveal(pin, at: frame)
+        let pixels = pin.content.image
+        try preview(panel, name: "face-original.png", center: false)
+        let menu = try XCTUnwrap(panel.contentView?.menu)
+        let item = try XCTUnwrap(menu.item(withTitle: "图片翻译…"))
+        menu.performActionForItem(at: menu.index(of: item))
+        let back = try XCTUnwrap(panel.translationFace)
+        XCTAssertEqual(calls, 0)
+        try await Task.sleep(for: .milliseconds(450))
+        try preview(panel, name: "face-confirm.png", center: false)
+        let request = try XCTUnwrap(back.session.send(.init(store)))
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(back.session.partial.isEmpty)
+        await request.value
+        XCTAssertEqual(back.session.result?.translation, text)
+        let entry = try XCTUnwrap(back.session.readerEntry)
+        let reader = ImageTranslationSession(try XCTUnwrap(entry.image), store: store)
+        XCTAssertNil(reader.start(restoring: entry))
+        XCTAssertEqual(reader.result?.translation, text)
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertTrue(pin.content.image === pixels)
+        XCTAssertEqual(board.pins.count, 1)
+        back.copy()
+        XCTAssertEqual(paste.string(forType: .string), text)
+        try preview(panel, name: "face-result.png", center: false)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        panel.sendEvent(escape)
+        XCTAssertNil(panel.translationFace)
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertTrue(pin.content.image === pixels)
+        let tiny = CGRect(x: frame.minX, y: frame.minY, width: 96, height: 36)
+        board.reveal(pin, at: tiny)
+        board.translate(pin)
+        XCTAssertTrue(panel.translationFace?.session.restored == true)
+        XCTAssertGreaterThan(panel.frame.width, tiny.width)
+        XCTAssertEqual(calls, 1)
+        board.imageTranslationEnabled = false
+        XCTAssertNil(panel.translationFace)
+        XCTAssertEqual(panel.frame, tiny)
+        store.history.clear()
+        board.imageTranslationEnabled = true
+        store.confirmImageUpload = false
+        board.translate(pin)
+        try await Task.sleep(for: .milliseconds(40))
+        board.close(pin)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(panel.translationFace)
+        XCTAssertTrue(store.history.entries.isEmpty)
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    func testStreamingWindowExpandsInPlaceAndKeepsTheReader() async throws {
+        _ = NSApplication.shared
+        let sample = NSImage(size: NSSize(width: 600, height: 200), flipped: false) { bounds in
+            NSColor.white.setFill()
+            bounds.fill()
+            ("FIELD NOTES   /   06" as NSString).draw(at: CGPoint(x: 30, y: 142), withAttributes: [
+                .font: NSFont.boldSystemFont(ofSize: 18), .foregroundColor: NSColor.systemBlue])
+            ("The forest wakes at first light.\nMist lifts from the valley." as NSString)
+                .draw(at: CGPoint(x: 30, y: 35), withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 31, weight: .medium), .foregroundColor: NSColor.black])
+            return true
+        }
+        let image = try XCTUnwrap(sample.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        var start = false
+        var finish = false
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(), imageRecognitionOperation: { _,_ in
+            while !start { try await Task.sleep(for: .milliseconds(10)) }
+            let part = "Field notes<<<TRANSLATION>>>田野笔记   /   06\n\n晨光初现，森林苏醒。"
+            ChatCompletion.progress?(part)
+            while !finish { try await Task.sleep(for: .milliseconds(10)) }
+            return part + "薄雾从山谷中升起。"
+        })
+        let windows = ImageTranslationWindows()
+        let saved = store.confirmImageUpload
+        store.confirmImageUpload = false
+        defer { store.confirmImageUpload = saved }
+        let window = windows.open(image, store: store, visibility: AppVisibilityController(), setHotkeyEnabled: { _ in })
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView as? NSHostingView<ImageTranslationView>)
+        let session = host.rootView.session
+        try await Task.sleep(for: .milliseconds(120))
+        try preview(window, name: "waiting.png", center: false)
+        let compact = window.frame
+        XCTAssertLessThan(compact.width, 500)
+        start = true
+        for _ in 0..<100 where session.partial.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(window.isVisible)
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertGreaterThan(window.frame.width, compact.width)
+        XCTAssertEqual(window.frame.midX, compact.midX, accuracy: 1)
+        XCTAssertEqual(window.frame.midY, compact.midY, accuracy: 1)
+        XCTAssertNil(host.rootView.motion.readerSize)
+        try preview(window, name: "streaming.png", center: false)
+        func textView(_ view: NSView) -> NSTextView? {
+            if let field = view as? NSTextView, field.string.contains("晨光") { return field }
+            for child in view.subviews {
+                if let match = textView(child) { return match }
+            }
+            return nil
+        }
+        let reader = try XCTUnwrap(textView(host))
+        reader.setSelectedRange(NSRange(location: 0, length: 4))
+        let finalFrame = window.frame
+        finish = true
+        for _ in 0..<100 where session.sending { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertTrue(textView(host) === reader)
+        XCTAssertTrue(reader.string.hasSuffix("薄雾从山谷中升起。"))
+        XCTAssertEqual(reader.selectedRange(), NSRange(location: 0, length: 4))
+        XCTAssertEqual(window.frame, finalFrame)
+        store.confirmImageUpload = true
+        session.retranslate()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(window.frame.width, compact.width, accuracy: 1)
+        XCTAssertFalse(window.styleMask.contains(.resizable))
+        session.cancel()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(window.frame, finalFrame)
+    }
 
     func testCompactImagePromptAndDirectReader() async throws {
         _ = NSApplication.shared
