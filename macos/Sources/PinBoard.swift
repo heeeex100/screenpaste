@@ -298,6 +298,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             }
         }
         panel.acceptsImageShortcuts = content.image != nil
+        panel.endInterruptedDrag = { [weak surface] in surface?.endInterruptedDrag() }
         panel.copySelection = { [weak self, weak panel] in
             guard let self, let surface = panel?.contentView as? PinSurface,
                   let text = surface.selectedText else { return false }
@@ -648,6 +649,8 @@ private final class PinSurface: NSView {
     private var bypassToolbar = false
 
     override func mouseMoved(with event: NSEvent) {
+        // AppKit sends mouseDragged, not mouseMoved, while a drag is held.
+        endInterruptedDrag()
         let bypass = event.modifierFlags.contains(.option)
         if bypass != bypassToolbar {
             bypassToolbar = bypass
@@ -832,8 +835,14 @@ private final class PinSurface: NSView {
         guard inline == nil else { return }
         guard analysisTask == nil, liveText == nil, let sourceImage, ImageAnalyzer.isSupported else { return }
         analysisTask = Task { [weak self] in
+            // Allow another hover to retry a transient VisionKit failure. An old
+            // task cancelled by editing must not clear its replacement.
             guard let analysis = try? await ImageAnalyzer().analyze(sourceImage, orientation: .up,
-                    configuration: .init([.text])), !Task.isCancelled, analysis.hasResults(for: .text),
+                    configuration: .init([.text])) else {
+                if !Task.isCancelled { self?.analysisTask = nil }
+                return
+            }
+            guard !Task.isCancelled, analysis.hasResults(for: .text),
                   let self, let glass = self.glass else { return }
             let overlay = ImageAnalysisOverlayView(frame: glass.picture.frame)
             overlay.autoresizingMask = [.width, .height]
@@ -875,8 +884,9 @@ private final class PinSurface: NSView {
         if hit === closeButton || hit.isDescendant(of: closeButton) { return closeButton }
         if let toolbar, hit === toolbar || hit.isDescendant(of: toolbar) { return hit }
         if let inline { return hit.isDescendant(of: inline) ? hit : inline }
-        if dragOrigin == nil, let liveText, NSApp.currentEvent?.type != .rightMouseDown,
-           NSApp.currentEvent?.modifierFlags.contains(.control) != true {
+        // PinPanel routes context clicks before hit testing. NSApp.currentEvent can
+        // belong to another window when this nonactivating panel receives a click.
+        if dragOrigin == nil, let liveText {
             // VisionKit tests against the top-left of the image. AppKit hitTest receives
             // a point in the superview's coordinate system, normally bottom-left.
             var local = liveText.convert(point, from: superview)
@@ -919,10 +929,15 @@ private final class PinSurface: NSView {
                                       y: dragOrigin.window.y + point.y - dragOrigin.pointer.y))
     }
 
-    override func mouseUp(with event: NSEvent) {
-        guard glass != nil else { super.mouseUp(with: event); return }
+    func endInterruptedDrag() {
+        guard dragOrigin != nil else { return }
         dragOrigin = nil
         updateToolbar()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard glass != nil else { super.mouseUp(with: event); return }
+        endInterruptedDrag()
         updatePointer(at: event.locationInWindow)
     }
 

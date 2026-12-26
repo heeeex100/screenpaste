@@ -59,7 +59,9 @@ final class PinDragTests: XCTestCase {
             modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
             trackingNumber: 0, userData: nil)))
         var overlay: ImageAnalysisOverlayView?
-        for _ in 0..<100 {
+        // VisionKit can take over a minute to start its service on a cold system.
+        let deadline = ContinuousClock.now + .seconds(100)
+        while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(50))
             overlay = view.subviews.compactMap { $0 as? ImageAnalysisOverlayView }.first
             if overlay?.text.isEmpty == false { break }
@@ -75,20 +77,31 @@ final class PinDragTests: XCTestCase {
         try drag(from: CGPoint(x: 70, y: 62), crossing: textPoint)
         XCTAssertFalse(view.hitTest(view.convert(textPoint, to: view.superview)) === view)
         XCTAssertNil(paste.data(forType: .png))
-        for (type,x) in [(NSEvent.EventType.leftMouseDown, 36), (.leftMouseDragged, 95),
-                          (.leftMouseDragged, 146), (.leftMouseUp, 146)] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 134),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
-            window.sendEvent(event)
+        func selectAndCopy() throws {
+            paste.clearContents()
+            for (type,x) in [(NSEvent.EventType.leftMouseDown, 36), (.leftMouseDragged, 95),
+                              (.leftMouseDragged, 146), (.leftMouseUp, 146)] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 134),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                window.sendEvent(event)
+            }
+            XCTAssertTrue(live.hasActiveTextSelection)
+            XCTAssertTrue(live.selectedText.lowercased().contains("morning"))
+            let commandC = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "c",
+                charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
+            XCTAssertTrue(window.performKeyEquivalent(with: commandC))
+            XCTAssertEqual(paste.string(forType: .string), live.selectedText)
+            XCTAssertEqual(pin.contentFrame, start.offsetBy(dx: 135, dy: 57))
         }
-        XCTAssertTrue(live.hasActiveTextSelection)
-        XCTAssertTrue(live.selectedText.lowercased().contains("morning"))
-        let commandC = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
-            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "c",
-            charactersIgnoringModifiers: "c", isARepeat: false, keyCode: 8))
-        XCTAssertTrue(window.performKeyEquivalent(with: commandC))
-        XCTAssertEqual(paste.string(forType: .string), live.selectedText)
-        XCTAssertEqual(pin.contentFrame, start.offsetBy(dx: 135, dy: 57))
+        try selectAndCopy()
+        // A switch to another app can consume mouseUp. The next press starts a fresh gesture.
+        window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: CGPoint(x: 195, y: 55), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        XCTAssertTrue(NSCursor.current === NSCursor.closedHand)
+        XCTAssertFalse(live.hasActiveTextSelection)
+        try selectAndCopy()
     }
 }

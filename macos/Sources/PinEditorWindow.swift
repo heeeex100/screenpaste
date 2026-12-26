@@ -6,7 +6,12 @@ final class PinPanel: NSPanel {
 
     private(set) lazy var contextPopover = NSPopover()
 
+    var endInterruptedDrag: (() -> Void)?
+
     override func sendEvent(_ event: NSEvent) {
+        // A different window may have received mouseUp. Reset before AppKit
+        // chooses a target, so the new press can still reach Live Text.
+        if event.type == .leftMouseDown || event.type == .rightMouseDown { endInterruptedDrag?() }
         if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
            !ignoresMouseEvents, let view = contentView, let menu = view.menu {
             let point = view.convert(event.locationInWindow, from: nil)
