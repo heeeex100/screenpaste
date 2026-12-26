@@ -298,7 +298,11 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             }
         }
         panel.acceptsImageShortcuts = content.image != nil
-        panel.endInterruptedDrag = { [weak surface] in surface?.endInterruptedDrag() }
+        panel.endInterruptedDrag = { [weak surface] in
+            surface?.endInterruptedDrag()
+            surface?.cancelTextDrag()
+        }
+        panel.trackTextDrag = { [weak surface] event in surface?.trackTextDrag(event) }
         panel.copySelection = { [weak self, weak panel] in
             guard let self, let surface = panel?.contentView as? PinSurface,
                   let text = surface.selectedText else { return false }
@@ -851,12 +855,55 @@ private final class PinSurface: NSView {
             self.addSubview(overlay, positioned: .below, relativeTo: self.toolbar)
             overlay.trackingImageView = glass.picture
             overlay.analysis = analysis
+            // The transcript can become available before VisionKit lays out its hit regions.
+            overlay.setContentsRectNeedsUpdate()
+            overlay.layoutSubtreeIfNeeded()
             self.liveText = overlay
             self.refreshPointer()
         }
     }
 
+    private var textStart: CGPoint?
+    private var textEnd: CGPoint?
+    private var wordMap: LiveTextMap?
+    private var mapping: Task<Void, Never>?
+
+    func cancelTextDrag() {
+        textStart = nil
+        textEnd = nil
+    }
+
+    func trackTextDrag(_ event: NSEvent) {
+        guard let textStart, let liveText, let sourceImage else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard hypot(point.x - textStart.x, point.y - textStart.y) >= 3 else { return }
+        textEnd = point
+        if wordMap != nil { updateTextSelection(); return }
+        guard mapping == nil, !liveText.hasActiveTextSelection else { return }
+        let text = liveText.text
+        mapping = Task { [weak self, weak liveText] in
+            let worker = Task.detached { try LiveTextMap.read(sourceImage, text: text) }
+            let map = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let self, let liveText, self.liveText === liveText else { return }
+            self.mapping = nil
+            self.wordMap = map
+            if !liveText.hasActiveTextSelection { self.updateTextSelection() }
+        }
+    }
+
+    private func updateTextSelection() {
+        guard let textStart, let textEnd, let liveText, let wordMap, liveText.text == wordMap.text,
+              let range = wordMap.selection(from: textStart, to: textEnd, size: bounds.size) else { return }
+        liveText.selectedRanges = [range]
+    }
+
     func stopInteraction() {
+        cancelTextDrag()
+        mapping?.cancel()
+        mapping = nil
+        wordMap = nil
         hideControls()
         dragOrigin = nil
         analysisTask?.cancel()
@@ -912,6 +959,13 @@ private final class PinSurface: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
         guard let window, glass != nil else { super.mouseDown(with: event); return }
+        // VisionKit can forward a text press through the responder chain. Never
+        // turn that same press into a panel drag or reset the user's selection.
+        if let liveText, let hit = hitTest(superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
+           hit === liveText || hit.isDescendant(of: liveText) {
+            textStart = convert(event.locationInWindow, from: nil)
+            return
+        }
         window.makeKey()
         dragOrigin = nil
         liveText?.resetSelection()

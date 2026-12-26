@@ -68,6 +68,17 @@ final class PinDragTests: XCTestCase {
         }
         let live = try XCTUnwrap(overlay)
         let textPoint = CGPoint(x: 70, y: 134)
+        // Text and selectable geometry are published independently. Wait for both
+        // test points, then exercise actual AppKit routing without changing coordinates.
+        let layoutDeadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < layoutDeadline {
+            if [36, 70].allSatisfy({ x in
+                var point = live.convert(CGPoint(x: x, y: 134), from: view)
+                if !live.isFlipped { point.y = live.bounds.height - point.y }
+                return live.hasText(at: point)
+            }) { break }
+            try await Task.sleep(for: .milliseconds(16))
+        }
         XCTAssertFalse(view.hitTest(view.convert(textPoint, to: view.superview)) === view)
         view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: textPoint,
             modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
@@ -77,7 +88,7 @@ final class PinDragTests: XCTestCase {
         try drag(from: CGPoint(x: 70, y: 62), crossing: textPoint)
         XCTAssertFalse(view.hitTest(view.convert(textPoint, to: view.superview)) === view)
         XCTAssertNil(paste.data(forType: .png))
-        func selectAndCopy() throws {
+        func selectAndCopy() async throws {
             paste.clearContents()
             for (type,x) in [(NSEvent.EventType.leftMouseDown, 36), (.leftMouseDragged, 95),
                               (.leftMouseDragged, 146), (.leftMouseUp, 146)] {
@@ -85,6 +96,9 @@ final class PinDragTests: XCTestCase {
                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
                 window.sendEvent(event)
+            }
+            for _ in 0..<100 where !live.hasActiveTextSelection {
+                try await Task.sleep(for: .milliseconds(20))
             }
             XCTAssertTrue(live.hasActiveTextSelection)
             XCTAssertTrue(live.selectedText.lowercased().contains("morning"))
@@ -95,13 +109,47 @@ final class PinDragTests: XCTestCase {
             XCTAssertEqual(paste.string(forType: .string), live.selectedText)
             XCTAssertEqual(pin.contentFrame, start.offsetBy(dx: 135, dy: 57))
         }
-        try selectAndCopy()
+        try await selectAndCopy()
         // A switch to another app can consume mouseUp. The next press starts a fresh gesture.
         window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
             location: CGPoint(x: 195, y: 55), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
         XCTAssertTrue(NSCursor.current === NSCursor.closedHand)
         XCTAssertFalse(live.hasActiveTextSelection)
-        try selectAndCopy()
+        try await selectAndCopy()
+
+        // Exercise the fallback even on systems where VisionKit handles every press.
+        live.resetSelection()
+        window.endInterruptedDrag?()
+        for (type, x) in [(NSEvent.EventType.leftMouseDown, 118), (.leftMouseDragged, 36), (.leftMouseUp, 36)] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 134),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { view.mouseDown(with: event) }
+            else { window.sendEvent(event) }
+        }
+        for _ in 0..<100 where !live.hasActiveTextSelection {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(live.selectedText.lowercased().contains("morning"))
+        XCTAssertEqual(pin.contentFrame, start.offsetBy(dx: 135, dy: 57))
+        try drag(from: CGPoint(x: 200, y: 62), crossing: textPoint)
+        XCTAssertFalse(live.hasActiveTextSelection)
+    }
+
+    func testFallbackSelectionFollowsReadingOrderAndRejectsDistantWords() {
+        let text = "你好 world"
+        let a = text.range(of: "你好")!
+        let b = text.range(of: "world")!
+        let map = LiveTextMap(text: text, words: [
+            .init(range: a, box: CGRect(x: 0.1, y: 0.6, width: 0.2, height: 0.1)),
+            .init(range: b, box: CGRect(x: 0.1, y: 0.3, width: 0.4, height: 0.1))
+        ])
+        let size = CGSize(width: 400, height: 200)
+        let start = CGPoint(x: 60, y: 130)
+        let end = CGPoint(x: 150, y: 70)
+        XCTAssertEqual(map.selection(from: start, to: end, size: size), text.startIndex..<text.endIndex)
+        XCTAssertEqual(map.selection(from: end, to: start, size: size), text.startIndex..<text.endIndex)
+        XCTAssertNil(map.selection(from: .zero, to: end, size: size))
     }
 }

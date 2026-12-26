@@ -7,6 +7,7 @@ final class PinPanel: NSPanel {
     private(set) lazy var contextPopover = NSPopover()
 
     var endInterruptedDrag: (() -> Void)?
+    var trackTextDrag: ((NSEvent) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
         // A different window may have received mouseUp. Reset before AppKit
@@ -35,6 +36,7 @@ final class PinPanel: NSPanel {
             return
         }
         super.sendEvent(event)
+        if event.type == .leftMouseDragged || event.type == .leftMouseUp { trackTextDrag?(event) }
     }
 
     override func orderOut(_ sender: Any?) {
