@@ -6,6 +6,7 @@ struct VisionModelSettings {
     let model: String
     let apiKey: String
     var instruction: String? = nil
+    var stream = false
 }
 
 enum ImageRecognitionConfiguration {
@@ -32,7 +33,9 @@ enum ImageRecognition {
                 }
                 return OCRTextFormatter.format(items)
             }.value
-        case .model(let settings):
+        case .model(var configuration):
+            configuration.stream = ChatCompletion.progress != nil
+            let settings = configuration
             let request = try await Task.detached(priority: .userInitiated) {
                 try makeRequest(image: image, settings: settings)
             }.value
@@ -99,7 +102,7 @@ enum ImageRecognition {
         request.timeoutInterval = 60
         request.setValue("Bearer \(settings.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "messages": [["role": "user", "content": content]]])
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["model": model, "stream": settings.stream, "messages": [["role": "user", "content": content]]])
         return request
     }
 }

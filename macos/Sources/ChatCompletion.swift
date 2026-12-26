@@ -7,7 +7,11 @@ enum ChatCompletion {
         let start = Date()
         let data: Data
         let response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do {
+            if progress != nil { return try await read(request, image: image, session: session) }
+            (data, response) = try await session.data(for: request)
+        }
+        catch let error as TranslationError { throw error }
         catch is CancellationError { throw CancellationError() }
         catch {
             try Task.checkCancellation()

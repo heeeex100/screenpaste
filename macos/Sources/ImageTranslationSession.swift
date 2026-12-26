@@ -25,6 +25,7 @@ final class ImageTranslationSession: ObservableObject {
     var resize: ((Bool) -> Void)?
     var close: (() -> Void)?
     var configure: (() -> Void)?
+    @Published private(set) var partial = ""
     private var upload: Task<Void, Never>?
     private let notes = LearningNoteTask()
     private var closed = false
@@ -104,9 +105,23 @@ final class ImageTranslationSession: ObservableObject {
         let task = Task { [weak self] in
             do {
                 try Task.checkCancellation()
-                let result = try await operation()
+                let result = try await ChatCompletion.$progress.withValue({ [weak self] content in
+                    guard let self, !self.closed, self.sending, !Task.isCancelled, Profile(self.store) == displayed else { return }
+                    let text: String
+                    if self.editing { text = content }
+                    else {
+                        guard let marker = content.range(of: PluginCatalog.separator) else { return }
+                        text = String(content[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    guard !text.isEmpty else { return }
+                    if self.partial.isEmpty && self.confirming { self.showConfirmation?(false) }
+                    self.partial = text
+                }) { try await operation() }
                 try Task.checkCancellation()
                 guard let self, !self.closed else { return }
+                guard Profile(self.store) == displayed else {
+                    throw TranslationError.message("模型服务已更改，请重新确认。")
+                }
                 if !self.editing { self.originalSource = result.source }
                 self.draft = ""
                 self.editing = false
@@ -124,6 +139,8 @@ final class ImageTranslationSession: ObservableObject {
                     self.error = error.localizedDescription
                 }
             }
+            if let self, self.confirming, !self.partial.isEmpty { self.showConfirmation?(true) }
+            self?.partial = ""
             self?.sending = false
             self?.upload = nil
         }
@@ -145,6 +162,8 @@ final class ImageTranslationSession: ObservableObject {
     func cancel() {
         if sending {
             upload?.cancel()
+            if confirming && !partial.isEmpty { showConfirmation?(true) }
+            partial = ""
             upload = nil
             sending = false
             error = "已取消发送。"

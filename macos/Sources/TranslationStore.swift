@@ -209,6 +209,7 @@ final class TranslationStore: ObservableObject {
     @Published var source = "" {
         didSet { if source != oldValue { invalidateLearningNote() } }
     }
+    @Published private(set) var partialTranslation = ""
     @Published var translation = "" {
         didSet {
             translatedSource = source
@@ -519,6 +520,7 @@ final class TranslationStore: ObservableObject {
     }
 
     private func invalidateActiveTranslation() {
+        partialTranslation = ""
         finishAbortedUpload()
         failedImage = nil
         activeTask?.cancel()
@@ -572,7 +574,14 @@ final class TranslationStore: ObservableObject {
             throw TranslationError.message("请在设置中填写翻译模型名称。")
         }
         AppLogger.shared.info("开始翻译：原文长度 \(text.count)，模型 \(profile.model)，目标语言 \(context.language)")
-        let result = try await translationOperation(text, profile.key, profile.model, context.language, profile.provider)
+        defer { if activeRequestID == requestID { partialTranslation = "" } }
+        let result = try await ChatCompletion.$progress.withValue({ [weak self] partial in
+            guard let self, self.activeRequestID == requestID, self.source == text,
+                  TranslationContext(self) == context else { return }
+            self.partialTranslation = partial
+        }) {
+            try await translationOperation(text, profile.key, profile.model, context.language, profile.provider)
+        }
         try Task.checkCancellation()
         guard isCurrent() else { return }
         translation = result
@@ -643,7 +652,7 @@ final class TranslationStore: ObservableObject {
     }
 
     private nonisolated static func callChatCompletion(text: String, apiKey: String, model: String, targetLanguage: String, provider: APIProvider) async throws -> String {
-        let body: [String: Any] = ["model": model, "temperature": 0.2, "messages": [
+        let body: [String: Any] = ["model": model, "stream": ChatCompletion.progress != nil, "temperature": 0.2, "messages": [
             ["role": "system", "content": "你是专业翻译。准确、完整、自然地翻译用户提供的内容，不得删减、概括、改写或补充原文信息。只输出译文，不要解释、前言或引号。保留原有段落、换行、项目符号、编号、专有名词、变量名、代码和占位符。根据上下文选择准确含义。"],
             ["role": "user", "content": "请将下面的内容翻译成\(targetLanguage)：\n\n原文：\n\(text)"]
         ]]

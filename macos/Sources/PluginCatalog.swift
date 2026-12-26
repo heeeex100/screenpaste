@@ -141,7 +141,7 @@ struct PluginCatalog {
     }
 
     private static let noTextMarker = "<<<NO_TEXT>>>"
-    private static let separator = "<<<TRANSLATION>>>"
+    static let separator = "<<<TRANSLATION>>>"
 
     enum ImageReply: Error {
         case noText

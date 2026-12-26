@@ -202,7 +202,9 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if stale { Label("原文、目标语言或模型服务已修改，请重新翻译", systemImage: "pencil").font(.callout).foregroundStyle(Reader.accent) }
-                    if store.translation.isEmpty || store.uploading {
+                    if !store.partialTranslation.isEmpty {
+                        Text(store.partialTranslation).font(.system(size: fontSize)).lineSpacing(5)
+                    } else if store.translation.isEmpty || store.uploading {
                         Text(store.isTranslating ? store.status : "译文将在这里显示")
                             .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
                     } else {

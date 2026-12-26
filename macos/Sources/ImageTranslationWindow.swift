@@ -131,7 +131,8 @@ struct ImageTranslationView: View {
 
     var body: some View {
         Group {
-            if session.confirming {
+            if !session.partial.isEmpty { reader }
+            else if session.confirming {
                 if session.sending {
                     VStack(spacing: 18) {
                         ProgressView()
@@ -241,7 +242,8 @@ struct ImageTranslationView: View {
             HStack(spacing: 10) {
                 Label(session.editing ? "调整原文" : "译文", systemImage: "translate").font(.headline)
                 Spacer()
-                if session.editing {
+                if !session.partial.isEmpty { ProgressView().controlSize(.small) }
+                else if session.editing {
                     Button("恢复全部原文") { session.draft = session.originalSource }
                         .disabled(session.sending || session.originalSource.isEmpty || session.draft == session.originalSource)
                 } else if let result = session.result {
@@ -254,7 +256,16 @@ struct ImageTranslationView: View {
                     CopyTextButton(text: result.translation, label: "复制")
                 }
             }.buttonStyle(.borderless).paneHeader()
-            if session.editing { sourceEditor }
+            if !session.partial.isEmpty {
+                ScrollView {
+                    formatted(session.partial).lineSpacing(6).frame(maxWidth: .infinity, alignment: .leading).padding(24)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack {
+                    Text("翻译中…").foregroundStyle(Reader.muted)
+                    Spacer()
+                    Button("取消翻译") { session.cancel() }
+                }.paneFooter()
+            } else if session.editing { sourceEditor }
             else if let result = session.result {
                 ScrollView {
                     formatted(result.translation).lineSpacing(6)
