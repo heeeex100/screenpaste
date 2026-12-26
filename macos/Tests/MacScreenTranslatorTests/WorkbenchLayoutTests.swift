@@ -4,6 +4,36 @@ import XCTest
 
 @MainActor
 final class WorkbenchLayoutTests: XCTestCase {
+    func testLongTranslationSupportsNativeFindAndSelection() async throws {
+        _ = NSApplication.shared
+        let text = "标题\n\n" + String(repeating: "原文与翻译 🌿\n", count: 120)
+        let host = NSHostingView(rootView: TranslationReader(text: text, size: 16, findRequest: 0))
+        let panel = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 300),
+                             styleMask: [.titled], backing: .buffered, defer: false)
+        panel.contentView = host
+        panel.orderFront(nil)
+        defer { panel.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        func reader(in view: NSView) -> NSTextView? {
+            if let view = view as? NSTextView { return view }
+            for child in view.subviews {
+                if let found = reader(in: child) { return found }
+            }
+            return nil
+        }
+        let view = try XCTUnwrap(reader(in: host))
+        XCTAssertTrue(view.isSelectable && !view.isEditable)
+        XCTAssertEqual(view.string, text)
+        view.setSelectedRange(NSRange(location: 0, length: 2))
+        host.rootView = TranslationReader(text: text, size: 18, findRequest: 0)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.selectedRange().length, 2)
+        host.rootView = TranslationReader(text: text, size: 18, findRequest: 1)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(view.enclosingScrollView?.isFindBarVisible == true)
+    }
+
     // Liquid Glass 由窗口服务器合成，离屏缓存无法呈现。只截取本测试的样例窗口。
     private func preview(_ window: NSWindow, name: String) throws {
         if let path = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
