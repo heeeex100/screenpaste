@@ -4,6 +4,48 @@ import XCTest
 
 @MainActor
 final class CapinIntegrationTests: XCTestCase {
+    func testSmartPinClickDragAndRepeat() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let target = CGRect(x: 100, y: 150, width: 320, height: 200)
+        let previous = CGRect(x: 30, y: 20, width: 200, height: 100)
+        let smart = SmartCapture(screen: screen.frame, desktopTop: screen.frame.maxY, windows: [
+            .init(frame: CGRect(x: screen.frame.minX + 100, y: screen.frame.height - 350, width: 320, height: 200), pid: -1)
+        ])
+        for mode in ["click", "drag", "repeat", "return"] {
+            var frames: [CGRect] = []
+            let panel = SelectionOverlay(screen: screen, snapshot: try sample(), action: .pinImage,
+                                         smart: smart, previous: previous) { result, frame in
+                if result != nil { frames.append(frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY)) }
+            }
+            defer { panel.orderOut(nil) }
+            let view = try XCTUnwrap(panel.contentView)
+            func mouse(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            view.mouseMoved(with: try mouse(.mouseMoved, 120, 200))
+            if mode == "repeat" {
+                panel.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "r",
+                    charactersIgnoringModifiers: "r", isARepeat: false, keyCode: 15)))
+                XCTAssertEqual(frames, [previous])
+                continue
+            }
+            view.mouseDown(with: try mouse(.leftMouseDown, 120, 200))
+            if mode != "click" { view.mouseDragged(with: try mouse(.leftMouseDragged, 220, 280)) }
+            view.mouseUp(with: try mouse(.leftMouseUp, mode == "drag" ? 220 : 121, mode == "drag" ? 280 : 201))
+            if mode == "return" { XCTAssertTrue(frames.isEmpty) }
+            else { XCTAssertEqual(frames, [mode == "click" ? target : CGRect(x: 120, y: 200, width: 100, height: 80)]) }
+        }
+    }
+
+    func testSmartCaptureClipsWindowToSecondaryScreen() {
+        let smart = SmartCapture(screen: CGRect(x: -1200, y: -200, width: 1200, height: 900), desktopTop: 1000, windows: [])
+        XCTAssertEqual(smart.local(CGRect(x: -100, y: 400, width: 300, height: 200)),
+                       CGRect(x: 1100, y: 600, width: 100, height: 200))
+    }
+
     func testPinFirstKeepsOriginalUntilExplicitCopyOrExport() throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)

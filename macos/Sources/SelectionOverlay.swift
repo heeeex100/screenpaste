@@ -11,7 +11,8 @@ final class SelectionOverlay: NSPanel {
     private var saving = false
     private let pasteboard: NSPasteboard
 
-    init(screen: NSScreen, snapshot: CGImage, action: OutputKind, allowTranslation: Bool = false,
+    init(screen: NSScreen, snapshot: CGImage, action: OutputKind, smart: SmartCapture? = nil, previous: CGRect? = nil,
+         allowTranslation: Bool = false,
          confirmImageUpload: Bool = true,
          pasteboard: NSPasteboard = .general,
          completion: @escaping (CaptureCommit?, NSRect) -> Void) {
@@ -29,6 +30,11 @@ final class SelectionOverlay: NSPanel {
         hidesOnDeactivate = false
         selectionView.frozen = NSImage(cgImage: snapshot, size: screen.frame.size)
         contentView = selectionView
+        if action == .pinImage, let smart {
+            selectionView.smart = smart
+            selectionView.previous = previous
+            acceptsMouseMovedEvents = true
+        }
         selectionView.hint = switch action {
         case .pinImage: allowTranslation ? "松手钉住，右键贴图可翻译" : "松手钉住，右键贴图可取字"
         case .scroll: "框选滚动正文，避开固定标题与滚动条，松手开始"
@@ -117,6 +123,7 @@ final class SelectionOverlay: NSPanel {
         orderFrontRegardless()
         makeKey()
         makeFirstResponder(selectionView)
+        selectionView.hover(at: mouseLocationOutsideOfEventStream)
     }
 
     override var canBecomeKey: Bool { true }
@@ -164,6 +171,7 @@ final class SelectionOverlay: NSPanel {
 
     override func keyDown(with event: NSEvent) {
         if handleShortcut(event) { return }
+        if selectionView.shortcut(event) { return }
         if event.keyCode == 36 || event.keyCode == 76 { commit(defaultAction) }
         else if event.keyCode == 53 { cancelOperation(nil) }
         else { super.keyDown(with: event) }
@@ -174,6 +182,7 @@ final class SelectionOverlay: NSPanel {
     }
 
     private func finish(_ result: CaptureCommit?, frame: NSRect) {
+        selectionView.stopHover()
         let callback = completion
         completion = nil
         orderOut(nil)
@@ -182,6 +191,64 @@ final class SelectionOverlay: NSPanel {
 }
 
 private final class SelectionView: NSView {
+    var smart: SmartCapture?
+    var previous: CGRect?
+    private var candidates: [CGRect] = []
+    private var hoverTask: Task<Void, Never>?
+    private var candidate: CGRect? { candidates.first }
+    private var clicked: CGRect?
+
+    func stopHover() {
+        hoverTask?.cancel()
+        hoverTask = nil
+        candidates = []
+    }
+
+    func hover(at point: CGPoint) {
+        guard let smart, !dragging, start == nil else { return }
+        stopHover()
+        needsDisplay = true
+        guard let window = smart.front(at: point) else { return }
+        let frame = smart.local(window.frame)
+        guard frame.width > 8 && frame.height > 8 else { return }
+        candidates = [frame]
+        hoverTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            let children = await Task.detached { smart.controls(at: point, in: window) }.value
+            guard let self, !Task.isCancelled, !children.isEmpty else { return }
+            self.candidates = children + [frame]
+            self.needsDisplay = true
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) { hover(at: clampedPoint(event)) }
+
+    func shortcut(_ event: NSEvent) -> Bool {
+        guard smart != nil, !dragging, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if event.keyCode == 48, !candidates.isEmpty {
+            hoverTask?.cancel()
+            if event.modifierFlags.contains(.shift) { candidates.insert(candidates.removeLast(), at: 0) }
+            else { candidates.append(candidates.removeFirst()) }
+            needsDisplay = true
+            return true
+        }
+        if event.keyCode == 15, let previous, bounds.contains(previous) {
+            select(previous)
+            return true
+        }
+        return false
+    }
+
+    private func select(_ rect: CGRect) {
+        stopHover()
+        dragging = false
+        start = rect.origin
+        current = CGPoint(x: rect.maxX, y: rect.maxY)
+        changed?()
+        needsDisplay = true
+        released?()
+    }
+
     private var start: NSPoint?
     private var current: NSPoint?
     private var dragging = false
@@ -222,6 +289,7 @@ private final class SelectionView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     func reset() {
+        clicked = nil
         start = nil; current = nil; dragging = false; pendingStart = nil
         needsDisplay = true
         changed?()
@@ -230,6 +298,8 @@ private final class SelectionView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        clicked = candidate?.contains(point) == true ? candidate : nil
+        stopHover()
         pendingStart = nil
         if selection?.contains(point) == true {
             if event.clickCount == 2 { doubleClicked?() }
@@ -258,16 +328,26 @@ private final class SelectionView: NSView {
         }
         guard dragging else { return }
         current = clampedPoint(event)
+        if let start, let current, abs(start.x - current.x) >= 3 || abs(start.y - current.y) >= 3 {
+            clicked = nil
+        }
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
         pendingStart = nil
         guard dragging else { return }
         current = clampedPoint(event)
+        if let clicked, let start, let current, abs(start.x - current.x) < 3, abs(start.y - current.y) < 3 {
+            self.clicked = nil
+            select(clicked)
+            return
+        }
+        clicked = nil
         dragging = false
         changed?()
         needsDisplay = true
         if selection != nil { released?() }
+        else if smart != nil { reset(); hover(at: clampedPoint(event)) }
     }
     override func rightMouseDown(with event: NSEvent) { reset() }
     override func keyDown(with event: NSEvent) { window?.keyDown(with: event) }
@@ -276,6 +356,7 @@ private final class SelectionView: NSView {
         frozen?.draw(in: bounds)
         let outside = NSBezierPath(rect: bounds)
         outside.windingRule = .evenOdd
+        if let candidate { outside.append(NSBezierPath(rect: candidate)) }
         if let start, let current {
             outside.append(NSBezierPath(rect: NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
                                       width: abs(current.x - start.x), height: abs(current.y - start.y))))
@@ -283,7 +364,16 @@ private final class SelectionView: NSView {
         NSColor.black.withAlphaComponent(0.36).setFill()
         outside.fill()
         guard let start, let current else {
-            badge(hint + "    ·    Esc 取消", at: CGPoint(x: bounds.midX-108, y: bounds.maxY-88))
+            if let candidate {
+                NSColor.controlAccentColor.setStroke()
+                let path = NSBezierPath(rect: candidate.insetBy(dx: 1, dy: 1))
+                path.lineWidth = 2
+                path.stroke()
+            }
+            var help = candidate == nil ? hint : "单击钉住高亮区域 · 拖动自由框选"
+            if candidates.count > 1 { help += " · Tab 切换范围" }
+            if smart != nil && previous != nil { help += " · R 重截" }
+            badge(help + "    ·    Esc 取消", at: CGPoint(x: bounds.midX-108, y: bounds.maxY-88))
             return
         }
         let rect = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
