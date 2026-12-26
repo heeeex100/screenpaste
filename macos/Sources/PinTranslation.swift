@@ -9,6 +9,11 @@ final class PinTranslation {
     private weak var panel: PinPanel?
     private weak var front: NSView?
     private var host: NSHostingView<TranslationFace>?
+    private var detailHost: NSHostingView<PinReader>?
+    private var compactFrame: CGRect?
+    private var preview: NSImageView?
+    var isReading: Bool { detailHost != nil }
+    var isPeeking: Bool { preview != nil }
     private let initial: CGRect
     private let expanded: CGRect
     private let pasteboard: NSPasteboard
@@ -30,17 +35,14 @@ final class PinTranslation {
                       y: min(area.maxY - h, max(area.minY, floor(frame.midY - h / 2))), width: w, height: h)
     }
 
-    func present(close: @escaping () -> Void, details: @escaping (TranslationHistory.Entry) -> Void) {
+    func present(close: @escaping () -> Void) {
         guard let panel, let front, let surface = panel.contentView else { return }
         panel.contextPopover.close()
         panel.translationFace = self
         if expanded != initial { panel.setFrame(expanded, display: false) }
         let back = NSHostingView(rootView: TranslationFace(session: session, store: session.store,
             original: { [weak self] in self?.turnBack() }, close: close,
-            details: { [weak self] in
-                guard let entry = self?.session.readerEntry else { return }
-                details(entry)
-            }))
+            details: { [weak self] in self?.expand() }))
         back.sizingOptions = []
         back.frame = surface.bounds
         back.autoresizingMask = [.width, .height]
@@ -55,6 +57,8 @@ final class PinTranslation {
 
     func turnBack(animated: Bool = true) {
         guard let panel, panel.translationFace === self, let front, let host else { return }
+        endPeek()
+        collapse(animated: false)
         session.shutdown()
         panel.translationFace = nil
         if expanded != initial {
@@ -64,6 +68,80 @@ final class PinTranslation {
         panel.makeFirstResponder(nil)
         Self.turn(from: host, to: front, reverse: true, animated: animated && panel.isVisible)
         panel.restorePinControls?()
+    }
+
+    // Keep the same nonactivating panel, Space and live session. The compact
+    // reader stays mounted so returning from the comparison preserves selection.
+    private func expand() {
+        guard !isReading, !session.confirming, session.result != nil,
+              let panel, let surface = panel.contentView, let host,
+              let area = panel.screen?.visibleFrame else { return }
+        endPeek()
+        let before = panel.frame
+        let width = min(area.width, max(before.width, min(1024, area.width - 32)))
+        let height = min(area.height, max(before.height, min(608, area.height - 32)))
+        let target = CGRect(x: min(area.maxX - width, max(area.minX, floor(before.midX - width / 2))),
+                            y: min(area.maxY - height, max(area.minY, floor(before.midY - height / 2))),
+                            width: width, height: height)
+        let view = PinReader(session: session, motion: ImagePageMotion()) { [weak self] in self?.collapse() }
+        let reader = NSHostingView(rootView: view)
+        reader.sizingOptions = []
+        compactFrame = before
+        detailHost = reader
+        panel.makeFirstResponder(nil)
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        // Don't reflow the small reader to the comparison width and back.
+        host.autoresizingMask = []
+        host.isHidden = true
+        reader.frame = CGRect(origin: .zero, size: target.size)
+        reader.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        surface.addSubview(reader)
+        reader.setFrameOrigin(CGPoint(x: (before.width - target.width) / 2, y: (before.height - target.height) / 2))
+        panel.setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        reader.frame = surface.bounds
+        reader.autoresizingMask = [.width, .height]
+    }
+
+    private func collapse(animated: Bool = true) {
+        guard let reader = detailHost, let frame = compactFrame, let panel, let host else { return }
+        panel.makeFirstResponder(nil)
+        session.setExpanded(false)
+        reader.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        panel.setFrame(frame, display: true, animate: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        reader.removeFromSuperview()
+        detailHost = nil
+        compactFrame = nil
+        host.autoresizingMask = [.width, .height]
+        host.frame = host.superview?.bounds ?? host.frame
+        host.isHidden = false
+    }
+
+    func escape() {
+        if isPeeking { endPeek() }
+        else if !isReading { turnBack() }
+        else if session.sending || session.editing || session.confirming || session.expanded { session.cancel() }
+        else { collapse() }
+    }
+
+    func beginPeek() {
+        guard !isPeeking, !isReading, !session.confirming, session.result != nil,
+              let surface = panel?.contentView else { return }
+        let image = session.image
+        let view = NSImageView(frame: surface.bounds)
+        view.image = NSImage(cgImage: image, size: CGSize(width: image.width, height: image.height))
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        view.layer?.cornerRadius = PinGlass.radius
+        view.layer?.masksToBounds = true
+        surface.addSubview(view)
+        preview = view
+    }
+
+    func endPeek() {
+        preview?.removeFromSuperview()
+        preview = nil
     }
 
     func copy() {
@@ -121,6 +199,30 @@ final class PinTranslation {
     }
 }
 
+private struct PinReader: View {
+    @ObservedObject var session: ImageTranslationSession
+    let motion: ImagePageMotion
+    let collapse: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button(action: collapse) {
+                    Label("收起到贴图", systemImage: "arrow.down.right.and.arrow.up.left")
+                }
+                .capinButton()
+                .disabled(session.sending || session.editing || session.confirming)
+                .help("收起到贴图  Esc")
+                PinDragRegion().frame(maxWidth: .infinity, maxHeight: 36)
+                Text("对照阅读").font(.headline).foregroundStyle(.secondary)
+            }.padding(.horizontal, 14).frame(height: 44).background(.ultraThinMaterial)
+            Divider()
+            ImageTranslationView(session: session, store: session.store, motion: motion)
+        }.background(Reader.result)
+            .clipShape(RoundedRectangle(cornerRadius: PinGlass.radius, style: .continuous))
+    }
+}
+
 private struct TranslationFace: View {
     @ObservedObject var session: ImageTranslationSession
     @ObservedObject var store: TranslationStore
@@ -140,13 +242,19 @@ private struct TranslationFace: View {
                     Button(action: close) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         .help("关闭贴图").accessibilityLabel("关闭贴图")
                     Button(action: original) { Label("原图", systemImage: "arrow.left.arrow.right") }
-                        .help("翻回原图  Esc").padding(.leading, 3)
+                        .help("翻回原图  Esc · 按住空格临时查看原图").padding(.leading, 3)
                     if bounds.size.width > 490 {
                         Divider().frame(height: 13).padding(.horizontal, 4)
                         Text(ready ? session.translatedLanguage : session.language)
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     PinDragRegion().frame(minWidth: 8, maxWidth: .infinity, maxHeight: 36)
+                        .overlay {
+                            if ready && bounds.size.width >= 620 {
+                                Text("按住空格看原图").font(.caption).foregroundStyle(.secondary)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                     if ready, let result = session.result {
                         if bounds.size.width > 430 {
                             FindTranslationButton(request: $find)
@@ -157,7 +265,7 @@ private struct TranslationFace: View {
                             }.menuStyle(.borderlessButton).fixedSize().help("译文字号")
                         }
                         Button(action: details) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                            .readingIcon("详细阅读与调整原文")
+                            .readingIcon("展开对照阅读，调整原文")
                         CopyTextButton(text: result.translation, label: "复制译文", glass: true)
                     } else if session.sending {
                         if streaming { TranslationActivity() }

@@ -67,15 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             return session
         }
-        pinBoard.readTranslation = { [weak self] entry in
-            guard let self, let image = entry.image else { return }
-            self.imageWindows.open(image, store: self.store, visibility: self.visibilityController,
-                                   restoring: entry, setHotkeyEnabled: { [weak self] in self?.setHotkeyEnabled($0) })
-        }
         store.pluginsChanged = { [weak self] in
             guard let self else { return }
             self.imageWindows.syncPlugins()
             self.pinBoard.imageTranslationEnabled = self.store.plugins.enabled(.image)
+            for pin in self.pinBoard.pins { pin.panel.translationFace?.session.syncPlugins() }
             self.updateCaptureMenuTitle()
             self.configureGlobalHotkey()
         }

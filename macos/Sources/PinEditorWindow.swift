@@ -13,9 +13,20 @@ final class PinPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if let translationFace {
-            if event.type == .keyDown && event.keyCode == 53 {
-                if !event.isARepeat { translationFace.turnBack() }
+            if event.type == .keyUp && event.keyCode == 49 && translationFace.isPeeking {
+                translationFace.endPeek()
                 return
+            }
+            if event.type == .keyDown, (firstResponder as? NSTextView)?.isFieldEditor != true {
+                if event.keyCode == 53 {
+                    if !event.isARepeat { translationFace.escape() }
+                    return
+                }
+                if event.keyCode == 49, !translationFace.isReading,
+                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                    if !event.isARepeat { translationFace.beginPeek() }
+                    if translationFace.isPeeking { return }
+                }
             }
             super.sendEvent(event)
             return
@@ -49,7 +60,13 @@ final class PinPanel: NSPanel {
         if event.type == .leftMouseDragged || event.type == .leftMouseUp { trackTextDrag?(event) }
     }
 
+    override func resignKey() {
+        translationFace?.endPeek()
+        super.resignKey()
+    }
+
     override func orderOut(_ sender: Any?) {
+        translationFace?.endPeek()
         contextPopover.close()
         super.orderOut(sender)
     }
@@ -59,6 +76,9 @@ final class PinPanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if let translationFace {
+            if (firstResponder as? NSTextView)?.isEditable == true {
+                return super.performKeyEquivalent(with: event)
+            }
             if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
                event.charactersIgnoringModifiers?.lowercased() == "c" {
                 translationFace.copy()

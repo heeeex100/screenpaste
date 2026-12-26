@@ -191,10 +191,6 @@ final class WorkbenchLayoutTests: XCTestCase {
         XCTAssertFalse(back.session.partial.isEmpty)
         await request.value
         XCTAssertEqual(back.session.result?.translation, text)
-        let entry = try XCTUnwrap(back.session.readerEntry)
-        let reader = ImageTranslationSession(try XCTUnwrap(entry.image), store: store)
-        XCTAssertNil(reader.start(restoring: entry))
-        XCTAssertEqual(reader.result?.translation, text)
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(panel.frame, frame)
         XCTAssertTrue(pin.content.image === pixels)
@@ -202,9 +198,66 @@ final class WorkbenchLayoutTests: XCTestCase {
         back.copy()
         XCTAssertEqual(paste.string(forType: .string), text)
         try preview(panel, name: "face-result.png", center: false)
+        try await Task.sleep(for: .milliseconds(400))
+        func click(_ point: NSPoint) async throws {
+            for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
+                    eventNumber: 1, clickCount: 1, pressure: 1))
+                panel.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        func translation(in view: NSView) -> NSTextView? {
+            if let view = view as? NSTextView, view.string == text { return view }
+            for child in view.subviews {
+                if let found = translation(in: child) { return found }
+            }
+            return nil
+        }
+        let compactReader = try XCTUnwrap(translation(in: try XCTUnwrap(panel.contentView)))
+        let selection = NSRange(location: 0, length: 4)
+        compactReader.setSelectedRange(selection)
+        let number = panel.windowNumber
+        let button = NSPoint(x: frame.width - 136, y: frame.height - 22)
+        try await click(button)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(back.isReading)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.windowNumber, number)
+        XCTAssertGreaterThan(panel.frame.height, frame.height)
+        XCTAssertEqual(calls, 1)
+        try preview(panel, name: "face-expanded.png", center: false)
         let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
             charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        back.session.editSource()
+        XCTAssertTrue(back.session.editing)
+        panel.sendEvent(escape)
+        XCTAssertFalse(back.session.editing)
+        XCTAssertTrue(back.isReading)
+        panel.sendEvent(escape)
+        XCTAssertFalse(back.isReading)
+        XCTAssertEqual(compactReader.selectedRange(), selection)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertTrue(panel.translationFace === back)
+        try await click(button)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(back.isReading)
+        try await click(CGPoint(x: 60, y: panel.frame.height - 22))
+        XCTAssertFalse(back.isReading)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(calls, 1)
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            panel.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: " ",
+                charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)))
+            XCTAssertEqual(back.isPeeking, type == .keyDown)
+        }
+        XCTAssertTrue(panel.translationFace === back)
+        XCTAssertEqual(compactReader.selectedRange(), selection)
+        XCTAssertEqual(back.session.result?.translation, text)
+        XCTAssertEqual(calls, 1)
         panel.sendEvent(escape)
         XCTAssertNil(panel.translationFace)
         try await Task.sleep(for: .milliseconds(450))

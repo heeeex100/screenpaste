@@ -198,7 +198,6 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     var services: (() -> PinServices)?
     var previewImage: ((CGImage) -> Void)?
     var makeTranslation: ((CGImage, PinPanel) -> ImageTranslationSession?)?
-    var readTranslation: ((TranslationHistory.Entry) -> Void)?
     var imageTranslationEnabled = false {
         didSet {
             guard imageTranslationEnabled != oldValue else { return }
@@ -222,9 +221,9 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         guard let session = makeTranslation(image, pin.panel) else { return }
         surface.stopInteraction()
         let face = PinTranslation(panel: pin.panel, front: glass, session: session, pasteboard: pasteboard)
-        face.present(close: { [weak self, weak pin] in
+        face.present { [weak self, weak pin] in
             if let pin { self?.close(pin) }
-        }, details: { [weak self] entry in self?.readTranslation?(entry) })
+        }
     }
 
     var pinTranslation: ((String) -> Void)?
