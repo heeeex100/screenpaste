@@ -10,7 +10,10 @@ final class ImageTranslationSession: ObservableObject {
     @Published private(set) var result: TranslationDisplayResult?
     @Published private(set) var translatedLanguage = ""
     @Published private(set) var confirming = true {
-        didSet { if oldValue != confirming { showConfirmation?(confirming) } }
+        didSet {
+            // The first streamed translation already opened the reader. Preserve any user resize.
+            if oldValue != confirming && (confirming || partial.isEmpty) { showConfirmation?(confirming) }
+        }
     }
     var showConfirmation: ((Bool) -> Void)?
     @Published private(set) var restored = false

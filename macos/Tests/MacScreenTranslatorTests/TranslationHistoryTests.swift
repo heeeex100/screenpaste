@@ -8,12 +8,17 @@ final class TranslationHistoryTests: XCTestCase {
         var calls = 0
         let store = TranslationStore(apiKey: "demo", plugins: try pluginFixture(), imageRecognitionOperation: { _,_ in
             calls += 1
+            ChatCompletion.progress?("Morning")
+            ChatCompletion.progress?("Morning<<<TRANSLATION>>>清")
             return "Morning<<<TRANSLATION>>>清晨"
         })
         let image = try XCTUnwrap(CGContext(data: nil, width: 40, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         let initial = ImageTranslationSession(image, store: store)
+        var transitions: [Bool] = []
+        initial.showConfirmation = { transitions.append($0) }
         await initial.send(.init(store))?.value
+        XCTAssertEqual(transitions, [false])
         let again = ImageTranslationSession(image, store: store)
         XCTAssertNil(again.start())
         XCTAssertTrue(again.restored)
