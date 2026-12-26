@@ -230,7 +230,10 @@ final class TranslationStore: ObservableObject {
     }
     @Published private(set) var showsStatus = false
     @Published var isTranslating = false
-    @Published var apiKey: String
+    let history = TranslationHistory()
+    @Published var apiKey: String {
+        didSet { if oldValue != apiKey { history.clear() } }
+    }
     @Published var apiKeyStorageError: String?
     @Published var shortcutError: String?
     var registerShortcut: ((HotKeyAction, HotKeyShortcut) -> String?)?
@@ -585,6 +588,7 @@ final class TranslationStore: ObservableObject {
         try Task.checkCancellation()
         guard isCurrent() else { return }
         translation = result
+        history.remember(TranslationDisplayResult(source: text, translation: result), profile: profile, language: context.language)
         status = "翻译完成"
         showsStatus = false
         AppLogger.shared.info("翻译完成：译文长度 \(result.count)")

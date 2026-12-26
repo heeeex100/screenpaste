@@ -32,6 +32,26 @@ final class WorkbenchLayoutTests: XCTestCase {
         XCTAssertEqual(capture.terminationStatus, 0)
     }
 
+    func testHistoryReaderDoesNotSendOrReplaceDraft() async throws {
+        let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture())
+        store.source = "保留这份草稿"
+        let delegate = AppDelegate(store: store)
+        delegate.setupStatusItem()
+        defer { delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+        for (source, result) in [("Hello", "你好"), ("Notes", "春日笔记"), ("The forest wakes at first light.", "晨光初现，森林苏醒。")] {
+            store.history.remember(.init(source: source, translation: result), profile: .init(store), language: "中文（简体）")
+        }
+        let menu = try XCTUnwrap(delegate.statusItem?.menu)
+        let index = menu.indexOfItem(withTitle: "翻译历史…")
+        XCTAssertGreaterThanOrEqual(index, 0)
+        guard index >= 0 else { return }
+        menu.performActionForItem(at: index)
+        let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == "翻译历史" })
+        defer { window.close() }
+        try preview(window, name: "history.png")
+        XCTAssertEqual(store.source, "保留这份草稿")
+    }
+
     func testLiveAppearanceSwitchAndRelaunch() throws {
         let app = NSApplication.shared
         let oldAppearance = app.appearance

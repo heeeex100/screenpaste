@@ -15,6 +15,7 @@ struct ContentView: View {
     @AppStorage("readerSize") private var fontSize = 17.0
     @State private var showNotes = false
     @State private var showImage = true
+    @State private var findRequest = 0
     @State private var fontControls = false
     @State private var detectedLanguage: String?
     @State private var pasteHint = ""
@@ -194,25 +195,28 @@ struct ContentView: View {
                     }.padding(16)
                 }
                 if store.hasCurrentTranslation {
+                    FindTranslationButton(request: $findRequest)
                     Button { visibilityController.floatResult?() } label: {
                         Image(systemName: "macwindow.on.rectangle")
                     }.readingIcon("悬浮查看")
                 }
             }.paneHeader()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if stale { Label("原文、目标语言或模型服务已修改，请重新翻译", systemImage: "pencil").font(.callout).foregroundStyle(Reader.accent) }
-                    if !store.partialTranslation.isEmpty {
-                        Text(store.partialTranslation).font(.system(size: fontSize)).lineSpacing(5)
-                    } else if store.translation.isEmpty || store.uploading {
-                        Text(store.isTranslating ? store.status : "译文将在这里显示")
-                            .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
-                    } else {
-                        Text(store.translation).font(.system(size: fontSize))
-                            .lineSpacing(5).textSelection(.enabled)
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
-            }.id(store.translation)
+            if stale {
+                Label("原文、目标语言或模型服务已修改，请重新翻译", systemImage: "pencil")
+                    .font(.callout).foregroundStyle(Reader.accent).padding(10)
+            }
+            if !store.partialTranslation.isEmpty {
+                ScrollView {
+                    Text(store.partialTranslation).font(.system(size: fontSize)).lineSpacing(5)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                }
+            } else if store.translation.isEmpty || store.uploading {
+                Text(store.isTranslating ? store.status : "译文将在这里显示")
+                    .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
+                    .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                TranslationReader(text: store.translation, size: CGFloat(fontSize), findRequest: findRequest)
+            }
             HStack(spacing: 16) {
                 CopyTextButton(text: store.translation).disabled(!store.hasCurrentTranslation || store.uploading)
                 Button { pinText(store.translation) } label: { Label("钉住", systemImage: "pin") }

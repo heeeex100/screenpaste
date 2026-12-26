@@ -36,8 +36,8 @@ final class StreamingTests: XCTestCase {
 
     @MainActor func testPartialImageResultIsDiscardedOnCancel() async throws {
         let store = TranslationStore(apiKey: "mock", plugins: try pluginFixture(), imageRecognitionOperation: { _,_ in
-            await ChatCompletion.progress?("secret<<<TRANS")
-            await ChatCompletion.progress?("secret<<<TRANSLATION>>>第一句")
+            ChatCompletion.progress?("secret<<<TRANS")
+            ChatCompletion.progress?("secret<<<TRANSLATION>>>第一句")
             try await Task.sleep(for: .seconds(5))
             return "secret<<<TRANSLATION>>>不应完成"
         })

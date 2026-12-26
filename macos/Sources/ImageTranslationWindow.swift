@@ -17,6 +17,10 @@ private final class ImageReaderWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53, attachedSheet == nil {
+            if let text = firstResponder as? NSTextView, text.isFieldEditor {
+                super.sendEvent(event)
+                return
+            }
             if !event.isARepeat { session?.cancel() }
             return
         }
@@ -34,6 +38,7 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
 
     @discardableResult
     func open(_ image: CGImage, store: TranslationStore, visibility: AppVisibilityController,
+              restoring: TranslationHistory.Entry? = nil,
               setHotkeyEnabled: @escaping (Bool) -> Void) -> NSWindow {
         let session = ImageTranslationSession(image, store: store)
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -108,7 +113,7 @@ final class ImageTranslationWindows: NSObject, NSWindowDelegate {
         window.contentView = host
         if sessions.count == 1 { visibility.settingsWindow?.orderOut(nil) }
         NSApp.activate(ignoringOtherApps: true)
-        session.start()
+        session.start(restoring: restoring)
         window.makeKeyAndOrderFront(nil)
         return window
     }
@@ -123,6 +128,7 @@ struct ImageTranslationView: View {
     @ObservedObject var session: ImageTranslationSession
     @ObservedObject var store: TranslationStore
     @AppStorage("imageTranslationTextSize") private var fontSize = 17.0
+    @State private var findRequest = 0
     @State private var page = 1
     @State private var split = 0.5
     @State private var noteWidth: CGFloat = 316
@@ -247,7 +253,12 @@ struct ImageTranslationView: View {
                     Button("恢复全部原文") { session.draft = session.originalSource }
                         .disabled(session.sending || session.originalSource.isEmpty || session.draft == session.originalSource)
                 } else if let result = session.result {
-                    Text(session.translatedLanguage).font(.caption).foregroundStyle(Reader.muted)
+                    if session.restored {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(Reader.muted)
+                            .help("来自本次运行的翻译记录，未重新上传。可点击下方循环箭头重新翻译。")
+                    }
+                    Text(session.translatedLanguage).font(.caption).foregroundStyle(Reader.muted).lineLimit(1)
+                    FindTranslationButton(request: $findRequest)
                     Menu("Aa") {
                         ForEach([14, 16, 17, 19, 22, 26], id: \.self) { size in
                             Button("\(size) 点" + (fontSize == Double(size) ? " ✓" : "")) { fontSize = Double(size) }
@@ -267,11 +278,8 @@ struct ImageTranslationView: View {
                 }.paneFooter()
             } else if session.editing { sourceEditor }
             else if let result = session.result {
-                ScrollView {
-                    formatted(result.translation).lineSpacing(6)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(24)
-                }.id(session.revision).frame(maxWidth: .infinity, maxHeight: .infinity)
+                TranslationReader(text: result.translation, size: fontSize, findRequest: findRequest)
+                    .id(session.revision).frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {
                     Button("调整原文") { session.editSource() }
                         .help("保留需要的文字，无需重新发送图片")

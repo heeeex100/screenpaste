@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var translationObserver: NSObjectProtocol?
     private let translationPanelController = TranslationResultPanelController()
     private let pinBoard = PinBoard()
+    private var historyWindow: NSWindow?
     private let imageWindows = ImageTranslationWindows()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -120,6 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         screenshotItem = menu.addItem(withTitle: "截图", action: #selector(startScreenshot), keyEquivalent: "")
         menu.addItem(withTitle: "翻译工作台", action: #selector(showMainWindow), keyEquivalent: "")
+        menu.addItem(withTitle: "翻译历史…", action: #selector(showTranslationHistory), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "滚动长截图…", action: #selector(startScrollCapture), keyEquivalent: "")
         menu.addItem(withTitle: "截图后选择操作…", action: #selector(captureOptions), keyEquivalent: "")
@@ -161,6 +164,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateClipboardMenuTitle() {
         clipboardMenuItem?.title = "翻译剪贴板  \(store.clipboardShortcutTitle)"
+    }
+
+    @objc private func showTranslationHistory() {
+        if historyWindow == nil {
+            let view = HistoryView(history: store.history) { [weak self] entry in
+                guard let self, let image = entry.image else { return }
+                self.imageWindows.open(image, store: self.store, visibility: self.visibilityController,
+                                       restoring: entry, setHotkeyEnabled: { [weak self] in self?.setHotkeyEnabled($0) })
+            }
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 520),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            window.title = "翻译历史"
+            window.isReleasedWhenClosed = false
+            window.contentMinSize = CGSize(width: 620, height: 340)
+            window.contentView = NSHostingView(rootView: view)
+            window.center()
+            historyWindow = window
+        }
+        NSApp.activate()
+        historyWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func showMainWindow() {

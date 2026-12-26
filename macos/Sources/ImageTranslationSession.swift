@@ -13,6 +13,7 @@ final class ImageTranslationSession: ObservableObject {
         didSet { if oldValue != confirming { showConfirmation?(confirming) } }
     }
     var showConfirmation: ((Bool) -> Void)?
+    @Published private(set) var restored = false
     private var started = false
     @Published private(set) var sending = false
     @Published private(set) var error: String?
@@ -45,9 +46,18 @@ final class ImageTranslationSession: ObservableObject {
 
     // Only a new translation command may bypass the prompt, never view updates or retries.
     @discardableResult
-    func start() -> Task<Void, Never>? {
+    func start(restoring entry: TranslationHistory.Entry? = nil) -> Task<Void, Never>? {
         guard !started, !closed, confirming else { return nil }
         started = true
+        if let saved = entry ?? store.history.cached(image, store: store), saved.image === image {
+            result = saved.result
+            originalSource = saved.result.source
+            translatedLanguage = saved.language
+            if saved.model == store.model && saved.provider == store.provider { translatedWith = Profile(store) }
+            restored = true
+            confirming = false
+            return nil
+        }
         return sendIfRequested()
     }
 
@@ -102,6 +112,8 @@ final class ImageTranslationSession: ObservableObject {
         error = nil
         reply = nil
         sending = true
+        let scene = store.plugins.enabled(.scene)
+        let selectedStyle = style
         let task = Task { [weak self] in
             do {
                 try Task.checkCancellation()
@@ -122,6 +134,9 @@ final class ImageTranslationSession: ObservableObject {
                 guard Profile(self.store) == displayed else {
                     throw TranslationError.message("模型服务已更改，请重新确认。")
                 }
+                self.store.history.remember(result, profile: displayed, language: language,
+                    image: self.editing ? nil : self.image, style: self.editing ? nil : selectedStyle, scene: scene)
+                self.restored = false
                 if !self.editing { self.originalSource = result.source }
                 self.draft = ""
                 self.editing = false
