@@ -5,6 +5,15 @@ import SwiftUI
 struct TranslationDisplayResult {
     let source: String
     let translation: String
+    var peripheral: (source: String, translation: String)?
+
+    static let regionBreak = "\n\n"
+
+    var includingInterface: Self {
+        guard let peripheral else { return self }
+        return Self(source: source + Self.regionBreak + peripheral.source,
+                    translation: translation + Self.regionBreak + peripheral.translation)
+    }
 }
 
 /// 复用单个置顶窗口展示最新译文，避免每次翻译都创建一个新窗口。

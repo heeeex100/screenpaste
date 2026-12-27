@@ -176,7 +176,7 @@ final class TranslationStore: ObservableObject {
                     self.rejectChangedSettings()
                     return
                 }
-                let result = try PluginCatalog.parse(response)
+                let result = try PluginCatalog.parse(response).includingInterface
                 self.sendingPreview = nil
                 self.previousImage = nil
                 self.source = result.source

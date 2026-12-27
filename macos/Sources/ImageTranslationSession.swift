@@ -9,7 +9,23 @@ final class ImageTranslationSession: ObservableObject {
     let store: TranslationStore
     @Published var language: String
     @Published var style: TranslationStyle
-    @Published private(set) var result: TranslationDisplayResult?
+    @Published private var bodyResult: TranslationDisplayResult?
+    @Published private(set) var showingAll = false
+    var hasInterface: Bool { bodyResult?.peripheral != nil }
+    var result: TranslationDisplayResult? { showingAll ? bodyResult?.includingInterface : bodyResult }
+
+    var interfaceStart: Int? {
+        guard showingAll, let bodyResult else { return nil }
+        return bodyResult.translation.utf16.count + TranslationDisplayResult.regionBreak.utf16.count
+    }
+
+    func toggleInterface() {
+        guard hasInterface, !editing, !confirming, !sending, !closed else { return }
+        clearNotes()
+        setExpanded(false)
+        showingAll.toggle()
+    }
+
     @Published private(set) var translatedLanguage = ""
     @Published private(set) var confirming = true {
         didSet {
@@ -55,8 +71,8 @@ final class ImageTranslationSession: ObservableObject {
         guard !started, !closed, confirming else { return nil }
         started = true
         if let saved = entry ?? store.history.cached(image, store: store), saved.image === image {
-            result = saved.result
-            originalSource = saved.result.source
+            bodyResult = saved.result
+            originalSource = saved.result.includingInterface.source
             translatedLanguage = saved.language
             if saved.model == store.model && saved.provider == store.provider { translatedWith = Profile(store) }
             restored = true
@@ -127,10 +143,10 @@ final class ImageTranslationSession: ObservableObject {
                     let text: String
                     if self.editing { text = content }
                     else {
-                        guard let marker = content.range(of: PluginCatalog.separator) else { return }
-                        text = String(content[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let body = PluginCatalog.streamedBody(content) else { return }
+                        text = body
                     }
-                    guard !text.isEmpty else { return }
+                    guard !text.isEmpty, text != self.partial else { return }
                     if self.partial.isEmpty && self.confirming { self.showConfirmation?(false) }
                     self.partial = text
                 }) { try await operation() }
@@ -142,11 +158,12 @@ final class ImageTranslationSession: ObservableObject {
                 self.store.history.remember(result, profile: displayed, language: language,
                     image: self.editing ? nil : self.image, style: self.editing ? nil : selectedStyle, scene: scene)
                 self.restored = false
-                if !self.editing { self.originalSource = result.source }
+                if !self.editing { self.originalSource = result.includingInterface.source }
                 self.draft = ""
                 self.editing = false
                 self.clearNotes()
-                self.result = result
+                self.showingAll = false
+                self.bodyResult = result
                 self.translatedWith = displayed
                 self.translatedLanguage = language
                 self.revision += 1

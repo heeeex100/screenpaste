@@ -7,10 +7,15 @@ struct TranslationReader: NSViewRepresentable {
     let findRequest: Int
 
     var streaming = false
+    var imageLayout = false
+    var interfaceStart: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @MainActor final class Coordinator {
         var lastFind: Int
+        var interfaceStart: Int?
+        fileprivate var bodyPosition: ReadingPosition?
+        var bodySelection: NSRange?
         var size: CGFloat = 0
         init(_ request: Int) { lastFind = request }
         var streaming = false
@@ -74,6 +79,63 @@ struct TranslationReader: NSViewRepresentable {
         }
     }
 
+    // Keep a character on the same screen line across reflow. A pixel offset
+    // or scroll percentage drifts as earlier paragraphs wrap at a new size.
+    fileprivate struct ReadingPosition {
+        let character: Int
+        let offset: CGFloat
+
+        init?(_ view: NSTextView) {
+            guard let layout = view.layoutManager, let container = view.textContainer,
+                  !view.visibleRect.isEmpty, view.visibleRect.minY > 0 else { return nil }
+            let top = view.visibleRect.minY - view.textContainerOrigin.y
+            let glyph = layout.glyphIndex(for: CGPoint(x: 0, y: max(0, top)), in: container)
+            guard glyph < layout.numberOfGlyphs else { return nil }
+            character = layout.characterIndexForGlyph(at: glyph)
+            offset = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minY - top
+        }
+
+        func restore(in view: NSTextView, scroll: NSScrollView) {
+            guard let layout = view.layoutManager, let container = view.textContainer,
+                  character < (view.textStorage?.length ?? 0) else { return }
+            layout.ensureLayout(for: container)
+            let glyph = layout.glyphIndexForCharacter(at: character)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            let y = view.textContainerOrigin.y + line.minY - offset
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
+    // Only explicit tab-separated rectangular blocks are unambiguous.
+    // Ordinary spaces, indented code and incomplete rows keep native layout.
+    private static func alignTables(in storage: NSTextStorage, size: CGFloat, paragraph: NSParagraphStyle) {
+        var start = 0
+        let font = NSFont.systemFont(ofSize: size)
+        for block in storage.string.components(separatedBy: "\n\n") {
+            let range = NSRange(location: start, length: block.utf16.count)
+            start = NSMaxRange(range) + 2
+            guard block.contains("\t") else { continue }
+            let rows = block.components(separatedBy: "\n").map { $0.components(separatedBy: "\t") }
+            guard rows.count >= 2, let count = rows.first?.count, (2...4).contains(count),
+                  rows.allSatisfy({ row in
+                      row.count == count && row.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                          && row[0].first?.isWhitespace == false
+                  }) else { continue }
+            var stops: [NSTextTab] = []
+            var x: CGFloat = 0
+            for column in 0..<(count - 1) {
+                let longest = rows.map { ($0[column] as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+                x += ceil(longest + size * 1.4)
+                stops.append(NSTextTab(textAlignment: .left, location: x))
+            }
+            guard x < size * 34, let style = paragraph.mutableCopy() as? NSMutableParagraphStyle else { continue }
+            style.tabStops = stops
+            style.paragraphSpacing = 5
+            storage.addAttribute(.paragraphStyle, value: style, range: range)
+        }
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(findRequest) }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -103,9 +165,20 @@ struct TranslationReader: NSViewRepresentable {
         let old = view.string
         let changed = old != text
         let resized = state.size != size
+        let gap = TranslationDisplayResult.regionBreak.utf16.count
+        let revealing = changed && interfaceStart == storage.length + gap && !old.isEmpty && text.hasPrefix(old)
+        let returning = changed && state.interfaceStart == text.utf16.count + gap && old.hasPrefix(text)
+        if revealing {
+            state.bodyPosition = ReadingPosition(view)
+            state.bodySelection = view.selectedRange()
+        }
+        state.interfaceStart = interfaceStart
         let continuing = state.streaming && text.utf8.starts(with: old.utf8)
         if reduceMotion || resized || (changed && !continuing) { state.clear(view) }
-        if changed || resized {
+        // Align only complete tables. Never split the selectable text into
+        // separate views or change its content to create visual padding.
+        let alignTables = imageLayout && !streaming && (changed || resized || state.streaming) && text.contains("\t")
+        if changed || resized || alignTables {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 6
             let attributes: [NSAttributedString.Key: Any] = [
@@ -115,6 +188,7 @@ struct TranslationReader: NSViewRepresentable {
             let selection = view.selectedRange()
             let follow = continuing && selection.length == 0 &&
                 view.bounds.height - view.visibleRect.maxY < max(24, size * 2)
+            let position = (resized || alignTables) && !follow && (!changed || continuing) ? ReadingPosition(view) : nil
             let append = continuing && !resized
             let offset = append ? storage.length : 0
             let addition = text.utf16.index(text.utf16.startIndex, offsetBy: offset)
@@ -126,18 +200,36 @@ struct TranslationReader: NSViewRepresentable {
             let prefix = text.prefix(34)
             if let end = prefix.range(of: "\n\n")?.lowerBound {
                 let title = prefix[..<end]
-                if title.count <= 32 && !title.contains("\n") && offset < title.utf16.count + 2 {
+                if title.count <= 32 && !title.contains("\n") && !title.contains("\t") && offset < title.utf16.count + 2 {
                     storage.addAttribute(.font, value: NSFont.systemFont(ofSize: size + 3, weight: .semibold),
                                          range: NSRange(text.startIndex..<end, in: text))
                 }
+            }
+            if alignTables { Self.alignTables(in: storage, size: size, paragraph: paragraph) }
+            if let interfaceStart, interfaceStart < storage.length {
+                storage.addAttribute(.foregroundColor, value: NSColor(Reader.muted),
+                                     range: NSRange(location: interfaceStart, length: storage.length - interfaceStart))
             }
             storage.endEditing()
             if changed && !continuing {
                 view.setSelectedRange(NSRange(location: 0, length: 0))
                 view.scrollToBeginningOfDocument(nil)
+                if revealing, let interfaceStart, interfaceStart < storage.length {
+                    view.scrollRangeToVisible(NSRange(location: interfaceStart, length: 1))
+                } else if returning {
+                    if let saved = state.bodySelection, NSMaxRange(saved) <= storage.length {
+                        view.setSelectedRange(saved)
+                    }
+                    state.bodyPosition?.restore(in: view, scroll: scroll)
+                }
+                if !revealing {
+                    state.bodyPosition = nil
+                    state.bodySelection = nil
+                }
             } else {
                 view.setSelectedRange(selection)
                 if follow { view.scrollToEndOfDocument(nil) }
+                else { position?.restore(in: view, scroll: scroll) }
             }
             if changed && !reduceMotion && (streaming || append) && (!resized || old.isEmpty) {
                 state.reveal(suffix, at: offset, in: view)

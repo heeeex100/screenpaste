@@ -14,7 +14,8 @@ final class TranslationHistory: ObservableObject {
         let style: TranslationStyle?
         let scene: Bool
         var bytes: Int {
-            (image.map { $0.bytesPerRow * $0.height } ?? 0) + result.source.utf8.count + result.translation.utf8.count
+            let extra = result.peripheral.map { $0.source.utf8.count + $0.translation.utf8.count } ?? 0
+            return (image.map { $0.bytesPerRow * $0.height } ?? 0) + result.source.utf8.count + result.translation.utf8.count + extra
         }
         func matches(_ query: String) -> Bool {
             query.isEmpty || [result.source, result.translation, model, language].contains { $0.localizedCaseInsensitiveContains(query) }

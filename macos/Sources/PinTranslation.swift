@@ -243,7 +243,10 @@ private struct TranslationFace: View {
                         .help("关闭贴图").accessibilityLabel("关闭贴图")
                     Button(action: original) { Label("原图", systemImage: "arrow.left.arrow.right") }
                         .help("翻回原图  Esc · 按住空格临时查看原图").padding(.leading, 3)
-                    if bounds.size.width > 490 {
+                    if ready && session.hasInterface {
+                        ImageReadingScopeButton(session: session)
+                    }
+                    if bounds.size.width > (session.hasInterface ? 580 : 490) {
                         Divider().frame(height: 13).padding(.horizontal, 4)
                         Text(ready ? session.translatedLanguage : session.language)
                             .font(.callout).foregroundStyle(.secondary)
@@ -266,7 +269,8 @@ private struct TranslationFace: View {
                         }
                         Button(action: details) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                             .readingIcon("展开对照阅读，调整原文")
-                        CopyTextButton(text: result.translation, label: "复制译文", glass: true)
+                        CopyTextButton(text: result.translation, label: "复制译文",
+                                       iconOnly: session.hasInterface && bounds.size.width < 400, glass: true)
                     } else if session.sending {
                         if streaming { TranslationActivity() }
                         Button("取消", action: original)
@@ -278,7 +282,8 @@ private struct TranslationFace: View {
                 Divider().opacity(0.38)
                 if streaming || ready {
                     TranslationReader(text: streaming ? session.partial : session.result?.translation ?? "",
-                                      size: fontSize, findRequest: find, streaming: streaming)
+                                      size: fontSize, findRequest: find, streaming: streaming, imageLayout: true,
+                                      interfaceStart: streaming ? nil : session.interfaceStart)
                         .frame(maxWidth: 810).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if session.sending {
                     TranslationWaiting(title: "正在翻译图片")

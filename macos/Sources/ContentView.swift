@@ -207,7 +207,7 @@ struct ContentView: View {
             let streaming = !store.partialTranslation.isEmpty
             if streaming || (!store.translation.isEmpty && !store.uploading) {
                 TranslationReader(text: streaming ? store.partialTranslation : store.translation,
-                                  size: CGFloat(fontSize), findRequest: findRequest, streaming: streaming)
+                                  size: CGFloat(fontSize), findRequest: findRequest, streaming: streaming, imageLayout: store.sourceImage != nil)
             } else if store.isTranslating {
                 TranslationWaiting(title: store.state == .recognizing ? "正在识别文字" : "正在翻译")
             } else {

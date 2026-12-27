@@ -1,6 +1,16 @@
 import SwiftUI
 import QuartzCore
 
+struct ImageReadingScopeButton: View {
+    @ObservedObject var session: ImageTranslationSession
+
+    var body: some View {
+        Button(session.showingAll ? "只看正文" : "显示全部", action: session.toggleInterface)
+            .font(.callout.weight(.medium)).fixedSize()
+            .help(session.showingAll ? "隐藏侧栏和控件" : "查看正文后的侧栏和控件，无需重新翻译")
+    }
+}
+
 /// Keep the reader at its destination layout while the window opens around it.
 /// Avoid a temporary switch to narrow-window tabs during expansion.
 @MainActor final class ImagePageMotion: ObservableObject {
@@ -326,7 +336,11 @@ struct ImageTranslationView: View {
                         Image(systemName: "clock.arrow.circlepath").foregroundStyle(Reader.muted)
                             .help("来自本次运行的翻译记录，未重新上传。可点击下方循环箭头重新翻译。")
                     }
-                    Text(session.translatedLanguage).font(.caption).foregroundStyle(Reader.muted).lineLimit(1)
+                    if session.hasInterface {
+                        ImageReadingScopeButton(session: session)
+                    } else {
+                        Text(session.translatedLanguage).font(.caption).foregroundStyle(Reader.muted).lineLimit(1)
+                    }
                     FindTranslationButton(request: $findRequest)
                     Menu("Aa") {
                         ForEach([14, 16, 17, 19, 22, 26], id: \.self) { size in
@@ -339,7 +353,8 @@ struct ImageTranslationView: View {
             if editing { sourceEditor }
             else if streaming || session.result != nil {
                 TranslationReader(text: streaming ? session.partial : session.result?.translation ?? "",
-                                  size: fontSize, findRequest: findRequest, streaming: streaming)
+                                  size: fontSize, findRequest: findRequest, streaming: streaming, imageLayout: true,
+                                  interfaceStart: streaming ? nil : session.interfaceStart)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if streaming {
                     HStack {
