@@ -27,6 +27,33 @@ final class PinQuickTests: XCTestCase {
             eventNumber: 1, clickCount: 1, pressure: 1)))
     }
 
+    func testTemporaryPassThroughResetsAndRespectsPersistentMode() throws {
+        let board = PinBoard()
+        let pin = try sample(board)
+        defer { board.close(pin) }
+        let panel = pin.panel
+        panel.setLookingThrough(true, animated: false)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertLessThan(panel.alphaValue, 0.25)
+        panel.setLookingThrough(false, animated: false)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertEqual(panel.alphaValue, 1)
+        panel.ignoresMouseEvents = true
+        panel.setLookingThrough(true)
+        panel.setLookingThrough(false)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        board.restoreClicks()
+        panel.setLookingThrough(true, animated: false)
+        board.hideAll()
+        board.showAll()
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertEqual(panel.alphaValue, 1)
+        board.edit(pin, tool: .pen)
+        panel.setLookingThrough(true)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        panel.inlineCanvas?.cancelOperation(nil)
+    }
+
     func testRegionUploadCopyCancel() async throws {
         let board = PinBoard()
         let paste = NSPasteboard.withUniqueName()

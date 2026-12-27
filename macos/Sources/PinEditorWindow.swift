@@ -6,6 +6,56 @@ final class PinPanel: NSPanel {
 
     private(set) lazy var contextPopover = NSPopover()
 
+    private var hoverTask: Task<Void, Never>?
+    private(set) var lookingThrough = false
+    var hidePinControls: (() -> Void)?
+
+    // A nonactivating panel won't receive flagsChanged while another app has
+    // focus. Sample only during hover, through the release even after a click.
+    func trackOption() {
+        guard hoverTask == nil, !ignoresMouseEvents else { return }
+        hoverTask = Task { [weak self] in
+            var held = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                guard let self, self.isVisible else { break }
+                let point = NSEvent.mouseLocation
+                if !self.lookingThrough && !self.frame.contains(point) { break }
+                let modifiers = NSEvent.modifierFlags.intersection([.shift, .control, .option, .command])
+                if modifiers != .option {
+                    held = 0
+                    self.setLookingThrough(false)
+                } else if !self.lookingThrough, NSEvent.pressedMouseButtons == 0 {
+                    held += 1
+                    if held >= 3, NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == self.windowNumber {
+                        self.setLookingThrough(true)
+                    }
+                }
+            }
+            self?.hoverTask = nil
+            self?.setLookingThrough(false)
+        }
+    }
+
+    func setLookingThrough(_ enabled: Bool, animated: Bool = true) {
+        guard enabled != lookingThrough else { return }
+        if enabled {
+            guard isVisible, !ignoresMouseEvents, inlineCanvas == nil, region == nil,
+                  !contextPopover.isShown, translationFace?.session.editing != true,
+                  (firstResponder as? NSTextView)?.isEditable != true else { return }
+            hidePinControls?()
+        }
+        lookingThrough = enabled
+        ignoresMouseEvents = enabled
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                animator().alphaValue = enabled ? 0.18 : 1
+            }
+        } else { alphaValue = enabled ? 0.18 : 1 }
+        if !enabled { restorePinControls?() }
+    }
+
     var region: PinRegion?
     var selectRegion: (() -> Void)?
     var translationFace: PinTranslation?
@@ -80,6 +130,9 @@ final class PinPanel: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
+        hoverTask?.cancel()
+        hoverTask = nil
+        setLookingThrough(false, animated: false)
         translationFace?.endPeek()
         region?.cancel()
         contextPopover.close()

@@ -105,6 +105,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
 
     @objc func restoreClicks() {
         for pin in pins {
+            pin.panel.setLookingThrough(false)
             pin.panel.ignoresMouseEvents = false
             (pin.panel.contentView as? PinSurface)?.updateToolbar()
         }
@@ -151,6 +152,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
 
     func locatePin(_ id: UUID) {
         guard let pin = pins.first(where: { $0.id == id }) else { return }
+        pin.panel.setLookingThrough(false)
         pin.panel.ignoresMouseEvents = false
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(pin.contentFrame) }) {
             pin.panel.center()
@@ -325,6 +327,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         let pin = ScreenPin(content: content, panel: panel, style: preferences.style)
         let surface = panel.contentView as? PinSurface
         if content.image != nil { surface?.observeToolbar(preferences) }
+        panel.hidePinControls = { [weak surface] in surface?.hideControls() }
         panel.restorePinControls = { [weak surface] in surface?.restoreControls() }
         panel.selectRegion = { [weak self, weak pin] in
             if let pin { self?.selectRegion(on: pin) }
@@ -606,7 +609,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             panel.backgroundColor = .clear
             panel.acceptsMouseMovedEvents = true
             surface.installGlass(image, size: size)
-            surface.toolTip = "拖动图片移动 · 拖选文字 · 双击空白处复制 · ⌘E 编辑"
+            surface.toolTip = "拖动图片移动 · 拖选文字 · 按住 Option 临时透视 · ⌘E 编辑"
         } else {
             surface.text = content.text
         }
@@ -701,6 +704,8 @@ private final class PinSurface: NSView {
     @objc private func translatePin() { onTranslate?() }
 
     func restoreControls() {
+        if showingOverlay { hideControls(); return }
+        bypassToolbar = false
         if let window, window.isVisible, bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) {
             closeButton.isHidden = window.ignoresMouseEvents
             if !closeButton.isHidden { prepareTextSelection() }
@@ -738,6 +743,7 @@ private final class PinSurface: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func mouseEntered(with event: NSEvent) {
+        (window as? PinPanel)?.trackOption()
         guard !showingOverlay else { return }
         bypassToolbar = event.modifierFlags.contains(.option)
         closeButton.isHidden = window?.ignoresMouseEvents != false
@@ -750,6 +756,7 @@ private final class PinSurface: NSView {
     private var bypassToolbar = false
 
     override func mouseMoved(with event: NSEvent) {
+        (window as? PinPanel)?.trackOption()
         guard !showingOverlay else { super.mouseMoved(with: event); return }
         // AppKit sends mouseDragged, not mouseMoved, while a drag is held.
         endInterruptedDrag()
@@ -925,7 +932,7 @@ private final class PinSurface: NSView {
         (window as? PinPanel)?.inlineCanvas = nil
         inline?.removeFromSuperview()
         inline = nil
-        toolTip = "拖动图片移动 · 拖选文字 · 双击空白处复制 · ⌘E 详细编辑"
+        toolTip = "拖动图片移动 · 拖选文字 · 按住 Option 临时透视 · ⌘E 详细编辑"
         if let image {
             sourceImage = image
             glass?.picture.image = NSImage(cgImage: image, size: bounds.size)
