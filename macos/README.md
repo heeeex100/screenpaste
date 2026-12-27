@@ -122,11 +122,30 @@ Mac 插件是应用内附带的指令数据包，仅接受与应用资源一致�
 swift build
 swift test
 MAC_TRANSLATOR_LIVE_OCR_TEST=1 swift test
-CODESIGN_IDENTITY='Apple Development: Your Name (TEAMID)' ./Scripts/build-app.sh
 ```
 
-本机试用只保留当前仓库的 `macos/dist/Capin.app`。在临时目录验签和解压时，先创建以 `.noindex` 结尾的暂存目录，不启动其中的包。验证成功后退出旧进程，保留正式应用目录，替换其中的 `Contents`，重新验签并从原路径启动。启动成功后清理本次临时目录，包括改名为 `.noindex` 的旧包和解压副本。临时包在移走前注销，旧包和解压副本不要以 `.app` 结尾留在其他目录或废纸篓。用 `mdfind 'kMDItemCFBundleIdentifier == "com.yangchenjie.mac-screen-translator"'` 和 `NSWorkspace.shared.urlsForApplications(withBundleIdentifier:)` 核对搜索和可启动路径。若有残留，核实应用标识后仅注销已移走的旧路径，保留正常安装和用户数据。
+带环境变量的测试额外使用合成图片验证 Apple Vision 取字和贴图展开后的段落定位。
 
-带环境变量的测试额外使用合成图片验证 Apple Vision 取字和贴图展开后的段落定位。签名后的应用位于 `dist/Capin.app`。更新[应用图标](../docs/design/capin-mac-icon.png)时，用 Xcode 26 或更新版编译。替换 `Packaging/AppIcon.png` 后按源图尺寸调整 `Packaging/icon.json` 中的缩放值，运行 `./Scripts/build-icon.sh` 更新兼容用的 ICNS。打包脚本自动生成原生图标资源，缺少 Icon Composer 工具时使用预编译 ICNS。历史文档保留了旧版名称、图标和界面。
+## 本机安装与去重
+
+本机只安装一份 `~/Applications/Capin.app`。构建脚本不带参数时会在项目的 `dist/` 生成可启动的应用包。本机更新请显式指定暂存目录，项目内只留分发用的 ZIP。
+
+在 `macos/` 下构建并验证签名，先将示例证书名替换成本机的签名身份。
+
+```sh
+stage="$(mktemp -d)/package.noindex"
+CODESIGN_IDENTITY='Apple Development: Your Name (TEAMID)' ./Scripts/build-app.sh "$stage"
+codesign --verify --deep --strict "$stage/Capin.app"
+```
+
+1. 验证成功后退出 Capin。首次安装时，将签名包移到当前用户的 `~/Applications/`。更新时核对原包标识为 `com.yangchenjie.mac-screen-translator`，用新包替换它。无需保留旧的应用包或恢复会话。
+2. 运行 `codesign --verify --deep --strict "$HOME/Applications/Capin.app"`，通过后用 `open "$HOME/Applications/Capin.app"` 启动。清理本次构建的临时目录和解压副本。
+3. 如果搜索出现重复图标，用 ⌘Return 分别定位结果。检查项目目录、安装目录和废纸篓中的同标识应用。只处理核实过的 Capin 包，不清空整个废纸篓。用 `mdfind 'kMDItemCFBundleIdentifier == "com.yangchenjie.mac-screen-translator"'` 辅助排查，最后重新打开应用搜索，输入 `cap` 确认只出现一个图标。
+
+本机复现过同一份签名包在 `macos/dist/` 时搜索显示两个图标，两者都定位到同一目录，系统查询只返回一条路径。移除后搜索结果归零，装回项目目录又出现两个。将唯一的应用包移到 `~/Applications/` 后，用户确认搜索只剩一个。
+
+## 应用图标
+
+更新[应用图标](../docs/design/capin-mac-icon.png)时，用 Xcode 26 或更新版编译。替换 `Packaging/AppIcon.png` 后按源图尺寸调整 `Packaging/icon.json` 中的缩放值，运行 `./Scripts/build-icon.sh` 更新兼容用的 ICNS。打包脚本自动生成原生图标资源，缺少 Icon Composer 工具时使用预编译 ICNS。历史文档保留了旧版名称、图标和界面。
 
 [整合说明](../docs/Capin整合.md) · [历史测试说明](docs/单元测试说明.md) · [MIT 许可](LICENSE)

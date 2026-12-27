@@ -13,6 +13,12 @@
 
 [双端进度与待同步项](docs/双端同步.md) · [仓库结构](docs/Capin整合.md)
 
+## 数据留存
+
+Capin 用于即时截图、贴图和翻译。我们不会设计需要长期保管重要资料的功能。需要长期使用的截图和译文，请另存为文件或复制到自己的文档中。
+
+贴图和翻译历史默认只在本次运行中保留。Mac 可选择保留新文字翻译，Windows 可选择保留最近关闭的贴图。这些记录有容量限制，只用于方便回看。
+
 ## 从一张图开始
 
 1. 在 Mac 上按 `⇧⌘X`，在 Windows 上按 `Ctrl + Shift + X` 框选，松手钉住。右键贴图可复制、识别或关闭。两端都能直接钉住剪贴板里的图片或文字。
@@ -48,14 +54,9 @@
 
 图片翻译完成后可在工作台对照原图校对，点「钉住原图」独立显示，点 × 移除预览。在[图片编辑设置](docs/design/capin-mac-settings-edit-day.png)中可预览新贴图的默认样式，调整悬浮工具栏。新配置默认不安装插件。安装「图片翻译」后可按需安装「智能场景识别」与「深入理解」。[插件页预览](docs/design/capin-mac-plugins.png) · [默认模型服务](docs/design/capin-mac-settings.png) · [启用图片翻译后](docs/design/capin-mac-settings-image.png)
 
-需要 macOS 14 或更高版本、Swift 5.9 或更高版本。使用 Xcode 26 或更新版本构建并在 macOS 26 及以上运行时，操作区和设置侧栏使用 Liquid Glass。已有本地签名版时直接打开 `macos/dist/Capin.app`。首次截图需要系统的屏幕录制权限。原多多翻译与 Capin 共用应用标识，请先退出旧版，以免快捷键冲突。
+需要 macOS 14 或更高版本、Swift 5.9 或更高版本。使用 Xcode 26 或更新版本构建并在 macOS 26 及以上运行时，操作区和设置侧栏使用 Liquid Glass。本机安装版从 `~/Applications/Capin.app` 启动。首次截图需要系统的屏幕录制权限。原多多翻译与 Capin 共用应用标识，请先退出旧版，以免快捷键冲突。
 
-在仓库根目录运行以下命令进行开发和打包。签名需要本机可用的证书。
-
-```sh
-swift test --package-path macos
-CODESIGN_IDENTITY='Apple Development: Your Name (TEAMID)' ./macos/Scripts/build-app.sh
-```
+在仓库根目录运行 `swift test --package-path macos` 验证 Mac 客户端。首次安装和后续更新参见 [Mac 本机安装与去重](macos/README.md#本机安装与去重)，签名需要本机可用的证书。
 
 [Mac 使用与配置](macos/README.md) · [工作台宽窗预览](docs/design/capin-mac-880.png) · [窄窗预览](docs/design/capin-mac-560.png)
 
