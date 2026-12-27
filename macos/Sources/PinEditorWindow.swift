@@ -6,6 +6,8 @@ final class PinPanel: NSPanel {
 
     private(set) lazy var contextPopover = NSPopover()
 
+    var shelf: PinShelf?
+    var finishMove: ((CGPoint) -> Void)?
     private var hoverTask: Task<Void, Never>?
     private(set) var lookingThrough = false
     var hidePinControls: (() -> Void)?
@@ -40,7 +42,7 @@ final class PinPanel: NSPanel {
     func setLookingThrough(_ enabled: Bool, animated: Bool = true) {
         guard enabled != lookingThrough else { return }
         if enabled {
-            guard isVisible, !ignoresMouseEvents, inlineCanvas == nil, region == nil,
+            guard isVisible, shelf == nil, !ignoresMouseEvents, inlineCanvas == nil, region == nil,
                   !contextPopover.isShown, translationFace?.session.editing != true,
                   (firstResponder as? NSTextView)?.isEditable != true else { return }
             hidePinControls?()
@@ -64,6 +66,9 @@ final class PinPanel: NSPanel {
     var trackTextDrag: ((NSEvent) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            shelf?.detach(show: true)
+        }
         if let translationFace {
             if event.type == .keyUp && event.keyCode == 49 && translationFace.isPeeking {
                 translationFace.endPeek()

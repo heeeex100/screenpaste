@@ -27,6 +27,67 @@ final class PinQuickTests: XCTestCase {
             eventNumber: 1, clickCount: 1, pressure: 1)))
     }
 
+    func testEdgeSlotsAndPreviewPlacement() throws {
+        let area = CGRect(x: -1360, y: 54, width: 1360, height: 820)
+        let size = CGSize(width: 450, height: 260)
+        var slots: [CGRect] = []
+        XCTAssertNil(PinEdge.near(CGPoint(x: -160, y: 130), in: area))
+        for edge in PinEdge.allCases {
+            for _ in 0..<3 {
+                let slot = try XCTUnwrap(edge.slot(near: CGPoint(x: 0, y: area.maxY), in: area, occupied: slots))
+                XCTAssertTrue(area.contains(slot))
+                XCTAssertFalse(slots.contains(where: { $0.intersects(slot) }))
+                let origin = edge.origin(for: size, by: slot, in: area)
+                XCTAssertTrue(area.contains(CGRect(origin: origin, size: size)))
+                slots.append(slot)
+            }
+        }
+    }
+
+    func testDragToShelfPreviewPullOutAndRestore() throws {
+        let board = PinBoard()
+        let a = try sample(board)
+        let b = try sample(board)
+        defer { board.close(a); board.close(b) }
+        let area = try XCTUnwrap(a.panel.screen).visibleFrame
+        let edge = CGPoint(x: area.minX + 2, y: area.midY)
+        func park(_ panel: PinPanel) throws -> PinShelf {
+            try mouse(panel, .leftMouseDown, CGPoint(x: 110, y: 62))
+            try mouse(panel, .leftMouseDragged, panel.convertPoint(fromScreen: edge))
+            try mouse(panel, .leftMouseUp, panel.convertPoint(fromScreen: edge))
+            return try XCTUnwrap(panel.shelf)
+        }
+        let first = try park(a.panel)
+        let second = try park(b.panel)
+        XCTAssertFalse(first.tab.frame.intersects(second.tab.frame))
+        XCTAssertTrue(first.tab.isVisible && second.tab.isVisible)
+        XCTAssertFalse(a.panel.isVisible)
+        let suspended = board.suspendVisiblePins()
+        XCTAssertEqual(suspended.count, 2)
+        XCTAssertFalse(first.tab.isVisible || second.tab.isVisible)
+        board.restoreSuspended(suspended)
+        first.preview(animated: false)
+        XCTAssertTrue(a.panel.isVisible)
+        XCTAssertTrue(area.contains(a.panel.frame))
+        let before = a.panel.frame
+        try mouse(first.tab, .leftMouseDown, CGPoint(x: 14, y: 33))
+        try mouse(first.tab, .leftMouseDragged, CGPoint(x: 126, y: 39))
+        try mouse(first.tab, .leftMouseUp, CGPoint(x: 126, y: 39))
+        XCTAssertNil(a.panel.shelf)
+        XCTAssertFalse(first.tab.isVisible)
+        XCTAssertEqual(a.panel.frame, before.offsetBy(dx: 112, dy: 6))
+        board.hideAll()
+        board.showAll()
+        XCTAssertTrue(second.tab.isVisible)
+        board.locatePin(b.id)
+        XCTAssertNil(b.panel.shelf)
+        XCTAssertTrue(b.panel.isVisible)
+        XCTAssertFalse(second.tab.isVisible)
+        let again = try park(b.panel)
+        board.close(b)
+        XCTAssertFalse(again.tab.isVisible)
+    }
+
     func testTemporaryPassThroughResetsAndRespectsPersistentMode() throws {
         let board = PinBoard()
         let pin = try sample(board)

@@ -52,6 +52,35 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     init(preferences: PinEditPreferences? = nil) {
         self.preferences = preferences ?? .shared
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    @objc private func screensChanged() {
+        for pin in pins {
+            guard let shelf = pin.panel.shelf,
+                  !NSScreen.screens.contains(where: { $0.visibleFrame.contains(shelf.tab.frame) }) else { continue }
+            shelf.detach(show: shelf.tab.isVisible)
+            pin.panel.center()
+        }
+    }
+
+    private func shelve(_ pin: ScreenPin, at point: CGPoint) {
+        let panel = pin.panel
+        guard panel.isVisible, panel.shelf == nil, panel.inlineCanvas == nil, panel.region == nil,
+              !panel.ignoresMouseEvents, panel.translationFace?.isReading != true,
+              let area = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame,
+              let edge = PinEdge.near(point, in: area) else { return }
+        let occupied = pins.compactMap { $0.panel.shelf?.tab.frame }
+        guard let slot = edge.slot(near: point, in: area, occupied: occupied) else {
+            panel.center()
+            NSSound.beep()
+            return
+        }
+        let symbol = panel.translationFace != nil ? "translate" : (pin.content.image == nil ? "text.alignleft" : "photo")
+        panel.shelf = PinShelf(panel: panel, slot: slot, edge: edge, area: area, symbol: symbol,
+                               title: pin.name.isEmpty ? "贴图" : pin.name)
+        searchRevision += 1
     }
 
     struct ClosedPin {
@@ -124,11 +153,12 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             pin.restoreDetail = pin.detail?.isVisible == true
             pin.detail?.orderOut(nil)
             (pin.panel.contentView as? PinSurface)?.hideControls()
-            pin.panel.orderOut(nil)
+            if let shelf = pin.panel.shelf { shelf.hide() } else { pin.panel.orderOut(nil) }
         }
     }
 
     private func showPanel(_ pin: ScreenPin) {
+        if let shelf = pin.panel.shelf { shelf.tab.orderFrontRegardless(); return }
         pin.panel.orderFrontRegardless()
         (pin.panel.contentView as? PinSurface)?.updateToolbar()
     }
@@ -142,7 +172,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     }
 
     @objc func showAll() {
-        for pin in pins where !pin.panel.isVisible { restore(pin) }
+        for pin in pins where !pin.isVisible { restore(pin) }
     }
 
     @objc private func locate(_ sender: NSMenuItem) {
@@ -152,6 +182,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
 
     func locatePin(_ id: UUID) {
         guard let pin = pins.first(where: { $0.id == id }) else { return }
+        pin.panel.shelf?.detach(show: false)
         pin.panel.setLookingThrough(false)
         pin.panel.ignoresMouseEvents = false
         if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(pin.contentFrame) }) {
@@ -170,8 +201,8 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             return item
         }
         _ = action("搜索贴图…", #selector(searchPins), enabled: !pins.isEmpty)
-        _ = action("隐藏全部贴图", #selector(hideAll), enabled: pins.contains { $0.panel.isVisible })
-        _ = action("显示全部贴图", #selector(showAll), enabled: pins.contains { !$0.panel.isVisible })
+        _ = action("隐藏全部贴图", #selector(hideAll), enabled: pins.contains { $0.isVisible })
+        _ = action("显示全部贴图", #selector(showAll), enabled: pins.contains { !$0.isVisible })
         _ = action("恢复鼠标点击", #selector(restoreClicks), enabled: pins.contains { $0.panel.ignoresMouseEvents })
         menu.addItem(.separator())
         if !pins.isEmpty {
@@ -181,7 +212,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
                 let title = pin.name.isEmpty ? "\(kind) · \(index + 1)" : pin.name
                 let item = action(title, #selector(locate(_:)))
                 item.representedObject = pin.id
-                let symbol = pin.favorite ? "star.fill" : (pin.panel.isVisible ? "eye" : "eye.slash")
+                let symbol = pin.favorite ? "star.fill" : (pin.isVisible ? "eye" : "eye.slash")
                 item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
                 item.toolTip = "显示这张贴图并恢复鼠标点击"
             }
@@ -275,16 +306,17 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     /// 把已钉的内容显示在给定的屏幕坐标。不在板上的贴图会被忽略。
     func reveal(_ pin: ScreenPin, at frame: NSRect) {
         guard pins.contains(where: { $0 === pin }) else { return }
+        pin.panel.shelf?.detach(show: false)
         pin.panel.setFrame(frame, display: true)
         showPanel(pin)
     }
 
     /// 截下一张图之前先藏起已经显示的贴图，避免把它们拍进去。
     func suspendVisiblePins() -> [ScreenPin] {
-        let visible = pins.filter { $0.panel.isVisible }
+        let visible = pins.filter { $0.isVisible }
         for pin in visible {
             (pin.panel.contentView as? PinSurface)?.hideControls()
-            pin.panel.orderOut(nil)
+            if let shelf = pin.panel.shelf { shelf.hide() } else { pin.panel.orderOut(nil) }
         }
         return visible
     }
@@ -303,6 +335,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             editor.close()
         }
         guard finishInline(pin) else { return }
+        pin.panel.shelf?.detach(show: false)
         pin.panel.translationFace?.turnBack(animated: false)
         remember(pin)
         pins.remove(at: index)
@@ -327,6 +360,9 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         let pin = ScreenPin(content: content, panel: panel, style: preferences.style)
         let surface = panel.contentView as? PinSurface
         if content.image != nil { surface?.observeToolbar(preferences) }
+        panel.finishMove = { [weak self, weak pin] point in
+            if let pin { self?.shelve(pin, at: point) }
+        }
         panel.hidePinControls = { [weak surface] in surface?.hideControls() }
         panel.restorePinControls = { [weak surface] in surface?.restoreControls() }
         panel.selectRegion = { [weak self, weak pin] in
@@ -598,7 +634,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
-        panel.isMovableByWindowBackground = content.image == nil
+        panel.isMovableByWindowBackground = false
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -648,6 +684,7 @@ final class ScreenPin: NSObject, NSWindowDelegate {
     let lifetime: PinLifetime
     private(set) var job: TranslationJob
     let panel: PinPanel
+    var isVisible: Bool { panel.shelf?.tab.isVisible ?? panel.isVisible }
     var contentFrame: CGRect { panel.frame }
 
     fileprivate init(content: PinContent, panel: PinPanel, style: PinStyle) {
@@ -743,6 +780,7 @@ private final class PinSurface: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func mouseEntered(with event: NSEvent) {
+        (window as? PinPanel)?.shelf?.hover(true)
         (window as? PinPanel)?.trackOption()
         guard !showingOverlay else { return }
         bypassToolbar = event.modifierFlags.contains(.option)
@@ -838,6 +876,7 @@ private final class PinSurface: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        (window as? PinPanel)?.shelf?.hover(false)
         hideControls()
         bypassToolbar = false
         updateToolbar()
@@ -1074,7 +1113,7 @@ private final class PinSurface: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
-        guard !showingOverlay, let window, glass != nil else { super.mouseDown(with: event); return }
+        guard !showingOverlay, let window else { super.mouseDown(with: event); return }
         // VisionKit can forward a text press through the responder chain. Never
         // turn that same press into a panel drag or reset the user's selection.
         if let liveText, let hit = hitTest(superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
@@ -1085,7 +1124,7 @@ private final class PinSurface: NSView {
         window.makeKey()
         dragOrigin = nil
         liveText?.resetSelection()
-        if event.clickCount == 2 { copyImage?(); return }
+        if glass != nil, event.clickCount == 2 { copyImage?(); return }
         dragOrigin = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
         updateToolbar()
         updatePointer(at: event.locationInWindow)
@@ -1106,12 +1145,17 @@ private final class PinSurface: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard glass != nil else { super.mouseUp(with: event); return }
+        if let dragOrigin, let panel = window as? PinPanel {
+            let end = panel.convertPoint(toScreen: event.locationInWindow)
+            if hypot(end.x - dragOrigin.pointer.x, end.y - dragOrigin.pointer.y) >= 8 {
+                panel.finishMove?(end)
+            }
+        }
         endInterruptedDrag()
         updatePointer(at: event.locationInWindow)
     }
 
-    override var mouseDownCanMoveWindow: Bool { glass == nil }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
         if glass != nil { return }

@@ -332,7 +332,23 @@ private struct TranslationFace: View {
 private struct PinDragRegion: NSViewRepresentable {
     final class Handle: NSView {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        private var start: (pointer: CGPoint, origin: CGPoint)?
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let start, let window else { return }
+            let point = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(CGPoint(x: start.origin.x + point.x - start.pointer.x,
+                                          y: start.origin.y + point.y - start.pointer.y))
+        }
+        override func mouseUp(with event: NSEvent) {
+            defer { start = nil }
+            guard let start, let panel = window as? PinPanel else { return }
+            let end = panel.convertPoint(toScreen: event.locationInWindow)
+            if hypot(end.x - start.pointer.x, end.y - start.pointer.y) >= 8 { panel.finishMove?(end) }
+        }
         override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }
     func makeNSView(context: Context) -> Handle { Handle() }

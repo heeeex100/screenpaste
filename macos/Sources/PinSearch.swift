@@ -39,7 +39,7 @@ struct PinSearch: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(pin.name.isEmpty ? (pin.content.image == nil ? "文字贴图" : "图片贴图") : pin.name)
                                     .font(.headline).lineLimit(1)
-                                Text(pin.content.text ?? found[pin.id] ?? (pin.panel.isVisible ? "正在显示" : "已隐藏"))
+                                Text(pin.content.text ?? found[pin.id] ?? (pin.isVisible ? (pin.panel.shelf == nil ? "正在显示" : "已贴边") : "已隐藏"))
                                     .lineLimit(2).foregroundStyle(.secondary)
                             }
                             Spacer()

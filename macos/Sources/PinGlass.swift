@@ -22,7 +22,7 @@ final class PinGlass: NSView {
         addSubview(picture)
     }
 
-    private static func material(in bounds: CGRect) -> NSView {
+    static func material(in bounds: CGRect) -> NSView {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
             let glass = NSGlassEffectView(frame: bounds)
