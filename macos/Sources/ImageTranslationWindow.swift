@@ -49,6 +49,13 @@ private final class ImageReaderWindow: NSWindow {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         frameLink = link
         link.add(to: .main, forMode: .common)
+        // Occluded windows may get no display-link ticks. Only finish this
+        // transition, never a later retry or an already closed window.
+        let duration = next ? 0.25 : ImagePageMotion.duration
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.04) { [weak self, weak link] in
+            guard let self, let link, self.frameLink === link else { return }
+            self.finishMotion()
+        }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
