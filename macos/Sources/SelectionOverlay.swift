@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import UniformTypeIdentifiers
 
 /// 默认截图松手钉住。只有选择多操作或识别入口时才显示选区工具条。
@@ -30,6 +31,7 @@ final class SelectionOverlay: NSPanel {
         hidesOnDeactivate = false
         selectionView.frozen = NSImage(cgImage: snapshot, size: screen.frame.size)
         contentView = selectionView
+        selectionView.supportsQuickScroll = action == .pinImage
         if action == .pinImage, let smart {
             selectionView.smart = smart
             selectionView.previous = previous
@@ -135,8 +137,9 @@ final class SelectionOverlay: NSPanel {
 
     @objc private func cancelSelection() { cancelOperation(nil) }
 
-    private func commit(_ kind: OutputKind) {
+    private func commit(_ requested: OutputKind) {
         guard !saving, completion != nil, let rect = selectionView.selection else { return }
+        let kind: OutputKind = requested == .pinImage && selectionView.quickScroll ? .scroll : requested
         guard let crop = ScreenCapture.crop(displayImage: snapshot, selection: rect, screenSize: selectionView.bounds.size),
               let result = try? CaptureCommit(image: crop, kind: kind) else {
             NSSound.beep()
@@ -191,6 +194,8 @@ final class SelectionOverlay: NSPanel {
 }
 
 private final class SelectionView: NSView {
+    var supportsQuickScroll = false
+    private(set) var quickScroll = false
     var smart: SmartCapture?
     var previous: CGRect?
     private var candidates: [CGRect] = []
@@ -205,7 +210,7 @@ private final class SelectionView: NSView {
     }
 
     func hover(at point: CGPoint) {
-        guard let smart, !dragging, start == nil else { return }
+        guard let smart, !quickScroll, !dragging, start == nil else { return }
         stopHover()
         needsDisplay = true
         guard let window = smart.front(at: point) else { return }
@@ -224,7 +229,17 @@ private final class SelectionView: NSView {
     override func mouseMoved(with event: NSEvent) { hover(at: clampedPoint(event)) }
 
     func shortcut(_ event: NSEvent) -> Bool {
-        guard smart != nil, !dragging, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if supportsQuickScroll, modifiers.isEmpty, [kVK_ANSI_S, kVK_F3].contains(Int(event.keyCode)) {
+            // Reuse this frozen frame. A held key must not change a drag's destination.
+            guard !event.isARepeat, !dragging, start == nil else { return true }
+            stopHover()
+            quickScroll.toggle()
+            if !quickScroll, let window { hover(at: window.mouseLocationOutsideOfEventStream) }
+            needsDisplay = true
+            return true
+        }
+        guard !quickScroll, smart != nil, !dragging, modifiers.subtracting(.shift).isEmpty else { return false }
         if event.keyCode == 48, !candidates.isEmpty {
             hoverTask?.cancel()
             if event.modifierFlags.contains(.shift) { candidates.insert(candidates.removeLast(), at: 0) }
@@ -260,12 +275,13 @@ private final class SelectionView: NSView {
         addCursorRect(bounds, cursor: .crosshair)
     }
 
-    private func badge(_ text: String, at position: CGPoint) {
+    private func badge(_ text: String, at position: CGPoint, centered: Bool = false) {
         let label = NSAttributedString(string: text, attributes: [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white
         ])
         let size = label.size()
-        let x = max(6, min(bounds.width-size.width-30, position.x))
+        let left = centered ? bounds.midX - (size.width + 24) / 2 : position.x
+        let x = max(6, min(bounds.width-size.width-30, left))
         let y = max(6, min(bounds.height-size.height-20, position.y))
         let box = CGRect(x: x, y: y, width: size.width+24, height: size.height+14)
         NSColor.black.withAlphaComponent(0.92).setFill()
@@ -347,7 +363,7 @@ private final class SelectionView: NSView {
         changed?()
         needsDisplay = true
         if selection != nil { released?() }
-        else if smart != nil { reset(); hover(at: clampedPoint(event)) }
+        else if smart != nil || quickScroll { reset(); hover(at: clampedPoint(event)) }
     }
     override func rightMouseDown(with event: NSEvent) { reset() }
     override func keyDown(with event: NSEvent) { window?.keyDown(with: event) }
@@ -372,8 +388,13 @@ private final class SelectionView: NSView {
             }
             var help = candidate == nil ? hint : "单击钉住高亮区域 · 拖动自由框选"
             if candidates.count > 1 { help += " · Tab 切换范围" }
-            if smart != nil && previous != nil { help += " · R 重截" }
-            badge(help + "    ·    Esc 取消", at: CGPoint(x: bounds.midX-108, y: bounds.maxY-88))
+            if quickScroll {
+                help = "长截图 · 框选滚动正文，避开固定栏 · S 切回钉住"
+            } else {
+                if smart != nil && previous != nil { help += " · R 重截" }
+                if supportsQuickScroll { help += " · S 长截图" }
+            }
+            badge(help + " · Esc 取消", at: CGPoint(x: bounds.midX, y: bounds.maxY-88), centered: true)
             return
         }
         let rect = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
@@ -381,7 +402,8 @@ private final class SelectionView: NSView {
         if let image = frozen?.representations.first,
            let pixels = ScreenshotGeometry.cropRect(selection: rect, screenSize: bounds.size,
                              imageSize: CGSize(width: image.pixelsWide, height: image.pixelsHigh)) {
-            let title = "\(Int(pixels.width)) × \(Int(pixels.height))" + (dragging ? "" : "    ·    右键重选")
+            let title = (quickScroll ? "长截图 · " : "") + "\(Int(pixels.width)) × \(Int(pixels.height))"
+                + (dragging ? "" : "    ·    右键重选")
             let y = rect.maxY + 42 < bounds.maxY ? rect.maxY + 6 : rect.maxY - 40
             if dragging || actionFrame.minY < rect.minY {
                 badge(title, at: CGPoint(x: rect.minX, y: y))

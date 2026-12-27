@@ -83,6 +83,110 @@ final class CaptureV06Tests: XCTestCase {
     }
 
     @MainActor
+    func testQuickScrollFromStandardCapture() throws {
+        _ = NSApplication.shared
+        XCTAssertFalse(NSScreen.screens.isEmpty)
+        for screen in NSScreen.screens { try checkQuickScroll(on: screen) }
+    }
+
+    @MainActor
+    private func checkQuickScroll(on screen: NSScreen) throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("unchanged", forType: .string)
+        let scale = screen.backingScaleFactor
+        let snapshot = try rows(Array(0..<200), width: Int(screen.frame.width * scale))
+        let smart = SmartCapture(screen: screen.frame, desktopTop: screen.frame.maxY, windows: [
+            .init(frame: CGRect(x: screen.frame.minX, y: 0, width: screen.frame.width, height: screen.frame.height), pid: -1)
+        ])
+        var outputs = [CaptureCommit]()
+        var cropFrame = CGRect.zero
+        let panel = SelectionOverlay(screen: screen, snapshot: snapshot, action: .pinImage, smart: smart,
+                                     previous: CGRect(x: 40, y: 40, width: 90, height: 90), pasteboard: board) { commit, frame in
+            if let commit { outputs.append(commit); cropFrame = frame }
+        }
+        defer { panel.orderOut(nil) }
+        panel.present()
+        let view = try XCTUnwrap(panel.contentView)
+        let a = CGPoint(x: 50 / scale, y: view.bounds.height - 150 / scale)
+        let b = CGPoint(x: 98 / scale, y: view.bounds.height - 50 / scale)
+        func mouse(_ kind: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        view.mouseMoved(with: try mouse(.mouseMoved, a))
+        try press(panel, 1)
+        try press(panel, 1, repeating: true)
+        view.mouseMoved(with: try mouse(.mouseMoved, a))
+        view.mouseDown(with: try mouse(.leftMouseDown, a))
+        view.mouseUp(with: try mouse(.leftMouseUp, a))
+        XCTAssertTrue(outputs.isEmpty)
+        view.mouseDown(with: try mouse(.leftMouseDown, a))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, b))
+        try press(panel, 1)
+        view.mouseUp(with: try mouse(.leftMouseUp, b))
+        XCTAssertEqual(outputs.map(\.kind), [.scroll])
+        XCTAssertEqual(cropFrame, CGRect(x: screen.frame.minX + 50 / scale, y: screen.frame.maxY - 150 / scale,
+                                         width: 48 / scale, height: 100 / scale))
+        let first = try XCTUnwrap(outputs.first?.image)
+        XCTAssertEqual(first.width, 48)
+        XCTAssertEqual(first.height, 100)
+        var stitcher = try ScrollStitcher(first)
+        XCTAssertEqual(try stitcher.append(rows(Array(110..<210))), .added)
+        let combined = try stitcher.finish()
+        let expected = try rows(Array(50..<210))
+        XCTAssertEqual(combined.dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+        XCTAssertEqual(board.string(forType: .string), "unchanged")
+    }
+
+    @MainActor
+    func testQuickScrollToggleCancelAndReturnToPin() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let previous = CGRect(x: 20, y: screen.frame.height - 160, width: 180, height: 120)
+        let smart = SmartCapture(screen: screen.frame, desktopTop: screen.frame.maxY, windows: [])
+        let snapshot = try rows(Array(0..<200), width: 320)
+        for (mode, keys, expected) in [(OutputKind.pinImage, [1, 53], nil as OutputKind?),
+                                       (.pinImage, [], .pinImage), (.pinImage, [99], .scroll),
+                                       (.pinImage, [1, 1, 15], .pinImage), (.translate, [1], .translate)] {
+            var results = [OutputKind?]()
+            var frame = NSRect.zero
+            let overlay = SelectionOverlay(screen: screen, snapshot: snapshot, action: mode, smart: smart,
+                                            previous: previous) { commit, bounds in
+                results.append(commit?.kind)
+                frame = bounds
+            }
+            defer { overlay.orderOut(nil) }
+            overlay.present()
+            for key in keys { try press(overlay, UInt16(key)) }
+            if keys.last == 15 {
+                XCTAssertEqual(frame, previous.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY))
+            }
+            if results.isEmpty {
+                let view = try XCTUnwrap(overlay.contentView)
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let point = kind == .leftMouseDown ? CGPoint(x: 50, y: view.bounds.maxY - 180)
+                                                       : CGPoint(x: 240, y: view.bounds.maxY - 40)
+                    let mouse = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                        timestamp: 0, windowNumber: overlay.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                    if kind == .leftMouseDown { view.mouseDown(with: mouse) } else { view.mouseUp(with: mouse) }
+                }
+            }
+            overlay.cancelOperation(nil)
+            XCTAssertEqual(results, [expected], "keys \(keys)")
+        }
+    }
+
+    @MainActor
+    private func press(_ panel: SelectionOverlay, _ code: UInt16, repeating: Bool = false) throws {
+        let character = [UInt16(1): "s", 15: "r", 53: "\u{1B}", 99: "\u{F706}"][code] ?? ""
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: code == 99 ? .function : [],
+            timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: character,
+            charactersIgnoringModifiers: character, isARepeat: repeating, keyCode: code))
+        panel.sendEvent(event)
+    }
+
+    @MainActor
     func testManualScrollCapturesOnlyOnDemandAndCompletesOnce() async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
