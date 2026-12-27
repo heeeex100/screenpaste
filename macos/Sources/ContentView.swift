@@ -14,6 +14,16 @@ struct ContentView: View {
 
     @AppStorage("readerSize") private var fontSize = 17.0
     @State private var showNotes = false
+    @State private var comparison: SegmentComparison?
+
+    private var canCompare: Bool {
+        store.hasCurrentTranslation && !store.isTranslating && store.segmentPairs.count > 1 &&
+            (store.sourceImage == nil || !showImage)
+    }
+
+    private var activeComparison: SegmentComparison? {
+        canCompare && comparison?.pairs == store.segmentPairs ? comparison : nil
+    }
     @State private var showImage = true
     @State private var findRequest = 0
     @State private var fontControls = false
@@ -90,6 +100,7 @@ struct ContentView: View {
         .onChange(of: store.sourceImage.map(ObjectIdentifier.init), initial: true) { _, _ in
             showImage = true
         }
+        .onChange(of: canCompare) { _, available in if !available { comparison = nil } }
         .onChange(of: store.hasCurrentTranslation) { _, current in if !current { showNotes = false } }
     }
 
@@ -110,7 +121,9 @@ struct ContentView: View {
                     Text(detectedLanguage ?? "自动检测").foregroundStyle(Reader.muted).font(.callout).lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if let image = store.sourceImage, showImage {
+                if let activeComparison {
+                    SegmentNavigation(comparison: activeComparison)
+                } else if let image = store.sourceImage, showImage {
                     Button { pinImage(image) } label: { Image(systemName: "pin") }.readingIcon("钉住原图")
                     Button { store.dismissSourceImage() } label: { Image(systemName: "xmark") }
                         .readingIcon("移除原图").disabled(store.isTranslating)
@@ -130,6 +143,9 @@ struct ContentView: View {
             }.paneHeader()
             if let image = store.sourceImage, showImage {
                 PicturePane(image: image).id(ObjectIdentifier(image))
+            } else if let activeComparison {
+                TranslationReader(text: store.source, size: fontSize, findRequest: 0,
+                                  comparison: activeComparison, original: true)
             } else {
                 ZStack(alignment: .topLeading) {
                     TextEditor(text: $store.source)
@@ -159,6 +175,22 @@ struct ContentView: View {
                     Button("编辑原文") { showImage = false; editing = true }.capinButton()
                     Spacer()
                     Text("\(image.width) × \(image.height)").font(.caption).foregroundStyle(Reader.muted)
+                } else if canCompare {
+                    Button(activeComparison == nil ? "分段对照" : "编辑原文") {
+                        if activeComparison != nil {
+                            comparison = nil
+                            editing = true
+                        } else {
+                            editing = false
+                            comparison = SegmentComparison(store.segmentPairs)
+                        }
+                    }.capinButton().help(activeComparison == nil ? "悬停高亮对应的原文和译文，无需重新翻译" : "返回编辑原文")
+                    CopyTextButton(text: store.source, label: "复制原文")
+                    Spacer()
+                    if activeComparison == nil {
+                        Button { store.translateInput(store.source) } label: { Image(systemName: "arrow.clockwise") }
+                            .readingIcon("重新分段翻译")
+                    }
                 } else {
                     let segmented = store.source.prefix(TextSegments.limit + 1).count > TextSegments.limit
                     Button(segmented ? "分段翻译" : (stale ? "重新翻译" : "翻译")) { store.translateInput(store.source) }
@@ -208,7 +240,8 @@ struct ContentView: View {
             let streaming = !store.partialTranslation.isEmpty
             if streaming || (!store.translation.isEmpty && !store.uploading) {
                 TranslationReader(text: streaming ? store.partialTranslation : store.translation,
-                                  size: CGFloat(fontSize), findRequest: findRequest, streaming: streaming, imageLayout: store.sourceImage != nil)
+                                  size: CGFloat(fontSize), findRequest: findRequest, streaming: streaming,
+                                  imageLayout: store.sourceImage != nil, comparison: activeComparison)
             } else if store.isTranslating {
                 TranslationWaiting(title: store.state == .recognizing ? "正在识别文字" : store.segmentProgress ?? "正在翻译")
             } else {

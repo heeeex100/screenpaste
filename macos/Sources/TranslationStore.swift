@@ -207,12 +207,18 @@ final class TranslationStore: ObservableObject {
     func dismissSourceImage() { sourceImage = nil; failedImage = nil }
 
     @Published var source = "" {
-        didSet { if source != oldValue { invalidateLearningNote() } }
+        didSet {
+            if source != oldValue { invalidateLearningNote() }
+            // Canonically equivalent strings can still have different UTF-16 offsets.
+            if !segmentPairs.isEmpty && !source.utf16.elementsEqual(oldValue.utf16) { segmentPairs = [] }
+        }
     }
     @Published private(set) var partialTranslation = ""
     @Published private(set) var segmentProgress: String?
+    @Published private(set) var segmentPairs: [TextSegments.Pair] = []
     @Published var translation = "" {
         didSet {
+            segmentPairs = []
             translatedSource = source
             translatedWith = translation.isEmpty ? nil : TranslationContext(self)
             invalidateLearningNote()
@@ -585,7 +591,7 @@ final class TranslationStore: ObservableObject {
                 segmentProgress = nil
             }
         }
-        let result = try await ChatCompletion.$progress.withValue({ [weak self] partial in
+        let output = try await ChatCompletion.$progress.withValue({ [weak self] partial in
             guard let self, self.activeRequestID == requestID, self.source == text,
                   TranslationContext(self) == context else { return }
             self.partialTranslation = partial
@@ -598,7 +604,9 @@ final class TranslationStore: ObservableObject {
         }
         try Task.checkCancellation()
         guard isCurrent() else { return }
+        let result = output.text
         translation = result
+        segmentPairs = output.pairs
         history.remember(TranslationDisplayResult(source: text, translation: result), profile: profile, language: context.language)
         status = "翻译完成"
         showsStatus = false

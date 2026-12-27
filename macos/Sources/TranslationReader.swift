@@ -9,9 +9,12 @@ struct TranslationReader: NSViewRepresentable {
     var streaming = false
     var imageLayout = false
     var interfaceStart: Int?
+    var comparison: SegmentComparison?
+    var original = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @MainActor final class Coordinator {
+        var comparison: SegmentComparison?
         var lastFind: Int
         var interfaceStart: Int?
         fileprivate var bodyPosition: ReadingPosition?
@@ -150,18 +153,26 @@ struct TranslationReader: NSViewRepresentable {
         view.isIncrementalSearchingEnabled = true
         view.textContainerInset = CGSize(width: 16, height: 18)
         view.textContainer?.widthTracksTextView = true
-        view.setAccessibilityLabel("译文")
+        view.setAccessibilityLabel(original ? "对照原文" : "译文")
         return scroll
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        if let view = scroll.documentView as? NSTextView { coordinator.clear(view) }
+        if let view = scroll.documentView as? NSTextView {
+            coordinator.comparison?.detach(view)
+            coordinator.clear(view)
+        }
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? NSTextView else { return }
         guard let storage = view.textStorage else { return }
         let state = context.coordinator
+        if state.comparison !== comparison {
+            state.comparison?.detach(view)
+            state.comparison = comparison
+            comparison?.attach(view, original: original)
+        }
         let old = view.string
         let changed = old != text
         let resized = state.size != size

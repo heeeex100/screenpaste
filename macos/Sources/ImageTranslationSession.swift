@@ -130,7 +130,7 @@ final class ImageTranslationSession: ObservableObject {
                 self.segmentProgress = progress
             }
             guard self?.draft == originalDraft else { throw TranslationError.message("原文已修改，请重新翻译。") }
-            return TranslationDisplayResult(source: text, translation: translated)
+            return TranslationDisplayResult(source: text, translation: translated.text)
         }
     }
 

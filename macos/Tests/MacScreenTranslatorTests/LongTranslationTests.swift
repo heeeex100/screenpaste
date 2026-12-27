@@ -75,13 +75,16 @@ final class LongTranslationTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
-        for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: NSPoint(x: 42, y: 26),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            window.sendEvent(event)
-            try await Task.sleep(for: .milliseconds(30))
+        func clickFooter() async throws {
+            for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: NSPoint(x: 42, y: 26),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                window.sendEvent(event)
+                try await Task.sleep(for: .milliseconds(30))
+            }
         }
+        try await clickFooter()
         for _ in 0..<100 where store.state != .succeeded { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(progress, ["翻译中 · 1/3", "翻译中 · 2/3", "翻译中 · 3/3"])
         XCTAssertTrue(displayed.contains("段1完\n\n段2"))
@@ -89,6 +92,86 @@ final class LongTranslationTests: XCTestCase {
         XCTAssertNil(store.segmentProgress)
         XCTAssertEqual(store.history.entries.first?.result.source, article)
         XCTAssertEqual(store.history.entries.first?.result.translation, store.translation)
+        try await clickFooter()
+        func readers(_ view: NSView) -> [NSTextView] {
+            if let text = view as? NSTextView, !text.isEditable { return [text] }
+            return view.subviews.flatMap(readers)
+        }
+        let panes = readers(try XCTUnwrap(window.contentView))
+        let source = try XCTUnwrap(panes.first { $0.string == article })
+        let result = try XCTUnwrap(panes.first { $0.string == store.translation })
+        let link = try XCTUnwrap(source.trackingAreas.compactMap { $0.owner as? SegmentComparison }.first)
+        let pairs = try XCTUnwrap(link.pairs.count == 3 ? link.pairs : nil)
+        let selected = pairs[1].translation
+        result.setSelectedRange(selected)
+        let originalTop = source.visibleRect.minY
+        func highlighted(_ view: NSTextView, _ range: NSRange) -> Bool {
+            view.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: range.location,
+                                                   effectiveRange: nil) != nil
+        }
+        func hover(_ view: NSTextView, _ range: NSRange) async throws {
+            let layout = try XCTUnwrap(view.layoutManager)
+            let container = try XCTUnwrap(view.textContainer)
+            layout.ensureLayout(for: container)
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            let rect = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
+            let origin = view.textContainerOrigin
+            let point = view.convert(NSPoint(x: origin.x + rect.midX, y: origin.y + rect.midY), to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 0, pressure: 0))
+            // A test process has no active app. Deliver to the receiver
+            // installed on this actual reader, using window coordinates.
+            let receiver = try XCTUnwrap(view.trackingAreas.compactMap { $0.owner as? SegmentComparison }.first)
+            receiver.mouseMoved(with: event)
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await hover(result, selected)
+        XCTAssertEqual(link.current, 1)
+        XCTAssertTrue(highlighted(source, pairs[1].source))
+        XCTAssertTrue(highlighted(result, selected))
+        XCTAssertFalse(highlighted(source, pairs[0].source))
+        XCTAssertEqual(source.visibleRect.minY, originalTop)
+        XCTAssertEqual(result.selectedRange(), selected)
+        let paste = NSPasteboard.withUniqueName()
+        defer { paste.releaseGlobally() }
+        XCTAssertTrue(result.writeSelection(to: paste, types: result.writablePasteboardTypes))
+        XCTAssertEqual(paste.string(forType: .string), "段2完")
+        try await hover(source, pairs[0].source)
+        XCTAssertEqual(link.current, 0)
+        XCTAssertTrue(highlighted(result, pairs[0].translation))
+        XCTAssertFalse(highlighted(result, selected))
+        link.navigate(to: 2)
+        XCTAssertGreaterThan(source.visibleRect.minY, originalTop)
+        XCTAssertEqual(result.selectedRange(), selected)
+        try await clickFooter()
+        XCTAssertFalse(result.trackingAreas.contains { $0.owner === link })
+        XCTAssertFalse(highlighted(result, pairs[2].translation))
+        XCTAssertEqual(calls, 3)
+    }
+
+    func testMatchingUsesRequestRangesAcrossDuplicateAndReflowedReplies() async throws {
+        let repeated = String(repeating: "👩🏽‍💻", count: 1700)
+        let paragraphs = [repeated, repeated, String(repeating: "界", count: 1700)]
+        let outputs = ["same", "same", "🌿 first\n\nsecond"]
+        var n = 0
+        let store = TranslationStore(apiKey: "fixture", translationOperation: { _, _, _, _, _ in
+            defer { n += 1 }
+            return outputs[n % 3]
+        })
+        let original = paragraphs.joined(separator: "\r\n\r\n")
+        await store.translateInput(original)?.value
+        XCTAssertEqual(store.segmentPairs.count, 3)
+        for (index, pair) in store.segmentPairs.enumerated() {
+            XCTAssertEqual((store.source as NSString).substring(with: pair.source), paragraphs[index])
+            XCTAssertEqual((store.translation as NSString).substring(with: pair.translation), outputs[index])
+        }
+        let pairs = try XCTUnwrap(store.segmentPairs.count == 3 ? store.segmentPairs : nil)
+        XCTAssertNotEqual(pairs[0].translation, pairs[1].translation)
+        store.source += "!"
+        XCTAssertTrue(store.segmentPairs.isEmpty)
+        await store.translateInput("short")?.value
+        XCTAssertTrue(store.segmentPairs.isEmpty)
     }
 
     func testInterruptionsNeverDispatchAnotherSegmentOrSavePartialResults() async {

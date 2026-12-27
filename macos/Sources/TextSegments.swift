@@ -3,6 +3,18 @@ import Foundation
 /// Split text only. Keep whitespace between requests locally because completion
 /// providers trim the beginning and end of each reply.
 enum TextSegments {
+    // A request can cover several paragraphs. Link only the ranges we
+    // actually sent and received, in NSTextView's UTF-16 coordinates.
+    struct Pair: Equatable {
+        let source: NSRange
+        let translation: NSRange
+    }
+
+    struct Output {
+        let text: String
+        let pairs: [Pair]
+    }
+
     struct Part {
         let separator: String
         let text: String
@@ -65,10 +77,12 @@ enum TextSegments {
     @MainActor
     static func translate(_ text: String, profile: TranslationStore.Profile, target: String,
                           operation: TranslationStore.TranslationOperation,
-                          prepare: (String?) throws -> Void) async throws -> String {
+                          prepare: (String?) throws -> Void) async throws -> Output {
         let parts = await prepareParts(text)
         let publish = ChatCompletion.progress
         var result = ""
+        var pairs = [Pair]()
+        var sourceOffset = 0
         for (index, part) in parts.enumerated() {
             try Task.checkCancellation()
             let label = parts.count > 1 ? "翻译中 · \(index + 1)/\(parts.count)" : nil
@@ -89,8 +103,15 @@ enum TextSegments {
             } catch let error as TranslationError where parts.count > 1 {
                 throw TranslationError.message("第 \(index + 1)/\(parts.count) 段未完成。\(error.localizedDescription)")
             }
+            if parts.count > 1 {
+                sourceOffset += part.separator.utf16.count
+                let source = NSRange(location: sourceOffset, length: part.text.utf16.count)
+                let translation = NSRange(location: prefix.utf16.count, length: reply.utf16.count)
+                pairs.append(Pair(source: source, translation: translation))
+                sourceOffset = NSMaxRange(source)
+            }
             result = prefix + reply
         }
-        return result
+        return Output(text: result, pairs: pairs)
     }
 }
