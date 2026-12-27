@@ -345,7 +345,7 @@ struct ImageTranslationView: View {
                         Button("调整原文") { session.editSource() }
                             .help("保留需要的文字，无需重新发送图片")
                         Button { session.retranslate() } label: { Image(systemName: "arrow.clockwise") }
-                            .help("重新翻译整张图片").accessibilityLabel("重新翻译整张图片")
+                            .help(session.isRegion ? "重新翻译选区" : "重新翻译整张图片").accessibilityLabel(session.isRegion ? "重新翻译选区" : "重新翻译整张图片")
                         Spacer()
                         if store.plugins.enabled(.notes) {
                             Button {
@@ -423,7 +423,7 @@ struct ImageTranslationView: View {
             Text(issue == nil ? "发送图片并翻译？" : "图片未能翻译")
                 .font(.system(size: 17, weight: .semibold))
             ScrollView {
-                Text(issue ?? "整张图片将发送至 \(profile.provider.title)（\(profile.model)）。\n请确认图片中没有敏感信息。")
+                Text(issue ?? "\(session.uploadScope)将发送至 \(profile.provider.title)（\(profile.model)）。\n请确认图片中没有敏感信息。")
                     .foregroundStyle(Reader.muted).lineSpacing(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)

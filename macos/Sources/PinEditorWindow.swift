@@ -6,6 +6,8 @@ final class PinPanel: NSPanel {
 
     private(set) lazy var contextPopover = NSPopover()
 
+    var region: PinRegion?
+    var selectRegion: (() -> Void)?
     var translationFace: PinTranslation?
     var restorePinControls: (() -> Void)?
     var endInterruptedDrag: (() -> Void)?
@@ -29,6 +31,18 @@ final class PinPanel: NSPanel {
                 }
             }
             super.sendEvent(event)
+            return
+        }
+        if region == nil, event.type == .leftMouseDown, inlineCanvas == nil,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]) == .shift {
+            selectRegion?()
+        }
+        if let region {
+            if event.type == .rightMouseDown || (event.type == .keyDown && event.keyCode == 53) {
+                region.cancel()
+            } else if event.type == .keyDown && event.keyCode == 36 {
+                region.commit(translate: true)
+            } else { super.sendEvent(event) }
             return
         }
         // A different window may have received mouseUp. Reset before AppKit
@@ -67,6 +81,7 @@ final class PinPanel: NSPanel {
 
     override func orderOut(_ sender: Any?) {
         translationFace?.endPeek()
+        region?.cancel()
         contextPopover.close()
         super.orderOut(sender)
     }
@@ -75,6 +90,13 @@ final class PinPanel: NSPanel {
     override var canBecomeKey: Bool { acceptsImageShortcuts || contextPopover.isShown }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let region {
+            if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "c" {
+                region.commit(translate: false)
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
         if let translationFace {
             if (firstResponder as? NSTextView)?.isEditable == true {
                 return super.performKeyEquivalent(with: event)

@@ -309,7 +309,7 @@ private struct TranslationFace: View {
                     case .unstructured(let message):
                         Text("模型回复\n" + message).textSelection(.enabled)
                     case nil:
-                        Text(issue ?? "整张图片将发送至 \(profile.provider.title)（\(profile.model)）。请确认图片中没有敏感信息。")
+                        Text(issue ?? "\(session.uploadScope)将发送至 \(profile.provider.title)（\(profile.model)）。请确认图片中没有敏感信息。")
                     }
                 }.font(.system(size: 13)).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
             }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 68)

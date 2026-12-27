@@ -202,7 +202,10 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         didSet {
             guard imageTranslationEnabled != oldValue else { return }
             for pin in pins {
-                if !imageTranslationEnabled { pin.panel.translationFace?.turnBack(animated: false) }
+                if !imageTranslationEnabled {
+                    pin.panel.region?.cancel()
+                    pin.panel.translationFace?.turnBack(animated: false)
+                }
                 installMenu(on: pin.panel, pin: pin)
             }
         }
@@ -213,13 +216,41 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         translate(pin)
     }
 
-    func translate(_ pin: ScreenPin) {
-        guard imageTranslationEnabled, pins.contains(where: { $0 === pin }), pin.panel.translationFace == nil,
+    @objc private func selectRegion(_ item: NSMenuItem) {
+        if let pin = item.representedObject as? ScreenPin { selectRegion(on: pin) }
+    }
+
+    private func selectRegion(on pin: ScreenPin) {
+        let panel = pin.panel
+        guard imageTranslationEnabled, panel.region == nil, panel.translationFace == nil,
               finishInline(pin), let image = pin.content.image,
+              let surface = panel.contentView as? PinSurface else { return }
+        panel.contextPopover.close()
+        surface.stopInteraction()
+        let region = PinRegion(frame: surface.bounds, image: image) { [weak self, weak pin] crop, translate in
+            guard let self, let pin, pin.panel.region != nil else { return }
+            pin.panel.region?.dismiss()
+            pin.panel.region = nil
+            pin.panel.restorePinControls?()
+            guard let crop, pin.content.image === image else { return }
+            if translate { self.translate(pin, region: crop) }
+            else if !PinContent.writeImage(crop, to: self.pasteboard) { NSSound.beep() }
+        }
+        panel.region = region
+        surface.addSubview(region)
+        panel.makeKey()
+        panel.makeFirstResponder(nil)
+        panel.invalidateCursorRects(for: region)
+    }
+
+    func translate(_ pin: ScreenPin, region: CGImage? = nil) {
+        guard imageTranslationEnabled, pins.contains(where: { $0 === pin }), pin.panel.translationFace == nil,
+              finishInline(pin), let image = region ?? pin.content.image,
               let surface = pin.panel.contentView as? PinSurface, let glass = surface.glass else { return }
         guard let makeTranslation else { previewImage?(image); return }
         guard let session = makeTranslation(image, pin.panel) else { return }
         surface.stopInteraction()
+        session.isRegion = region != nil
         let face = PinTranslation(panel: pin.panel, front: glass, session: session, pasteboard: pasteboard)
         face.present { [weak self, weak pin] in
             if let pin { self?.close(pin) }
@@ -295,6 +326,9 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         let surface = panel.contentView as? PinSurface
         if content.image != nil { surface?.observeToolbar(preferences) }
         panel.restorePinControls = { [weak surface] in surface?.restoreControls() }
+        panel.selectRegion = { [weak self, weak pin] in
+            if let pin { self?.selectRegion(on: pin) }
+        }
         surface?.onTranslate = { [weak self, weak pin] in
             if let pin { self?.translate(pin) }
         }
@@ -352,6 +386,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         }
         if imageTranslationEnabled && pin.content.image != nil {
             add("图片翻译…", #selector(previewPinned(_:)))
+            add("局部翻译…  ⇧ 拖动", #selector(selectRegion(_:)))
         }
         add(pin.content.image == nil ? "打开翻译…" : "本地取字…", #selector(inspectPinned(_:)))
         menu.addItem(.separator())
@@ -642,14 +677,17 @@ private final class PinSurface: NSView {
             updateToolbar()
         }
     }
-    private var showingTranslation: Bool { (window as? PinPanel)?.translationFace != nil }
+    private var showingOverlay: Bool {
+        guard let panel = window as? PinPanel else { return false }
+        return panel.translationFace != nil || panel.region != nil
+    }
     private lazy var translateButton: NSButton = {
         let button = NSButton(title: "", target: self, action: #selector(translatePin))
         button.image = NSImage(systemSymbolName: "translate", accessibilityDescription: "图片翻译")
         button.imagePosition = .imageOnly
         button.setAccessibilityLabel("图片翻译")
         button.isHidden = true
-        button.toolTip = "图片翻译 · 翻到背面"
+        button.toolTip = "图片翻译 · 按住 Shift 拖动可局部翻译"
         button.controlSize = .small
         button.bezelStyle = .circular
         #if compiler(>=6.2)
@@ -700,7 +738,7 @@ private final class PinSurface: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func mouseEntered(with event: NSEvent) {
-        guard !showingTranslation else { return }
+        guard !showingOverlay else { return }
         bypassToolbar = event.modifierFlags.contains(.option)
         closeButton.isHidden = window?.ignoresMouseEvents != false
         updateToolbar()
@@ -712,7 +750,7 @@ private final class PinSurface: NSView {
     private var bypassToolbar = false
 
     override func mouseMoved(with event: NSEvent) {
-        guard !showingTranslation else { super.mouseMoved(with: event); return }
+        guard !showingOverlay else { super.mouseMoved(with: event); return }
         // AppKit sends mouseDragged, not mouseMoved, while a drag is held.
         endInterruptedDrag()
         let bypass = event.modifierFlags.contains(.option)
@@ -756,7 +794,7 @@ private final class PinSurface: NSView {
     }
 
     private func updatePointer(at location: CGPoint, force: Bool = false) {
-        guard !showingTranslation, glass != nil, let window, !window.ignoresMouseEvents,
+        guard !showingOverlay, glass != nil, let window, !window.ignoresMouseEvents,
               let hit = hitTest(superview?.convert(location, from: nil) ?? location) else { return }
         let cursor: NSCursor
         if dragOrigin != nil {
@@ -825,7 +863,7 @@ private final class PinSurface: NSView {
     }
 
     func updateToolbar() {
-        if showingTranslation { hideControls(); return }
+        if showingOverlay { hideControls(); return }
         translateButton.isHidden = !canTranslate || closeButton.isHidden || inline != nil || bypassToolbar
             || bounds.width < 64 || bounds.height < 64
         // Keep the Done button reachable if the user hides the bar mid-edit.
@@ -991,13 +1029,13 @@ private final class PinSurface: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        showingTranslation ? nil : super.menu(for: event)
+        showingOverlay ? nil : super.menu(for: event)
     }
 
     // Keep the background material out of dragging, double-click and context menu handling.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        if showingTranslation { return hit }
+        if showingOverlay { return hit }
         if hit === translateButton || hit.isDescendant(of: translateButton) { return translateButton }
         if hit === closeButton || hit.isDescendant(of: closeButton) { return closeButton }
         if let toolbar, hit === toolbar || hit.isDescendant(of: toolbar) { return hit }
@@ -1029,7 +1067,7 @@ private final class PinSurface: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
-        guard !showingTranslation, let window, glass != nil else { super.mouseDown(with: event); return }
+        guard !showingOverlay, let window, glass != nil else { super.mouseDown(with: event); return }
         // VisionKit can forward a text press through the responder chain. Never
         // turn that same press into a panel drag or reset the user's selection.
         if let liveText, let hit = hitTest(superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
