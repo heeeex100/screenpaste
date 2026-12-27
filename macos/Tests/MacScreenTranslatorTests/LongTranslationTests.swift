@@ -76,13 +76,7 @@ final class LongTranslationTests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(150))
         func clickFooter() async throws {
-            for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: NSPoint(x: 42, y: 26),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                window.sendEvent(event)
-                try await Task.sleep(for: .milliseconds(30))
-            }
+            try await clickWindow(window, at: NSPoint(x: 42, y: 26))
         }
         try await clickFooter()
         for _ in 0..<100 where store.state != .succeeded { try await Task.sleep(for: .milliseconds(20)) }

@@ -34,13 +34,7 @@ final class TextHistoryArchiveTests: XCTestCase {
         window.makeKeyAndOrderFront(nil)
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(180))
-        for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: NSPoint(x: 112, y: 19),
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-            window.sendEvent(event)
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await clickWindow(window, at: NSPoint(x: 112, y: 19))
         XCTAssertTrue(history.saving)
         await workbench.translateInput("after-opt-in")?.value
         let encrypted = try Data(contentsOf: archive.file)

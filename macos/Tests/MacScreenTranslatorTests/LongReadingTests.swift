@@ -175,13 +175,7 @@ final class LongReadingTests: XCTestCase {
         }
         func click(_ x: CGFloat = 120, fromTop: CGFloat = 22) async throws {
             let point = NSPoint(x: x, y: pin.panel.frame.height - fromTop)
-            for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: pin.panel.windowNumber, context: nil,
-                    eventNumber: 1, clickCount: 1, pressure: 1))
-                pin.panel.sendEvent(event)
-                try await Task.sleep(for: .milliseconds(40))
-            }
+            try await clickWindow(pin.panel, at: point)
         }
         try await click()
         XCTAssertTrue(session.showingAll)

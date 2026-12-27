@@ -200,13 +200,7 @@ final class WorkbenchLayoutTests: XCTestCase {
         try preview(panel, name: "face-result.png", center: false)
         try await Task.sleep(for: .milliseconds(400))
         func click(_ point: NSPoint) async throws {
-            for kind in [NSEvent.EventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber, context: nil,
-                    eventNumber: 1, clickCount: 1, pressure: 1))
-                panel.sendEvent(event)
-                try await Task.sleep(for: .milliseconds(30))
-            }
+            try await clickWindow(panel, at: point)
         }
         func translation(in view: NSView) -> NSTextView? {
             if let view = view as? NSTextView, view.string == text { return view }
