@@ -358,7 +358,7 @@ struct ImageTranslationView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if streaming {
                     HStack {
-                        TranslationActivity()
+                        TranslationActivity(title: session.segmentProgress)
                         Spacer()
                         Button("取消翻译") { session.cancel() }.help("取消翻译  Esc")
                     }.paneFooter()
@@ -397,14 +397,15 @@ struct ImageTranslationView: View {
                 }
             }.font(.callout).padding(.horizontal, 16).padding(.bottom, 12)
             HStack {
-                if session.sending { TranslationActivity() }
+                if session.sending { TranslationActivity(title: session.segmentProgress) }
                 Spacer()
                 Button(session.sending ? "取消翻译" : "取消") { session.cancel() }
                 if !session.sending {
                     if store.imageServiceProblem != nil {
                         Button("配置模型服务") { session.configure?() }
                     } else {
-                        Button("翻译这些文字") { session.translateDraft(profile) }
+                        let segmented = session.draft.prefix(TextSegments.limit + 1).count > TextSegments.limit
+                        Button(segmented ? "分段翻译文字" : "翻译这些文字") { session.translateDraft(profile) }
                             .buttonStyle(.borderedProminent)
                             .disabled(session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }

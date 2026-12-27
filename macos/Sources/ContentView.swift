@@ -160,9 +160,10 @@ struct ContentView: View {
                     Spacer()
                     Text("\(image.width) × \(image.height)").font(.caption).foregroundStyle(Reader.muted)
                 } else {
-                    Button(stale ? "重新翻译" : "翻译") { store.translateInput(store.source) }
+                    let segmented = store.source.prefix(TextSegments.limit + 1).count > TextSegments.limit
+                    Button(segmented ? "分段翻译" : (stale ? "重新翻译" : "翻译")) { store.translateInput(store.source) }
                         .buttonStyle(.borderedProminent)
-                        .help("翻译原文  ⌘ ↩")
+                        .help(segmented ? "长文将按顺序分多次请求翻译  ⌘ ↩" : "翻译原文  ⌘ ↩")
                         .disabled(store.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     CopyTextButton(text: store.source, label: "复制原文").disabled(store.source.isEmpty)
                     Spacer()
@@ -209,7 +210,7 @@ struct ContentView: View {
                 TranslationReader(text: streaming ? store.partialTranslation : store.translation,
                                   size: CGFloat(fontSize), findRequest: findRequest, streaming: streaming, imageLayout: store.sourceImage != nil)
             } else if store.isTranslating {
-                TranslationWaiting(title: store.state == .recognizing ? "正在识别文字" : "正在翻译")
+                TranslationWaiting(title: store.state == .recognizing ? "正在识别文字" : store.segmentProgress ?? "正在翻译")
             } else {
                 Text("译文将在这里显示")
                     .font(.system(size: fontSize)).foregroundStyle(Reader.muted.opacity(0.76))
@@ -217,7 +218,7 @@ struct ContentView: View {
             }
             HStack(spacing: 16) {
                 if streaming {
-                    TranslationActivity()
+                    TranslationActivity(title: store.segmentProgress)
                 } else if !store.isTranslating {
                     CopyTextButton(text: store.translation).disabled(!store.hasCurrentTranslation || store.uploading)
                     Button { pinText(store.translation) } label: { Label("钉住", systemImage: "pin") }

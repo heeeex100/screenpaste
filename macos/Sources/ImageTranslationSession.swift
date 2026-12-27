@@ -55,6 +55,7 @@ final class ImageTranslationSession: ObservableObject {
     typealias Profile = TranslationStore.Profile
     @Published private(set) var editing = false
     @Published var draft = ""
+    @Published private(set) var segmentProgress: String?
     private(set) var originalSource = ""
     private var translatedWith: Profile?
 
@@ -115,11 +116,20 @@ final class ImageTranslationSession: ObservableObject {
         guard editing, !text.isEmpty else { return nil }
         let operation = store.translationOperation
         let target = translatedLanguage
-        return submit(displayed, language: target) {
-            let translated = try await operation(text, displayed.key, displayed.model, target, displayed.provider)
-            guard !translated.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                throw TranslationError.message("没有收到译文，请重试。")
+        let originalDraft = draft
+        return submit(displayed, language: target) { [weak self] in
+            let translated = try await TextSegments.translate(text, profile: displayed, target: target,
+                                                              operation: operation) { progress in
+                guard let self, !self.closed, self.editing, self.sending else { throw CancellationError() }
+                guard Profile(self.store) == displayed else {
+                    throw TranslationError.message("模型服务已更改，请重新确认。")
+                }
+                guard self.draft == originalDraft else {
+                    throw TranslationError.message("原文已修改，请重新翻译。")
+                }
+                self.segmentProgress = progress
             }
+            guard self?.draft == originalDraft else { throw TranslationError.message("原文已修改，请重新翻译。") }
             return TranslationDisplayResult(source: text, translation: translated)
         }
     }
@@ -178,6 +188,7 @@ final class ImageTranslationSession: ObservableObject {
             }
             if let self, self.confirming, !self.partial.isEmpty { self.showConfirmation?(true) }
             self?.partial = ""
+            self?.segmentProgress = nil
             self?.sending = false
             self?.upload = nil
         }
@@ -201,6 +212,7 @@ final class ImageTranslationSession: ObservableObject {
             upload?.cancel()
             if confirming && !partial.isEmpty { showConfirmation?(true) }
             partial = ""
+            segmentProgress = nil
             upload = nil
             sending = false
             error = "已取消发送。"
@@ -282,6 +294,7 @@ final class ImageTranslationSession: ObservableObject {
 
     func shutdown() {
         closed = true
+        segmentProgress = nil
         upload?.cancel()
         upload = nil
         sending = false

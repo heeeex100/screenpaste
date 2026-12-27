@@ -59,10 +59,11 @@ struct TranslationWaiting: View {
 }
 
 struct TranslationActivity: View {
+    var title: String? = nil
     var body: some View {
         HStack(spacing: 8) {
             TranslationFlow(compact: true)
-            Text("翻译中").font(.callout.weight(.medium)).foregroundStyle(Reader.accent)
+            Text(title ?? "翻译中").monospacedDigit().font(.callout.weight(.medium)).foregroundStyle(Reader.accent)
         }.fixedSize()
     }
 }

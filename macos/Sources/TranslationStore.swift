@@ -210,6 +210,7 @@ final class TranslationStore: ObservableObject {
         didSet { if source != oldValue { invalidateLearningNote() } }
     }
     @Published private(set) var partialTranslation = ""
+    @Published private(set) var segmentProgress: String?
     @Published var translation = "" {
         didSet {
             translatedSource = source
@@ -466,7 +467,7 @@ final class TranslationStore: ObservableObject {
         let task = Task { [weak self] in
             guard let self else { return }
             do { try await self.translateText(text, context: context, requestID: requestID) }
-            catch is CancellationError { guard self.activeRequestID == requestID else { return }; self.cancelled() }
+            catch is CancellationError { guard self.activeRequestID == requestID, self.isTranslating else { return }; self.cancelled() }
             catch { guard self.activeRequestID == requestID else { return }; self.fail(error.localizedDescription) }
         }
         activeTask = task
@@ -524,6 +525,7 @@ final class TranslationStore: ObservableObject {
 
     private func invalidateActiveTranslation() {
         partialTranslation = ""
+        segmentProgress = nil
         finishAbortedUpload()
         failedImage = nil
         activeTask?.cancel()
@@ -577,13 +579,22 @@ final class TranslationStore: ObservableObject {
             throw TranslationError.message("请在设置中填写翻译模型名称。")
         }
         AppLogger.shared.info("开始翻译：原文长度 \(text.count)，模型 \(profile.model)，目标语言 \(context.language)")
-        defer { if activeRequestID == requestID { partialTranslation = "" } }
+        defer {
+            if activeRequestID == requestID {
+                partialTranslation = ""
+                segmentProgress = nil
+            }
+        }
         let result = try await ChatCompletion.$progress.withValue({ [weak self] partial in
             guard let self, self.activeRequestID == requestID, self.source == text,
                   TranslationContext(self) == context else { return }
             self.partialTranslation = partial
         }) {
-            try await translationOperation(text, profile.key, profile.model, context.language, profile.provider)
+            try await TextSegments.translate(text, profile: profile, target: context.language,
+                                             operation: translationOperation) { progress in
+                guard isCurrent() else { throw CancellationError() }
+                segmentProgress = progress
+            }
         }
         try Task.checkCancellation()
         guard isCurrent() else { return }

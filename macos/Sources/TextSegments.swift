@@ -1,0 +1,96 @@
+import Foundation
+
+/// Split text only. Keep whitespace between requests locally because completion
+/// providers trim the beginning and end of each reply.
+enum TextSegments {
+    struct Part {
+        let separator: String
+        let text: String
+    }
+
+    static let limit = 3000
+
+    static func split(_ text: String) -> [Part] {
+        var rest = text[...]
+        var separator = ""
+        var parts = [Part]()
+        while !rest.isEmpty {
+            let window = rest.prefix(limit)
+            guard window.endIndex < rest.endIndex else {
+                parts.append(Part(separator: separator, text: String(rest)))
+                break
+            }
+
+            // Prefer breaks in the latter half of the window to avoid sending
+            // headings alone. Swift Character indices keep CRLF and emoji intact.
+            var paragraph: String.Index?
+            var line: String.Index?
+            var sentence: String.Index?
+            var space: String.Index?
+            let halfway = window.dropFirst(limit / 2).startIndex
+            let candidates = rest[rest.index(after: rest.startIndex)...window.endIndex]
+            for i in candidates.indices {
+                let c = rest[i]
+                let previous = rest.index(before: i)
+                if c.isNewline {
+                    line = i
+                    if rest[previous].isNewline { paragraph = i }
+                }
+                if c.isWhitespace { space = i }
+                if "。！？!?".contains(rest[previous]) || (rest[previous] == "." && c.isWhitespace) {
+                    sentence = i
+                }
+            }
+            let breaks = [paragraph, line, sentence, space].compactMap { $0 }
+            var end = breaks.first(where: { $0 >= halfway }) ?? breaks.max() ?? window.endIndex
+            while end > rest.startIndex && rest[rest.index(before: end)].isWhitespace {
+                end = rest.index(before: end)
+            }
+            if end > rest.startIndex {
+                parts.append(Part(separator: separator, text: String(rest[..<end])))
+            }
+            rest = rest[end...]
+            let next = rest.drop(while: { $0.isWhitespace })
+            separator = String(rest[..<next.startIndex])
+            rest = next
+        }
+        return parts
+    }
+
+    // Large clipboard payloads should not stall the workbench's cancel button.
+    private static func prepareParts(_ text: String) async -> [Part] {
+        split(text)
+    }
+
+    @MainActor
+    static func translate(_ text: String, profile: TranslationStore.Profile, target: String,
+                          operation: TranslationStore.TranslationOperation,
+                          prepare: (String?) throws -> Void) async throws -> String {
+        let parts = await prepareParts(text)
+        let publish = ChatCompletion.progress
+        var result = ""
+        for (index, part) in parts.enumerated() {
+            try Task.checkCancellation()
+            let label = parts.count > 1 ? "翻译中 · \(index + 1)/\(parts.count)" : nil
+            try prepare(label)
+            let prefix = result + part.separator
+            if index > 0 { publish?(result) }
+            let reply: String
+            do {
+                reply = try await ChatCompletion.$progress.withValue({ partial in
+                    publish?(prefix + partial)
+                }) {
+                    try await operation(part.text, profile.key, profile.model, target, profile.provider)
+                }
+                try Task.checkCancellation()
+                guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw TranslationError.message("没有收到译文，请重试。")
+                }
+            } catch let error as TranslationError where parts.count > 1 {
+                throw TranslationError.message("第 \(index + 1)/\(parts.count) 段未完成。\(error.localizedDescription)")
+            }
+            result = prefix + reply
+        }
+        return result
+    }
+}
