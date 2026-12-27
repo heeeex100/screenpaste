@@ -54,6 +54,29 @@ final class CaptureV06Tests: XCTestCase {
         XCTAssertEqual(result.dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
     }
 
+    func testUndoRebuildsViewportAcrossPartsAndStopsAtFirstFrame() throws {
+        let first = try rows(Array(0..<100))
+        var stitcher = try ScrollStitcher(first)
+        for start in [20, 40, 60, 80] {
+            XCTAssertEqual(try stitcher.append(rows((start..<(start + 100)).map(UInt8.init))), .added)
+        }
+        XCTAssertEqual(try stitcher.append(rows(Array(80..<180))), .same)
+        XCTAssertEqual(try stitcher.append(first), .unmatched)
+        stitcher.undoLastPart()
+        stitcher.undoLastPart()
+        XCTAssertEqual(stitcher.count, 3)
+        XCTAssertEqual(stitcher.height, 140)
+        XCTAssertEqual(try stitcher.append(rows(Array(40..<140))), .same)
+        XCTAssertEqual(try stitcher.append(rows(Array(50..<150))), .added)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?,
+                       try rows(Array(0..<150)).dataProvider?.data as Data?)
+        for _ in 0..<4 { stitcher.undoLastPart() }
+        XCTAssertEqual(stitcher.count, 1)
+        XCTAssertEqual(stitcher.height, 100)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, first.dataProvider?.data as Data?)
+        XCTAssertEqual(try stitcher.append(rows(Array(60..<160))), .added)
+    }
+
     func testStitchRejectsBlankAndRepeatingOverlaps() throws {
         let blank = [UInt8](repeating: 0, count: 100)
         var first = try ScrollStitcher(rows(blank))
@@ -223,6 +246,51 @@ final class CaptureV06Tests: XCTestCase {
         session.cancelCapture()
         XCTAssertEqual(heights, [160])
         XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testUndoFromScrollPanelAndReplaceLastPartWithoutRecapture() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let wrong = try rows(Array(60..<100) + Array(repeating: UInt8(250), count: 60))
+        let replacement = try rows(Array(40..<140))
+        var calls = 0
+        var result: CGImage?
+        let session = try ScrollCapture(first: first, screen: screen, frame: CGRect(x: 100, y: 100, width: 48, height: 100),
+                                        capture: { calls += 1; return calls == 1 ? wrong : replacement }) { result = $0 }
+        defer { session.cancelCapture() }
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title.hasPrefix("滚动长截图 ·") })
+        let view = try XCTUnwrap(panel.contentView as? NSStackView)
+        let buttons = try XCTUnwrap(view.arrangedSubviews.last as? NSStackView)
+        let actions = buttons.arrangedSubviews.compactMap { $0 as? NSButton }
+        let undo = try XCTUnwrap(actions.first { $0.title == "撤回上一段" })
+        let append = try XCTUnwrap(actions.first { $0.title == "接下一段" })
+        let done = try XCTUnwrap(actions.first { $0.title == "完成钉住" })
+        XCTAssertFalse(undo.isEnabled)
+        append.performClick(nil)
+        XCTAssertFalse(undo.isEnabled)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(undo.isEnabled)
+        XCTAssertTrue(panel.title.contains("2 段 · 48 × 160"))
+        append.performClick(nil)
+        XCTAssertFalse(undo.isEnabled)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(panel.title.contains("2 段 · 48 × 160"))
+        XCTAssertTrue(undo.isEnabled)
+        undo.performClick(nil)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(panel.title.contains("1 段 · 48 × 100"))
+        XCTAssertFalse(undo.isEnabled)
+        XCTAssertEqual(calls, 2)
+        append.performClick(nil)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(undo.isEnabled)
+        done.performClick(nil)
+        XCTAssertFalse(undo.isEnabled)
+        for _ in 0..<200 where result == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(result?.dataProvider?.data as Data?, try rows(Array(0..<140)).dataProvider?.data as Data?)
     }
 
     @MainActor

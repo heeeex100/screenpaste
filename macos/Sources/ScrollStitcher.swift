@@ -8,7 +8,7 @@ struct ScrollStitcher {
     let frameHeight: Int
     private(set) var height: Int
     private var parts: [Data]
-    private var previous: Data
+    private var previous: Data?
     var count: Int { parts.count }
 
     static func fits(width: Int, height: Int) -> Bool {
@@ -22,8 +22,9 @@ struct ScrollStitcher {
         width = first.width
         height = first.height
         frameHeight = first.height
-        previous = try Self.pixels(first)
-        parts = [previous]
+        let pixels = try Self.pixels(first)
+        previous = pixels
+        parts = [pixels]
     }
 
     private static func pixels(_ image: CGImage) throws -> Data {
@@ -32,9 +33,33 @@ struct ScrollStitcher {
         return data as Data
     }
 
+    mutating func undoLastPart() {
+        guard parts.count > 1 else { return }
+        height -= parts.removeLast().count / (width * 4)
+        previous = nil
+    }
+
+    // After an undo the last viewport may span several parts. Rebuild only that
+    // suffix on the append worker, even when multiple steps were undone.
+    private func lastFrame() -> Data {
+        if parts.count == 1 { return parts[0] }
+        let size = frameHeight * width * 4
+        var start = parts.endIndex
+        var remaining = size
+        while remaining > 0 {
+            start -= 1
+            remaining -= parts[start].count
+        }
+        var pixels = Data(capacity: size)
+        pixels.append(parts[start].dropFirst(-remaining))
+        for part in parts[(start + 1)...] { pixels.append(part) }
+        return pixels
+    }
+
     mutating func append(_ image: CGImage) throws -> Step {
         guard image.width == width, image.height == frameHeight else { return .unmatched }
         let next = try Self.pixels(image)
+        let previous = self.previous ?? lastFrame()
         guard previous != next else { return .same }
         let stride = width * 4, rows = frameHeight, minimum = max(24, rows / 5)
         let overlap = previous.withUnsafeBytes { (old: UnsafeRawBufferPointer) in
@@ -65,7 +90,7 @@ struct ScrollStitcher {
         let total = height + rows - overlap
         guard Self.fits(width: width, height: total) else { return .limit }
         parts.append(next.subdata(in: overlap * stride..<next.count))
-        previous = next
+        self.previous = next
         height = total
         return .added
     }

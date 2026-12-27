@@ -8,6 +8,7 @@ final class ScrollCapture: NSObject {
     private let outline = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                   backing: .buffered, defer: false)
     private let status = NSTextField(wrappingLabelWithString: "向下滚动，保留至少 20% 重叠，停稳后点「接下一段」。")
+    private let undo = NSButton(title: "撤回上一段", target: nil, action: nil)
     private let next = NSButton(title: "接下一段", target: nil, action: nil)
     private let done = NSButton(title: "完成钉住", target: nil, action: nil)
     private let capture: @MainActor () async throws -> CGImage
@@ -32,11 +33,14 @@ final class ScrollCapture: NSObject {
         self.completion = completion
         super.init()
         let cancel = NSButton(title: "取消", target: self, action: #selector(cancelCapture))
+        undo.target = self
+        undo.action = #selector(undoLastPart)
+        undo.isEnabled = false
         next.target = self
         next.action = #selector(appendFrame)
         done.target = self
         done.action = #selector(finish)
-        let buttons = NSStackView(views: [cancel, next, done])
+        let buttons = NSStackView(views: [cancel, undo, next, done])
         let stack = NSStackView(views: [status, buttons])
         stack.wantsLayer = true
         stack.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
@@ -46,7 +50,7 @@ final class ScrollCapture: NSObject {
         status.preferredMaxLayoutWidth = 320
         status.maximumNumberOfLines = 2
         panel.contentView = stack
-        panel.setContentSize(NSSize(width: 364, height: 92))
+        panel.setContentSize(NSSize(width: max(364, buttons.fittingSize.width + 32), height: 92))
         panel.title = "滚动长截图 · 1 段"
         panel.isMovableByWindowBackground = true
         panel.setFrame(PinPlacement.beside(frame, size: panel.frame.size, in: screen.visibleFrame), display: true)
@@ -71,16 +75,32 @@ final class ScrollCapture: NSObject {
         panel.orderFrontRegardless()
     }
 
+    private func setBusy(_ busy: Bool) {
+        next.isEnabled = !busy
+        done.isEnabled = !busy
+        undo.isEnabled = !busy && stitcher.count > 1
+    }
+
+    private func updateTitle() {
+        panel.title = "滚动长截图 · \(stitcher.count) 段 · \(stitcher.width) × \(stitcher.height)"
+    }
+
+    @objc private func undoLastPart() {
+        guard pending == nil, completion != nil, stitcher.count > 1 else { return }
+        stitcher.undoLastPart()
+        updateTitle()
+        undo.isEnabled = stitcher.count > 1
+        status.stringValue = "已撤回。保留至少 20% 重叠后再接，必要时向上回滚。"
+    }
+
     @objc private func appendFrame() {
         guard pending == nil, completion != nil else { return }
-        next.isEnabled = false
-        done.isEnabled = false
+        setBusy(true)
         status.stringValue = "正在核对重叠区域…"
         pending = Task { [self] in
             defer {
                 pending = nil
-                next.isEnabled = true
-                done.isEnabled = true
+                setBusy(false)
             }
             do {
                 try Task.checkCancellation()
@@ -93,7 +113,7 @@ final class ScrollCapture: NSObject {
                 }.value
                 try Task.checkCancellation()
                 stitcher = updated
-                panel.title = "滚动长截图 · \(updated.count) 段 · \(updated.width) × \(updated.height)"
+                updateTitle()
                 switch step {
                 case .added: status.stringValue = "已拼接。继续向下滚动，或完成钉住。"
                 case .same: status.stringValue = "画面未变化，请先向下滚动。"
@@ -108,8 +128,7 @@ final class ScrollCapture: NSObject {
 
     @objc private func finish() {
         guard pending == nil, completion != nil else { return }
-        next.isEnabled = false
-        done.isEnabled = false
+        setBusy(true)
         pending = Task { [self] in
             defer { pending = nil }
             do {
@@ -118,8 +137,7 @@ final class ScrollCapture: NSObject {
                 end(image)
             } catch {
                 status.stringValue = "无法生成长截图，请重试。"
-                done.isEnabled = true
-                next.isEnabled = true
+                setBusy(false)
             }
         }
     }
