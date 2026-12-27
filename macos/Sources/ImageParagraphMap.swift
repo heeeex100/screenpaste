@@ -75,18 +75,20 @@ struct ImageParagraphMap {
 
 struct ImageParagraphOverlay: View {
     let map: ImageParagraphMap
-    @ObservedObject var comparison: SegmentComparison
+    let comparison: SegmentComparison
+    @State private var highlighted: Int?
 
     var body: some View {
         GeometryReader { geo in
             Canvas { context, size in
-                guard let index = comparison.highlighted else { return }
+                guard let index = highlighted, map.matches.indices.contains(index) else { return }
                 for rect in map.rectangles(index, size: size) {
                     let outline = Path(roundedRect: rect.insetBy(dx: -2, dy: -1), cornerRadius: 3)
                     context.fill(outline, with: .color(.accentColor.opacity(0.17)))
                     context.stroke(outline, with: .color(.accentColor.opacity(0.8)), lineWidth: 1)
                 }
             }
+            .onReceive(comparison.imageHighlights) { highlighted = $0 }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case let .active(point) = phase, let index = map.index(at: point, size: geo.size) {

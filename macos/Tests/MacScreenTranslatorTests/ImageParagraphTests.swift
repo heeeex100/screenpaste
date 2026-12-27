@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import XCTest
 @testable import MacScreenTranslator
@@ -168,7 +169,12 @@ final class ImageParagraphTests: XCTestCase {
                                          y: view.textContainerOrigin.y + rect.midY), to: nil)
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
             timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        var painted: Int?
+        let subscription = comparison.imageHighlights.sink { painted = $0 }
+        defer { subscription.cancel() }
         comparison.mouseMoved(with: event)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(painted, 0)
         XCTAssertEqual(comparison.highlighted, 0)
         XCTAssertNotNil(layout.temporaryAttribute(.backgroundColor, atCharacterIndex: 0, effectiveRange: nil))
         comparison.highlight(1)
@@ -179,6 +185,7 @@ final class ImageParagraphTests: XCTestCase {
         session.editSource()
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(linkedReader(root))
+        XCTAssertNil(painted)
         XCTAssertEqual(session.draft, first + "\n\n" + second)
         XCTAssertEqual(calls, 1)
     }

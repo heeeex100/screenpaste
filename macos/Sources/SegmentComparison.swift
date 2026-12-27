@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// One workbench owns both readers. Hover is paint only. Navigation is explicit.
@@ -5,7 +6,12 @@ import SwiftUI
 final class SegmentComparison: NSResponder, ObservableObject {
     let pairs: [TextSegments.Pair]
     @Published private(set) var current = 0
-    @Published private(set) var highlighted: Int?
+    // Detaching an NSTextView can clear its highlight during a SwiftUI update.
+    // Keep that signal separate from the workbench's navigation state.
+    private let hover = CurrentValueSubject<Int?, Never>(nil)
+    var highlighted: Int? { hover.value }
+    private(set) lazy var imageHighlights = hover.receive(on: RunLoop.main).eraseToAnyPublisher()
+
     private weak var source: NSTextView?
     private weak var translation: NSTextView?
 
@@ -73,14 +79,14 @@ final class SegmentComparison: NSResponder, ObservableObject {
         eachReader(at: highlighted) { view, range in
             view.layoutManager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
         }
-        self.highlighted = nil
+        hover.send(nil)
     }
 
     func highlight(_ index: Int) {
         guard pairs.indices.contains(index), highlighted != index else { return }
         clearHighlight()
         if current != index { current = index }
-        highlighted = index
+        hover.send(index)
         eachReader(at: index) { view, range in
             view.layoutManager?.addTemporaryAttribute(.backgroundColor,
                 value: NSColor.controlAccentColor.withAlphaComponent(0.14), forCharacterRange: range)
