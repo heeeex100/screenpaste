@@ -149,7 +149,9 @@ final class PinTranslation {
             text.copy(nil)
         } else if let result = session.result, !session.confirming {
             pasteboard.clearContents()
-            pasteboard.setString(result.translation, forType: .string)
+            if pasteboard.setString(result.translation, forType: .string) {
+                pasteboard.setData(Data(), forType: ClipboardInput.imageText)
+            }
         }
     }
 
@@ -270,7 +272,7 @@ private struct TranslationFace: View {
                         Button(action: details) { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                             .readingIcon("展开对照阅读，调整原文")
                         CopyTextButton(text: result.translation, label: "复制译文",
-                                       iconOnly: session.hasInterface && bounds.size.width < 400, glass: true)
+                                       iconOnly: session.hasInterface && bounds.size.width < 400, glass: true, imageText: true)
                     } else if session.sending {
                         if streaming { TranslationActivity() }
                         Button("取消", action: original)

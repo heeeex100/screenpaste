@@ -166,7 +166,8 @@ final class ImageTranslationSession: ObservableObject {
                     throw TranslationError.message("模型服务已更改，请重新确认。")
                 }
                 self.store.history.remember(result, profile: displayed, language: language,
-                    image: self.editing ? nil : self.image, style: self.editing ? nil : selectedStyle, scene: scene)
+                    image: self.editing ? nil : self.image, style: self.editing ? nil : selectedStyle, scene: scene,
+                    imageText: true)
                 self.restored = false
                 if !self.editing { self.originalSource = result.includingInterface.source }
                 self.draft = ""

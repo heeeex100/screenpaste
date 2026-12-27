@@ -9,7 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store: TranslationStore
 
     override convenience init() {
-        self.init(store: TranslationStore())
+        self.init(store: TranslationStore(archive: .local))
     }
 
     init(store: TranslationStore) {
@@ -262,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch ClipboardInput.read(from: .general) {
         case .image(let image):
             pinImage(image)
-        case .text(let text):
+        case .text(let text), .recognized(let text):
             pinText(text)
         case .empty:
             showProblem("剪贴板没有可以钉住的文字或图片。")

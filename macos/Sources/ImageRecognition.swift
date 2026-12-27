@@ -111,7 +111,10 @@ enum ImageRecognition {
 enum ClipboardInput {
     case image(CGImage)
     case text(String)
+    case recognized(String)
     case empty
+
+    static let imageText = NSPasteboard.PasteboardType("com.yangchenjie.capin.image-text")
 
     @MainActor static func read(from pasteboard: NSPasteboard) -> ClipboardInput {
         // 图片优先，避免复制图片时附带的 URL 被误当成待翻译文字。
@@ -120,7 +123,7 @@ enum ClipboardInput {
             return .image(cgImage)
         }
         if let text = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            return .text(text)
+            return pasteboard.types?.contains(imageText) == true ? .recognized(text) : .text(text)
         }
         return .empty
     }

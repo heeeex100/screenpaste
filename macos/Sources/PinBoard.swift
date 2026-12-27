@@ -402,6 +402,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
                   let text = surface.selectedText else { return false }
             self.pasteboard.clearContents()
             if !self.pasteboard.setString(text, forType: .string) { NSSound.beep() }
+            else if content.image != nil { self.pasteboard.setData(Data(), forType: ClipboardInput.imageText) }
             return true
         }
         installMenu(on: panel, pin: pin)

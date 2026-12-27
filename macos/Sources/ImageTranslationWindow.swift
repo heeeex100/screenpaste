@@ -347,7 +347,7 @@ struct ImageTranslationView: View {
                             Button("\(size) 点" + (fontSize == Double(size) ? " ✓" : "")) { fontSize = Double(size) }
                         }
                     }.menuStyle(.borderlessButton).fixedSize().help("译文字号")
-                    CopyTextButton(text: result.translation, label: "复制")
+                    CopyTextButton(text: result.translation, label: "复制", imageText: true)
                 }
             }.buttonStyle(.borderless).paneHeader()
             if editing { sourceEditor }
@@ -426,7 +426,7 @@ struct ImageTranslationView: View {
                     VStack(alignment: .leading, spacing: 14) {
                         Label("模型回复", systemImage: "text.bubble").font(.headline)
                         Text(message).font(.system(size: fontSize)).lineSpacing(5).textSelection(.enabled)
-                        CopyTextButton(text: message, label: "复制回复")
+                        CopyTextButton(text: message, label: "复制回复", imageText: true)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }

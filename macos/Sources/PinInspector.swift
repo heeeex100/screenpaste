@@ -91,7 +91,7 @@ struct PinInspectorView: View {
                     ReaderHeading(symbol: "text.viewfinder", title: model.isImage ? "本地取字" : "原文")
                     Spacer()
                     if !model.source.isEmpty {
-                        CopyTextButton(text: model.source, label: "复制原文", iconOnly: true)
+                        CopyTextButton(text: model.source, label: "复制原文", iconOnly: true, imageText: model.isImage)
                     }
                 }.frame(height: 30)
                 TextEditor(text: $model.source)

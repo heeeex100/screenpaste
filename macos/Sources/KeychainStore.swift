@@ -62,6 +62,11 @@ enum KeychainStore {
         }
     }
 
+    private static let historyAccount = "local-text-history-v1"
+
+    static func historyKey() throws -> String? { try load(account: historyAccount) }
+    static func saveHistoryKey(_ value: String) throws { try save(value, account: historyAccount) }
+
     private static func account(for provider: APIProvider) -> String {
         provider == .openAI ? "openai-api-key" : legacyAccount
     }

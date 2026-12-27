@@ -129,10 +129,8 @@ struct ContentView: View {
                         .readingIcon("移除原图").disabled(store.isTranslating)
                 } else {
                     Button {
-                        if let value = NSPasteboard.general.string(forType: .string), !value.isEmpty {
-                            store.source = value
-                            editing = true
-                        } else { pasteHint = "剪贴板里没有文字" }
+                        if store.pasteSource() { editing = true }
+                        else { pasteHint = "剪贴板里没有文字" }
                     } label: { Image(systemName: "doc.on.clipboard") }
                         .readingIcon("粘贴文字").disabled(store.isTranslating)
                     if !store.source.isEmpty {
@@ -185,7 +183,7 @@ struct ContentView: View {
                             comparison = SegmentComparison(store.segmentPairs)
                         }
                     }.capinButton().help(activeComparison == nil ? "悬停高亮对应的原文和译文，无需重新翻译" : "返回编辑原文")
-                    CopyTextButton(text: store.source, label: "复制原文")
+                    CopyTextButton(text: store.source, label: "复制原文", imageText: store.imageDerived)
                     Spacer()
                     if activeComparison == nil {
                         Button { store.translateInput(store.source) } label: { Image(systemName: "arrow.clockwise") }
@@ -197,7 +195,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent)
                         .help(segmented ? "长文将按顺序分多次请求翻译  ⌘ ↩" : "翻译原文  ⌘ ↩")
                         .disabled(store.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    CopyTextButton(text: store.source, label: "复制原文").disabled(store.source.isEmpty)
+                    CopyTextButton(text: store.source, label: "复制原文", imageText: store.imageDerived).disabled(store.source.isEmpty)
                     Spacer()
                     Text("\(store.source.count) 字").font(.caption).foregroundStyle(Reader.muted)
                 }
@@ -253,7 +251,7 @@ struct ContentView: View {
                 if streaming {
                     TranslationActivity(title: store.segmentProgress)
                 } else if !store.isTranslating {
-                    CopyTextButton(text: store.translation).disabled(!store.hasCurrentTranslation || store.uploading)
+                    CopyTextButton(text: store.translation, imageText: store.imageDerived).disabled(!store.hasCurrentTranslation || store.uploading)
                     Button { pinText(store.translation) } label: { Label("钉住", systemImage: "pin") }
                         .buttonStyle(.borderless).disabled(!store.hasCurrentTranslation || store.uploading)
                 }
@@ -623,6 +621,7 @@ struct CopyTextButton: View {
     var label = "复制译文"
     var iconOnly = false
     var glass = false
+    var imageText = false
     @State private var copied = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var resetTask: Task<Void, Never>?
@@ -638,6 +637,7 @@ struct CopyTextButton: View {
         Button {
             NSPasteboard.general.clearContents()
             copied = NSPasteboard.general.setString(text, forType: .string)
+            if copied && imageText { NSPasteboard.general.setData(Data(), forType: ClipboardInput.imageText) }
             resetTask?.cancel()
             resetTask = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))

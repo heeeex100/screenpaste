@@ -180,6 +180,7 @@ final class TranslationStore: ObservableObject {
                 self.sendingPreview = nil
                 self.previousImage = nil
                 self.source = result.source
+                self.imageDerived = true
                 self.translation = result.translation
                 self.isTranslating = false
                 self.state = .succeeded
@@ -206,8 +207,16 @@ final class TranslationStore: ObservableObject {
 
     func dismissSourceImage() { sourceImage = nil; failedImage = nil }
 
+    private(set) var imageDerived = false
+    func pasteSource(from pasteboard: NSPasteboard = .general) -> Bool {
+        guard let value = pasteboard.string(forType: .string), !value.isEmpty else { return false }
+        source = value
+        imageDerived = pasteboard.types?.contains(ClipboardInput.imageText) == true
+        return true
+    }
     @Published var source = "" {
         didSet {
+            if source.isEmpty { imageDerived = false }
             if source != oldValue { invalidateLearningNote() }
             // Canonically equivalent strings can still have different UTF-16 offsets.
             if !segmentPairs.isEmpty && !source.utf16.elementsEqual(oldValue.utf16) { segmentPairs = [] }
@@ -237,9 +246,9 @@ final class TranslationStore: ObservableObject {
     }
     @Published private(set) var showsStatus = false
     @Published var isTranslating = false
-    let history = TranslationHistory()
+    let history: TranslationHistory
     @Published var apiKey: String {
-        didSet { if oldValue != apiKey { history.clear() } }
+        didSet { if oldValue != apiKey { history.clearSession() } }
     }
     @Published var apiKeyStorageError: String?
     @Published var shortcutError: String?
@@ -280,9 +289,10 @@ final class TranslationStore: ObservableObject {
     }
 
     init(apiKey: String? = nil, plugins: PluginCatalog = PluginCatalog(),
-         learningOperation: LearningOperation? = nil,
+         archive: TextHistoryArchive? = nil, learningOperation: LearningOperation? = nil,
          translationOperation: TranslationOperation? = nil,
          imageRecognitionOperation: ImageRecognitionOperation? = nil) {
+        self.history = TranslationHistory(archive: archive)
         self.imageRecognitionOperation = imageRecognitionOperation ?? { image, configuration in
             try await ImageRecognition.recognize(image, configuration: configuration)
         }
@@ -434,6 +444,7 @@ final class TranslationStore: ObservableObject {
                 guard pasteboard.setString(text, forType: .string) else {
                     throw TranslationError.message("无法复制文字，请重试。")
                 }
+                pasteboard.setData(Data(), forType: ClipboardInput.imageText)
                 self.status = "文字识别完成，结果已复制"
                 self.isTranslating = false
                 self.state = .succeeded
@@ -470,9 +481,10 @@ final class TranslationStore: ObservableObject {
         self.status = status
         let context = TranslationContext(self)
         let requestID = activeRequestID
+        let textSession = sourceImage == nil && !imageDerived ? history.savingSession : nil
         let task = Task { [weak self] in
             guard let self else { return }
-            do { try await self.translateText(text, context: context, requestID: requestID) }
+            do { try await self.translateText(text, context: context, requestID: requestID, textSession: textSession) }
             catch is CancellationError { guard self.activeRequestID == requestID, self.isTranslating else { return }; self.cancelled() }
             catch { guard self.activeRequestID == requestID else { return }; self.fail(error.localizedDescription) }
         }
@@ -491,7 +503,8 @@ final class TranslationStore: ObservableObject {
         case .image(let image):
             previewImage(image, hideOnCancel: hideOnCancel)
             return nil
-        case .text(let text):
+        case .recognized(let text), .text(let text):
+            if case .recognized = input { imageDerived = true } else { imageDerived = false }
             dismissSourceImage()
             return beginTextTranslation(text, status: "正在翻译剪贴板文字…")
         case .empty: status = "剪贴板中没有可翻译的文字或图片。"; return nil
@@ -566,7 +579,7 @@ final class TranslationStore: ObservableObject {
         status = "目标语言或模型服务已修改，请重新翻译。"
     }
 
-    private func translateText(_ text: String, context: TranslationContext, requestID: UUID) async throws {
+    private func translateText(_ text: String, context: TranslationContext, requestID: UUID, textSession: UUID?) async throws {
         func isCurrent() -> Bool {
             guard activeRequestID == requestID else { return false }
             guard context == TranslationContext(self) else { rejectChangedSettings(); return false }
@@ -607,7 +620,8 @@ final class TranslationStore: ObservableObject {
         let result = output.text
         translation = result
         segmentPairs = output.pairs
-        history.remember(TranslationDisplayResult(source: text, translation: result), profile: profile, language: context.language)
+        history.remember(TranslationDisplayResult(source: text, translation: result), profile: profile,
+                         language: context.language, textSession: textSession, imageText: imageDerived)
         status = "翻译完成"
         showsStatus = false
         AppLogger.shared.info("翻译完成：译文长度 \(result.count)")
