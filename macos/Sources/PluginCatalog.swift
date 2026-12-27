@@ -137,6 +137,7 @@ struct PluginCatalog {
         prompt += """
 
         In both halves put the main content first. Keep all article text, messages, speakers, titles, lists and tables together in reading order. Separate paragraphs with blank lines, joining visual line wraps. For tables, use a blank line before and after each table, one row per line and a literal TAB between cells. Keep code indentation.
+        For multiple clearly corresponding main paragraphs, put a unique ID on a separate line before each (<<<CAPIN_P1>>>, <<<CAPIN_P2>>>, etc.). Reuse each ID exactly once before its translation. Never split tables or code, tag peripheral UI or add IDs if unsure.
         Only if there is a distinct main document or conversation AND unrelated surrounding UI, put a line containing only \(Self.interfaceMarker) immediately after the main content in EACH half, followed by all surrounding navigation, sidebars, controls and unrelated overlays. Keep every label. Never interleave UI with the body. Never add headings. For menus, settings, forms, dialogs, or ambiguous crops without a separate body, keep everything as main content and omit the UI markers.
         """
         prompt += "\n" + style.instruction
@@ -154,20 +155,26 @@ struct PluginCatalog {
     static func streamedBody(_ content: String) -> String? {
         guard let divider = content.range(of: separator) else { return nil }
         let translated = content[divider.upperBound...]
+        func visible(_ body: Substring) -> String {
+            let value = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard value.contains("<<<") else { return value }
+            return ImageParagraphs(value.replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")).text
+        }
         var remaining = translated
         while let match = remaining.range(of: interfaceMarker) {
             let start = translated[..<match.lowerBound].lastIndex(where: \.isNewline)
                 .map { translated.index(after: $0) } ?? translated.startIndex
             let line = translated[start...].prefix { !$0.isNewline }
             if line.trimmingCharacters(in: .whitespaces) == interfaceMarker {
-                return translated[..<start].trimmingCharacters(in: .whitespacesAndNewlines)
+                return visible(translated[..<start])
             }
             remaining = translated[match.upperBound...]
         }
         let start = translated.lastIndex(where: \.isNewline).map { translated.index(after: $0) } ?? translated.startIndex
         let last = translated[start...].trimmingCharacters(in: .whitespaces)
-        let end = interfaceMarker.hasPrefix(last) ? start : translated.endIndex
-        return translated[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+        let end = interfaceMarker.hasPrefix(last) || ImageParagraphs.pending(last) ? start : translated.endIndex
+        return visible(translated[..<end])
     }
 
     private static func regions(_ text: String) -> [String] {
@@ -201,22 +208,26 @@ struct PluginCatalog {
         }
         guard !raw.isEmpty else { throw TranslationError.message("模型没有返回内容，请检查图片或更换模型。") }
         if parts.count == 1 && allowMissingSource {
-            let visible = regions(raw).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let visible = regions(raw).map { ImageParagraphs($0).text }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             guard !visible.isEmpty else { throw ImageReply.noText }
             throw ImageReply.unstructured(visible)
         }
         guard parts.count == 2 else { throw TranslationError.message("无法区分模型返回的原文和译文，请重试。") }
-        guard allowMissingSource || !parts[0].isEmpty, !parts[1].isEmpty else {
-            throw TranslationError.message("原文或译文为空。")
-        }
-        let source = regions(parts[0]), translated = regions(parts[1])
-        if source.count == 2, translated.count == 2, (source + translated).allSatisfy({ !$0.isEmpty }) {
-            return TranslationDisplayResult(source: source[0], translation: translated[0],
-                                            peripheral: (source[1], translated[1]))
+        let source = regions(parts[0]).map(ImageParagraphs.init)
+        let translated = regions(parts[1]).map(ImageParagraphs.init)
+        let pairedUI = source.count == 2 && translated.count == 2 &&
+            (source + translated).allSatisfy { !$0.text.isEmpty }
+        if pairedUI || (source.count == 1 && translated.count == 1) {
+            guard (allowMissingSource || !source[0].text.isEmpty) && !translated[0].text.isEmpty else {
+                throw TranslationError.message("原文或译文为空。")
+            }
+            return TranslationDisplayResult(source: source[0].text, translation: translated[0].text,
+                peripheral: pairedUI ? (source[1].text, translated[1].text) : nil,
+                pairs: source[0].pairs(with: translated[0]))
         }
         // Unpaired, empty or repeated dividers never justify hiding text.
-        let original = source.filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let output = translated.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let original = source.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let output = translated.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
         guard (allowMissingSource || !original.isEmpty) && !output.isEmpty else {
             throw TranslationError.message("原文或译文为空。")
         }

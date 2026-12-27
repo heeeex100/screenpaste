@@ -212,6 +212,17 @@ struct ImageTranslationView: View {
     @State private var split = 0.5
     @State private var noteWidth: CGFloat = 316
     @State private var zoom: CGFloat?
+    @State private var links: (revision: Int, map: ImageParagraphMap, comparison: SegmentComparison)?
+
+    private var mappingRevision: Int? {
+        guard !session.confirming, !session.editing, !session.sending,
+              session.result?.pairs.isEmpty == false else { return nil }
+        return session.revision
+    }
+
+    private var comparison: SegmentComparison? {
+        links?.revision == mappingRevision ? links?.comparison : nil
+    }
     @Environment(\.displayScale) private var scale
 
     var body: some View {
@@ -242,6 +253,14 @@ struct ImageTranslationView: View {
             if session.confirming { session.showConfirmation?(!hasReply) }
         }
         .onChange(of: session.revision) { _, _ in page = 1 }
+        .task(id: mappingRevision) {
+            guard let id = mappingRevision, links?.revision != id, let result = session.result else { return }
+            links = nil
+            guard let map = try? await ImageParagraphMap.locate(result, in: session.image,
+                                                               languages: store.recognitionLanguages()),
+                  !Task.isCancelled, mappingRevision == id, !map.matches.isEmpty else { return }
+            links = (id, map, SegmentComparison(map.matches.map(\.pair)))
+        }
     }
 
     private var reader: some View {
@@ -302,6 +321,10 @@ struct ImageTranslationView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     Label("原图", systemImage: "photo").font(.headline)
+                    if comparison != nil {
+                        Image(systemName: "link").foregroundStyle(Reader.muted)
+                            .help("悬停原图或译文，查看对应段落")
+                    }
                     Spacer()
                     Button { zoom = max(0.001, factor / 1.25) } label: { Image(systemName: "minus") }.help("缩小")
                     Button("\(Int((factor * 100).rounded()))%") { zoom = 1 }.monospacedDigit().help("原始像素")
@@ -311,6 +334,11 @@ struct ImageTranslationView: View {
                 ScrollView([.horizontal, .vertical]) {
                     Image(decorative: session.image, scale: scale).resizable().interpolation(.high)
                         .frame(width: pixels.width * factor / scale, height: pixels.height * factor / scale)
+                        .overlay {
+                            if let links, let comparison {
+                                ImageParagraphOverlay(map: links.map, comparison: comparison)
+                            }
+                        }
                         .shadow(color: .black.opacity(0.12), radius: 5, y: 2).padding(12)
                         .frame(minWidth: available.width, minHeight: available.height)
                 }
@@ -354,7 +382,8 @@ struct ImageTranslationView: View {
             else if streaming || session.result != nil {
                 TranslationReader(text: streaming ? session.partial : session.result?.translation ?? "",
                                   size: fontSize, findRequest: findRequest, streaming: streaming, imageLayout: true,
-                                  interfaceStart: streaming ? nil : session.interfaceStart)
+                                  interfaceStart: streaming ? nil : session.interfaceStart,
+                                  comparison: comparison)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if streaming {
                     HStack {

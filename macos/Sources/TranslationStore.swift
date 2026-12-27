@@ -678,7 +678,7 @@ final class TranslationStore: ObservableObject {
         })
     }
 
-    private func recognitionLanguages() -> [String] {
+    func recognitionLanguages() -> [String] {
         switch recognitionLanguage {
         case "中文": return ["zh-Hans"]
         case "English": return ["en-US"]

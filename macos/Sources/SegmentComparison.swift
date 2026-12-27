@@ -5,7 +5,7 @@ import SwiftUI
 final class SegmentComparison: NSResponder, ObservableObject {
     let pairs: [TextSegments.Pair]
     @Published private(set) var current = 0
-    private var highlighted: Int?
+    @Published private(set) var highlighted: Int?
     private weak var source: NSTextView?
     private weak var translation: NSTextView?
 
@@ -76,8 +76,8 @@ final class SegmentComparison: NSResponder, ObservableObject {
         self.highlighted = nil
     }
 
-    private func highlight(_ index: Int) {
-        guard highlighted != index else { return }
+    func highlight(_ index: Int) {
+        guard pairs.indices.contains(index), highlighted != index else { return }
         clearHighlight()
         if current != index { current = index }
         highlighted = index

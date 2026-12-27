@@ -102,6 +102,8 @@
 
 [图片翻译](../docs/design/image-translation/mac-result.png)左侧缩放原图，右侧独立滚动、调整字号和复制译文。拖动分隔条调整比例，双击复位。「重新翻译」遵循发送确认开关，失败可返回旧译文。点「深入理解」才请求[阅读笔记](../docs/design/image-translation/mac-notes.png)，只发送模型返回的原文和译文。收起再展开复用已有笔记。窄窗口可分栏切换，Esc 可取消进行中的请求、收起笔记、返回旧译文或退出。
 
+在贴图背面点展开，或打开图片对照窗口。若「原图」旁出现链环图标，鼠标移到原图文字或对应译文上，两侧就会同时高亮。不会跟着鼠标滚动，仍可选字复制。只有服务返回成对的段落编号，且本机 Vision 能在图中唯一定位原文时才联动。编号不会显示或复制。定位不发起额外请求，本机识别的文字不会送去翻译。没有可靠对应、正在翻译或调整原文后仍可普通阅读。
+
 [模型服务](../docs/design/image-translation/mac-unified.png)只需配置一套服务商、模型和 API Key。请选择支持图片输入的模型。点击「验证密钥」仅向服务商查询模型列表，点击「保存密钥」或「完成」保存到钥匙串。升级沿用原主服务，不再读取旧版独立图片地址和密钥。
 
 首次翻译时发送整张截图，模型一次返回原文和译文。截图中有多余内容时，点[调整原文](../docs/design/image-translation/mac-editor.png)，删去不需要的段落，点「翻译这些文字」。只发送编辑框内的文字，可通过「恢复全部原文」找回上一次整图识别的内容。要重新上传图片，点循环箭头。笔记使用当前原文和译文。
@@ -123,8 +125,8 @@ MAC_TRANSLATOR_LIVE_OCR_TEST=1 swift test
 CODESIGN_IDENTITY='Apple Development: Your Name (TEAMID)' ./Scripts/build-app.sh
 ```
 
-本机试用只保留当前仓库的 `macos/dist/Capin.app`。在临时目录验签和解压时，先创建以 `.noindex` 结尾的暂存目录，不启动其中的包。验证成功再替换正式路径并从该路径重启。临时包在移走前注销，旧包和解压副本不要以 `.app` 结尾留在其他目录或废纸篓。用 `mdfind 'kMDItemCFBundleIdentifier == "com.yangchenjie.mac-screen-translator"'` 和 `NSWorkspace.shared.urlsForApplications(withBundleIdentifier:)` 核对搜索和可启动路径。若有残留，核实应用标识后仅注销已移走的旧路径，保留正常安装和用户数据。
+本机试用只保留当前仓库的 `macos/dist/Capin.app`。在临时目录验签和解压时，先创建以 `.noindex` 结尾的暂存目录，不启动其中的包。验证成功后退出旧进程，保留正式应用目录，替换其中的 `Contents`，重新验签并从原路径启动。启动成功后清理本次临时目录，包括改名为 `.noindex` 的旧包和解压副本。临时包在移走前注销，旧包和解压副本不要以 `.app` 结尾留在其他目录或废纸篓。用 `mdfind 'kMDItemCFBundleIdentifier == "com.yangchenjie.mac-screen-translator"'` 和 `NSWorkspace.shared.urlsForApplications(withBundleIdentifier:)` 核对搜索和可启动路径。若有残留，核实应用标识后仅注销已移走的旧路径，保留正常安装和用户数据。
 
-带环境变量的测试额外使用两张合成图片验证 Apple Vision。签名后的应用位于 `dist/Capin.app`。更新[应用图标](../docs/design/capin-mac-icon.png)时，用 Xcode 26 或更新版编译。替换 `Packaging/AppIcon.png` 后按源图尺寸调整 `Packaging/icon.json` 中的缩放值，运行 `./Scripts/build-icon.sh` 更新兼容用的 ICNS。打包脚本自动生成原生图标资源，缺少 Icon Composer 工具时使用预编译 ICNS。历史文档保留了旧版名称、图标和界面。
+带环境变量的测试额外使用合成图片验证 Apple Vision 取字和贴图展开后的段落定位。签名后的应用位于 `dist/Capin.app`。更新[应用图标](../docs/design/capin-mac-icon.png)时，用 Xcode 26 或更新版编译。替换 `Packaging/AppIcon.png` 后按源图尺寸调整 `Packaging/icon.json` 中的缩放值，运行 `./Scripts/build-icon.sh` 更新兼容用的 ICNS。打包脚本自动生成原生图标资源，缺少 Icon Composer 工具时使用预编译 ICNS。历史文档保留了旧版名称、图标和界面。
 
 [整合说明](../docs/Capin整合.md) · [历史测试说明](docs/单元测试说明.md) · [MIT 许可](LICENSE)

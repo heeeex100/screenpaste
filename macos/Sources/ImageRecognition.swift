@@ -16,22 +16,25 @@ enum ImageRecognitionConfiguration {
 
 /// 本地模式只识别文字，图片翻译使用插件提供的指令。
 enum ImageRecognition {
+    static func textBoxes(_ image: CGImage, languages: [String]) throws -> [OCRTextFormatter.Item] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = languages
+        request.automaticallyDetectsLanguage = languages.count > 1
+        request.usesLanguageCorrection = true
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { observation -> OCRTextFormatter.Item? in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            return OCRTextFormatter.Item(text: text, box: observation.boundingBox)
+        }
+    }
+
     static func recognize(_ image: CGImage, configuration: ImageRecognitionConfiguration,
                           session: URLSession = .shared) async throws -> String {
         switch configuration {
         case .local(let languages):
             return try await Task.detached(priority: .userInitiated) {
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.recognitionLanguages = languages
-                request.automaticallyDetectsLanguage = languages.count > 1
-                request.usesLanguageCorrection = true
-                try VNImageRequestHandler(cgImage: image).perform([request])
-                let items = (request.results ?? []).compactMap { observation -> OCRTextFormatter.Item? in
-                    guard let text = observation.topCandidates(1).first?.string else { return nil }
-                    return OCRTextFormatter.Item(text: text, box: observation.boundingBox)
-                }
-                return OCRTextFormatter.format(items)
+                try OCRTextFormatter.format(textBoxes(image, languages: languages))
             }.value
         case .model(var configuration):
             configuration.stream = ChatCompletion.progress != nil

@@ -7,12 +7,14 @@ struct TranslationDisplayResult {
     let translation: String
     var peripheral: (source: String, translation: String)?
 
+    var pairs: [TextSegments.Pair] = []
+
     static let regionBreak = "\n\n"
 
     var includingInterface: Self {
         guard let peripheral else { return self }
         return Self(source: source + Self.regionBreak + peripheral.source,
-                    translation: translation + Self.regionBreak + peripheral.translation)
+                    translation: translation + Self.regionBreak + peripheral.translation, pairs: pairs)
     }
 }
 
