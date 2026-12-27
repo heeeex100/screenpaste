@@ -54,7 +54,7 @@ final class ImageParagraphTests: XCTestCase {
         }
         XCTAssertThrowsError(try PluginCatalog.parse("Text<<<TRANSLATION>>>\n<<<CAPIN_P1>>>"))
         let inline = "Use <<<CAPIN_P1>>> in code"
-        XCTAssertEqual(ImageParagraphs(inline).text, inline)
+        XCTAssertEqual(TranslationParagraphs(inline).text, inline)
     }
 
     func testEveryStreamingPrefix() {

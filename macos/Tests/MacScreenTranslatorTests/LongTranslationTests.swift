@@ -49,12 +49,27 @@ final class LongTranslationTests: XCTestCase {
     }
 
     func testWorkbenchButtonStreamsInOrder() async throws {
+        try await checkWorkbench(singleRequest: false)
+    }
+
+    func testSingleRequestWorkbenchComparison() async throws {
+        try await checkWorkbench(singleRequest: true)
+    }
+
+    private func checkWorkbench(singleRequest: Bool) async throws {
+        let article = singleRequest ? paragraphs.map { $0.prefix(600) }.joined(separator: "\n\n") : self.article
         _ = NSApplication.shared
         var calls = 0
         var progress = [String]()
         var displayed = [String]()
         let store = TranslationStore(apiKey: "fixture", plugins: try pluginFixture(), translationOperation: { _, _, _, _, _ in
             calls += 1
+            if singleRequest {
+                let prefix = "<<<CAPIN_P1>>>\n段1完\n\n<<<CAPIN_P2>>>\n段2"
+                ChatCompletion.progress?(prefix)
+                try await Task.sleep(for: .milliseconds(40))
+                return prefix + "完\n\n<<<CAPIN_P3>>>\n段3完"
+            }
             ChatCompletion.progress?("段\(calls)")
             try await Task.sleep(for: .milliseconds(40))
             return "段\(calls)完"
@@ -80,7 +95,7 @@ final class LongTranslationTests: XCTestCase {
         }
         try await clickFooter()
         for _ in 0..<100 where store.state != .succeeded { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(progress, ["翻译中 · 1/3", "翻译中 · 2/3", "翻译中 · 3/3"])
+        XCTAssertEqual(progress, singleRequest ? [] : ["翻译中 · 1/3", "翻译中 · 2/3", "翻译中 · 3/3"])
         XCTAssertTrue(displayed.contains("段1完\n\n段2"))
         XCTAssertEqual(store.translation, "段1完\n\n段2完\n\n段3完")
         XCTAssertNil(store.segmentProgress)
@@ -141,7 +156,7 @@ final class LongTranslationTests: XCTestCase {
         try await clickFooter()
         XCTAssertFalse(result.trackingAreas.contains { $0.owner === link })
         XCTAssertFalse(highlighted(result, pairs[2].translation))
-        XCTAssertEqual(calls, 3)
+        XCTAssertEqual(calls, singleRequest ? 1 : 3)
     }
 
     func testMatchingUsesRequestRangesAcrossDuplicateAndReflowedReplies() async throws {
@@ -241,5 +256,75 @@ final class LongTranslationTests: XCTestCase {
         XCTAssertEqual(store.history.entries.count, 2)
         XCTAssertNil(store.history.entries.first?.image)
         XCTAssertEqual(images, 1)
+    }
+}
+
+extension LongTranslationTests {
+    func testSingleRequestDoesNotGuessOrRetry() async throws {
+        let first = "<<<CAPIN_P1>>>\n"
+        for response in ["one\n\ntwo", first + "one\n\ntwo", first + "one\n" + first + "two",
+                         first + "one\n<<<CAPIN_P3>>>\ntwo", "<<<CAPIN_P1>>> one\n<<<CAPIN_P2>>> two"] {
+            var calls = 0
+            let store = TranslationStore(apiKey: "fixture", translationOperation: { _, _, _, _, _ in
+                calls += 1
+                return response
+            })
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            board.setString("一\n\n二", forType: .string)
+            await store.translateClipboard(from: board)?.value
+            XCTAssertEqual(calls, 1)
+            XCTAssertTrue(store.segmentPairs.isEmpty)
+            XCTAssertTrue(store.translation.contains("one") && store.translation.contains("two"))
+            XCTAssertFalse(store.translation.contains("CAPIN"))
+        }
+        let empty = TranslationStore(apiKey: "fixture", translationOperation: { _, _, _, _, _ in
+            first + "<<<CAPIN_P2>>>"
+        })
+        await empty.translateInput("一\n\n二")?.value
+        XCTAssertEqual(empty.state, .failed)
+        XCTAssertTrue(empty.history.entries.isEmpty)
+    }
+
+    func testSingleRequestPreservesLiteralInput() async {
+        let inputs = ["<<<CAPIN_P1>>>\nexample\n\nsecond", "one\r\ntwo", "one\n\n<<<CAPIN_P1>>>\nexample", "~~~\na\n\nb\n~~~",
+                      "a\tb\n\nc\td", "a\n\n" + String(repeating: "e", count: 2997)]
+        for original in inputs {
+            let store = TranslationStore(apiKey: "fixture", translationOperation: { text, _, _, _, _ in
+                XCTAssertEqual(text, original)
+                XCTAssertFalse(TextSegments.usesParagraphIDs)
+                return text
+            })
+            await store.translateInput(original)?.value
+            XCTAssertEqual(store.translation, original)
+            XCTAssertTrue(store.segmentPairs.isEmpty)
+        }
+    }
+
+    func testSingleRequestReorderedParagraphs() async throws {
+        let source = "Day 🌅\r\n \r\n  Night"
+        let reply = "<<<CAPIN_P2>>>\n夜晚\n\n<<<CAPIN_P1>>>\n白天 🌅"
+        var calls = [String]()
+        let store = TranslationStore(apiKey: "fixture", translationOperation: { text, _, _, _, _ in
+            calls.append(text)
+            XCTAssertTrue(TextSegments.usesParagraphIDs)
+            for index in reply.indices { ChatCompletion.progress?(String(reply[...index])) }
+            return reply
+        })
+        var displayed = [String]()
+        let subscription = store.$partialTranslation.sink { displayed.append($0) }
+        defer { subscription.cancel() }
+        await store.translateInput(source)?.value
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertTrue(calls.first?.contains("<<<CAPIN_P2>>>") == true)
+        XCTAssertEqual(store.source, source)
+        XCTAssertEqual(store.translation, "夜晚\n\n白天 🌅")
+        XCTAssertTrue(displayed.allSatisfy { "夜晚\n\n白天 🌅".hasPrefix($0) })
+        XCTAssertEqual(store.segmentPairs.map { (source as NSString).substring(with: $0.source) }, ["Day 🌅", "  Night"])
+        XCTAssertEqual(store.segmentPairs.map { (store.translation as NSString).substring(with: $0.translation) }, ["白天 🌅", "夜晚"])
+        XCTAssertEqual(store.history.entries.count, 1)
+        XCTAssertEqual(store.history.entries.first?.result.translation, "夜晚\n\n白天 🌅")
+        store.source += "!"
+        XCTAssertTrue(store.segmentPairs.isEmpty)
     }
 }

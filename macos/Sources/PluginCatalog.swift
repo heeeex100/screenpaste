@@ -158,7 +158,7 @@ struct PluginCatalog {
         func visible(_ body: Substring) -> String {
             let value = body.trimmingCharacters(in: .whitespacesAndNewlines)
             guard value.contains("<<<") else { return value }
-            return ImageParagraphs(value.replacingOccurrences(of: "\r\n", with: "\n")
+            return TranslationParagraphs(value.replacingOccurrences(of: "\r\n", with: "\n")
                 .replacingOccurrences(of: "\r", with: "\n")).text
         }
         var remaining = translated
@@ -173,7 +173,7 @@ struct PluginCatalog {
         }
         let start = translated.lastIndex(where: \.isNewline).map { translated.index(after: $0) } ?? translated.startIndex
         let last = translated[start...].trimmingCharacters(in: .whitespaces)
-        let end = interfaceMarker.hasPrefix(last) || ImageParagraphs.pending(last) ? start : translated.endIndex
+        let end = interfaceMarker.hasPrefix(last) || TranslationParagraphs.pending(last) ? start : translated.endIndex
         return visible(translated[..<end])
     }
 
@@ -208,13 +208,13 @@ struct PluginCatalog {
         }
         guard !raw.isEmpty else { throw TranslationError.message("模型没有返回内容，请检查图片或更换模型。") }
         if parts.count == 1 && allowMissingSource {
-            let visible = regions(raw).map { ImageParagraphs($0).text }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let visible = regions(raw).map { TranslationParagraphs($0).text }.filter { !$0.isEmpty }.joined(separator: "\n\n")
             guard !visible.isEmpty else { throw ImageReply.noText }
             throw ImageReply.unstructured(visible)
         }
         guard parts.count == 2 else { throw TranslationError.message("无法区分模型返回的原文和译文，请重试。") }
-        let source = regions(parts[0]).map(ImageParagraphs.init)
-        let translated = regions(parts[1]).map(ImageParagraphs.init)
+        let source = regions(parts[0]).map(TranslationParagraphs.init)
+        let translated = regions(parts[1]).map(TranslationParagraphs.init)
         let pairedUI = source.count == 2 && translated.count == 2 &&
             (source + translated).allSatisfy { !$0.text.isEmpty }
         if pairedUI || (source.count == 1 && translated.count == 1) {

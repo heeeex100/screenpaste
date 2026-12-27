@@ -187,7 +187,7 @@ struct ContentView: View {
                     Spacer()
                     if activeComparison == nil {
                         Button { store.translateInput(store.source) } label: { Image(systemName: "arrow.clockwise") }
-                            .readingIcon("重新分段翻译")
+                            .readingIcon("重新翻译")
                     }
                 } else {
                     let segmented = store.source.prefix(TextSegments.limit + 1).count > TextSegments.limit

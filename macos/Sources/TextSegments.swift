@@ -3,8 +3,8 @@ import Foundation
 /// Split text only. Keep whitespace between requests locally because completion
 /// providers trim the beginning and end of each reply.
 enum TextSegments {
-    // A request can cover several paragraphs. Link only the ranges we
-    // actually sent and received, in NSTextView's UTF-16 coordinates.
+    // Pairs use NSTextView's UTF-16 coordinates, from either explicit
+    // paragraph identifiers or independent translation requests.
     struct Pair: Equatable {
         let source: NSRange
         let translation: NSRange
@@ -21,6 +21,7 @@ enum TextSegments {
     }
 
     static let limit = 3000
+    @TaskLocal static var usesParagraphIDs = false
 
     static func split(_ text: String) -> [Part] {
         var rest = text[...]
@@ -77,8 +78,10 @@ enum TextSegments {
     @MainActor
     static func translate(_ text: String, profile: TranslationStore.Profile, target: String,
                           operation: TranslationStore.TranslationOperation,
+                          compareParagraphs: Bool = false,
                           prepare: (String?) throws -> Void) async throws -> Output {
         let parts = await prepareParts(text)
+        let marked = compareParagraphs && parts.count == 1 ? TranslationParagraphs(marking: text) : nil
         let publish = ChatCompletion.progress
         var result = ""
         var pairs = [Pair]()
@@ -91,12 +94,20 @@ enum TextSegments {
             if index > 0 { publish?(result) }
             let reply: String
             do {
-                reply = try await ChatCompletion.$progress.withValue({ partial in
-                    publish?(prefix + partial)
+                let raw = try await ChatCompletion.$progress.withValue({ partial in
+                    let clean = marked == nil ? partial : TranslationParagraphs.textReply(partial, streaming: true).text
+                    if !clean.isEmpty { publish?(prefix + clean) }
                 }) {
-                    try await operation(part.text, profile.key, profile.model, target, profile.provider)
+                    try await $usesParagraphIDs.withValue(marked != nil) {
+                        try await operation(marked?.text ?? part.text, profile.key, profile.model, target, profile.provider)
+                    }
                 }
                 try Task.checkCancellation()
+                if let marked {
+                    let translated = TranslationParagraphs.textReply(raw)
+                    reply = translated.text
+                    pairs = marked.pairs(with: translated)
+                } else { reply = raw }
                 guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw TranslationError.message("没有收到译文，请重试。")
                 }

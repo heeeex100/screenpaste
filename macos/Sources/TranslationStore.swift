@@ -583,7 +583,7 @@ final class TranslationStore: ObservableObject {
         func isCurrent() -> Bool {
             guard activeRequestID == requestID else { return false }
             guard context == TranslationContext(self) else { rejectChangedSettings(); return false }
-            guard source == text else {
+            guard source.utf16.elementsEqual(text.utf16) else {
                 cancelled()
                 status = "原文已修改，请重新翻译。"
                 return false
@@ -605,12 +605,12 @@ final class TranslationStore: ObservableObject {
             }
         }
         let output = try await ChatCompletion.$progress.withValue({ [weak self] partial in
-            guard let self, self.activeRequestID == requestID, self.source == text,
+            guard let self, self.activeRequestID == requestID, self.source.utf16.elementsEqual(text.utf16),
                   TranslationContext(self) == context else { return }
             self.partialTranslation = partial
         }) {
             try await TextSegments.translate(text, profile: profile, target: context.language,
-                                             operation: translationOperation) { progress in
+                                             operation: translationOperation, compareParagraphs: !imageDerived) { progress in
                 guard isCurrent() else { throw CancellationError() }
                 segmentProgress = progress
             }
@@ -689,8 +689,11 @@ final class TranslationStore: ObservableObject {
     }
 
     private nonisolated static func callChatCompletion(text: String, apiKey: String, model: String, targetLanguage: String, provider: APIProvider) async throws -> String {
+        let pairing = TextSegments.usesParagraphIDs
+            ? "每个段落前的 <<<CAPIN_P数字>>> 是定位标记。将每个标记原样保留一次，单独放在对应译文的上一行，不合并段落。"
+            : ""
         let body: [String: Any] = ["model": model, "stream": ChatCompletion.progress != nil, "temperature": 0.2, "messages": [
-            ["role": "system", "content": "你是专业翻译。准确、完整、自然地翻译用户提供的内容，不得删减、概括、改写或补充原文信息。只输出译文，不要解释、前言或引号。保留原有段落、换行、项目符号、编号、专有名词、变量名、代码和占位符。根据上下文选择准确含义。"],
+            ["role": "system", "content": "你是专业翻译。准确、完整、自然地翻译用户提供的内容，不得删减、概括、改写或补充原文信息。只输出译文，不要解释、前言或引号。保留原有段落、换行、项目符号、编号、专有名词、变量名、代码和占位符。根据上下文选择准确含义。" + pairing],
             ["role": "user", "content": "请将下面的内容翻译成\(targetLanguage)：\n\n原文：\n\(text)"]
         ]]
         var request = URLRequest(url: provider.baseURL.appendingPathComponent("chat/completions"))
