@@ -293,6 +293,137 @@ final class CaptureV06Tests: XCTestCase {
         XCTAssertEqual(result?.dataProvider?.data as Data?, try rows(Array(0..<140)).dataProvider?.data as Data?)
     }
 
+    func testStableSamplesCanRecoverFromOverscroll() throws {
+        var stitcher = try ScrollStitcher(rows(Array(0..<100)))
+        var sampler = ScrollStitcher.Sampler()
+        let beyond = try rows(Array(90..<190))
+        let recovered = try rows(Array(50..<150))
+        XCTAssertNil(try sampler.observe(beyond, into: &stitcher))
+        XCTAssertEqual(try sampler.observe(beyond, into: &stitcher), .unmatched)
+        XCTAssertNil(try sampler.observe(beyond, into: &stitcher))
+        XCTAssertNil(try sampler.observe(recovered, into: &stitcher))
+        XCTAssertEqual(try sampler.observe(recovered, into: &stitcher), .added)
+        XCTAssertNil(try sampler.observe(recovered, into: &stitcher))
+        XCTAssertEqual(stitcher.count, 2)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?,
+                       try rows(Array(0..<150)).dataProvider?.data as Data?)
+    }
+
+    @MainActor
+    private func scrollControls() throws -> (panel: NSWindow, auto: NSButton, undo: NSButton, done: NSButton) {
+        let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title.hasPrefix("滚动长截图 ·") })
+        let stack = try XCTUnwrap(panel.contentView as? NSStackView)
+        let auto = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "自动接图" })
+        let buttons = try XCTUnwrap(stack.arrangedSubviews.last as? NSStackView)
+        let actions = buttons.arrangedSubviews.compactMap { $0 as? NSButton }
+        return (panel, auto, try XCTUnwrap(actions.first { $0.title == "撤回上一段" }),
+                try XCTUnwrap(actions.first { $0.title == "完成钉住" }))
+    }
+
+    @MainActor
+    func testAutoScrollRefusesMovingOrUnmatchedEndAndKeepsFirstFrame() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let moving = try rows(Array(20..<120))
+        let other = try rows(Array(110..<210))
+        for frames in [[moving, first], [other, other], []] {
+            var calls = 0
+            var results: [CGImage?] = []
+            let session = try ScrollCapture(first: first, screen: screen, frame: CGRect(x: 100, y: 100, width: 48, height: 100),
+                                            capture: {
+                defer { calls += 1 }
+                guard !frames.isEmpty else { throw PinContentError.copyFailed }
+                return frames[calls % frames.count]
+            }) { results.append($0) }
+            defer { session.cancelCapture() }
+            let (panel, auto, undo, done) = try scrollControls()
+            auto.performClick(nil)
+            done.performClick(nil)
+            for _ in 0..<200 where !done.isEnabled { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(auto.state, .off)
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertFalse(undo.isEnabled)
+            XCTAssertTrue(results.isEmpty)
+            let stopped = calls
+            done.performClick(nil)
+            for _ in 0..<200 where results.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(calls, stopped)
+            XCTAssertEqual(results.count, 1)
+            let result = try XCTUnwrap(results.first ?? nil)
+            XCTAssertEqual(result.dataProvider?.data as Data?, first.dataProvider?.data as Data?)
+        }
+    }
+
+    @MainActor
+    func testAutoScrollDiscardsCaptureAfterPauseSwitchAndCancel() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let next = try rows(Array(60..<160))
+        var delayed: CheckedContinuation<CGImage, Never>?
+        var calls = 0
+        var results: [Int] = []
+        let session = try ScrollCapture(first: first, screen: screen, frame: CGRect(x: 100, y: 100, width: 48, height: 100),
+                                        capture: {
+            calls += 1
+            if calls % 2 == 1 { return next }
+            return await withCheckedContinuation { delayed = $0 }
+        }) { results.append($0?.height ?? 0) }
+        defer { session.cancelCapture(); delayed?.resume(returning: next) }
+        let (panel, auto, undo, _) = try scrollControls()
+        for i in 0..<3 {
+            auto.performClick(nil)
+            for _ in 0..<200 where delayed == nil { try await Task.sleep(for: .milliseconds(10)) }
+            let reply = try XCTUnwrap(delayed)
+            switch i {
+            case 0: auto.performClick(nil)
+            case 1: NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            default: session.cancelCapture()
+            }
+            delayed = nil
+            reply.resume(returning: next)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(auto.state, .off)
+            XCTAssertFalse(undo.isEnabled)
+            XCTAssertTrue(panel.title.contains("1 段"))
+            XCTAssertEqual(calls, 2 * (i + 1))
+            XCTAssertEqual(results, i == 2 ? [0] : [])
+        }
+        XCTAssertFalse(panel.isVisible)
+    }
+
+    @MainActor
+    func testAutoScrollWaitsForStablePixelsAndStopsOnUndo() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let transient = try rows(Array(20..<120))
+        let stable = try rows(Array(60..<160))
+        var calls = 0
+        var result: CGImage?
+        let session = try ScrollCapture(first: first, screen: screen, frame: CGRect(x: 100, y: 100, width: 48, height: 100),
+                                        capture: { calls += 1; return calls == 1 ? transient : stable }) { result = $0 }
+        defer { session.cancelCapture() }
+        let (panel, auto, undo, done) = try scrollControls()
+        XCTAssertEqual(auto.state, .off)
+        XCTAssertEqual(calls, 0)
+        auto.performClick(nil)
+        for _ in 0..<300 where calls < 4 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThanOrEqual(calls, 4)
+        XCTAssertTrue(panel.title.contains("2 段 · 48 × 160"))
+        undo.performClick(nil)
+        XCTAssertEqual(auto.state, .off)
+        let stopped = calls
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(calls, stopped)
+        XCTAssertTrue(panel.title.contains("1 段 · 48 × 100"))
+        auto.performClick(nil)
+        done.performClick(nil)
+        for _ in 0..<200 where result == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(result?.dataProvider?.data as Data?, try rows(Array(0..<160)).dataProvider?.data as Data?)
+    }
+
     @MainActor
     func testSinglePinRecoveryAndFavoriteSurviveReopen() throws {
         _ = NSApplication.shared

@@ -58,7 +58,31 @@ struct ScrollStitcher {
 
     mutating func append(_ image: CGImage) throws -> Step {
         guard image.width == width, image.height == frameHeight else { return .unmatched }
-        let next = try Self.pixels(image)
+        return try append(pixels: Self.pixels(image))
+    }
+
+    // Keep only one candidate. Never compare a moving frame against the seam.
+    struct Sampler {
+        private var candidate: Data?
+        private var settled = false
+
+        mutating func observe(_ image: CGImage, into stitcher: inout ScrollStitcher) throws -> Step? {
+            guard image.width == stitcher.width, image.height == stitcher.frameHeight else {
+                throw PinContentError.copyFailed
+            }
+            let pixels = try ScrollStitcher.pixels(image)
+            guard pixels == candidate else {
+                candidate = pixels
+                settled = false
+                return nil
+            }
+            guard !settled else { return nil }
+            settled = true
+            return stitcher.append(pixels: pixels)
+        }
+    }
+
+    private mutating func append(pixels next: Data) -> Step {
         let previous = self.previous ?? lastFrame()
         guard previous != next else { return .same }
         let stride = width * 4, rows = frameHeight, minimum = max(24, rows / 5)

@@ -15,7 +15,7 @@ enum ScreenCapture {
 
     // 排除本进程的工作台、贴图和译文窗，避免隐藏窗口后靠固定延时猜测合成时机。
     @MainActor
-    static func freeze(_ screen: NSScreen) async throws -> CGImage {
+    static func freeze(_ screen: NSScreen, selection: CGRect? = nil) async throws -> CGImage {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else {
@@ -26,6 +26,15 @@ enum ScreenCapture {
         let config = SCStreamConfiguration()
         config.width = Int(screen.frame.width * screen.backingScaleFactor)
         config.height = Int(screen.frame.height * screen.backingScaleFactor)
+        if let selection {
+            let scale = screen.backingScaleFactor
+            guard let rect = ScreenshotGeometry.cropRect(selection: selection, screenSize: screen.frame.size,
+                imageSize: CGSize(width: config.width, height: config.height)) else { throw PinContentError.copyFailed }
+            config.sourceRect = rect.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+            config.width = Int(rect.width)
+            config.height = Int(rect.height)
+        }
+        try Task.checkCancellation()
         config.showsCursor = false
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
     }
