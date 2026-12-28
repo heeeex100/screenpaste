@@ -578,6 +578,82 @@ final class CaptureV06Tests: XCTestCase {
         XCTAssertEqual(result?.dataProvider?.data as Data?, try rows(Array(0..<140)).dataProvider?.data as Data?)
     }
 
+    func testGuideTracksUniqueContentWithoutAcceptingMovingFrames() throws {
+        let first = try rows(Array(0..<100))
+        var stitcher = try ScrollStitcher(first)
+        let guide = stitcher.guide
+        XCTAssertEqual(guide.origin - guide.target, 33)
+        var sampler = ScrollStitcher.Sampler()
+        for start in [12, 27, 33] {
+            let moving = try rows((start..<(start + 100)).map(UInt8.init))
+            XCTAssertNil(try sampler.observe(moving, into: &stitcher))
+            XCTAssertEqual(sampler.trackedRow, guide.origin - start)
+            XCTAssertEqual(stitcher.count, 1)
+        }
+        XCTAssertEqual(sampler.trackedRow, guide.target)
+        XCTAssertEqual(try sampler.observe(rows(Array(33..<133)), into: &stitcher), .added)
+        XCTAssertNil(sampler.trackedRow)
+        XCTAssertEqual(stitcher.guide.origin - stitcher.guide.target, 50)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?,
+                       try rows(Array(0..<133)).dataProvider?.data as Data?)
+        stitcher.undoLastPart()
+        XCTAssertEqual(stitcher.guide, guide)
+    }
+
+    func testGuideIgnoresAmbiguousBlankAndReversedMotion() throws {
+        let repeated = (0..<210).map { UInt8($0 % 12) }
+        let blank = [UInt8](repeating: 128, count: 100)
+        let unique = Array(UInt8(20)..<120)
+        for (first, next) in [(Array(repeated.prefix(100)), Array(repeated[20..<120])),
+                              (blank, blank), (unique, Array(0..<100))] {
+            var stitcher = try ScrollStitcher(rows(first))
+            var sampler = ScrollStitcher.Sampler()
+            XCTAssertNil(try sampler.observe(rows(next), into: &stitcher))
+            XCTAssertNil(sampler.trackedRow)
+        }
+    }
+
+    func testGuideUsesBodyBetweenFixedBarsAndAllowsMinimumOverlap() throws {
+        var stitcher = try ScrollStitcher(page(start: 0, footer: 12, rail: 6))
+        let initial = stitcher.guide
+        XCTAssertEqual(try stitcher.append(page(start: 30, footer: 12, rail: 6, thumb: 13)), .added)
+        XCTAssertEqual(stitcher.guide.target, 16 + 21)
+        XCTAssertEqual(stitcher.guide.origin, 16 + 63)
+        var sampler = ScrollStitcher.Sampler()
+        let next = try page(start: 72, footer: 12, rail: 6, thumb: 35)
+        XCTAssertNil(try sampler.observe(next, into: &stitcher))
+        XCTAssertEqual(sampler.trackedRow, stitcher.guide.target)
+        XCTAssertEqual(try sampler.observe(next, into: &stitcher), .added)
+        stitcher.undoLastPart()
+        stitcher.undoLastPart()
+        XCTAssertEqual(stitcher.guide, initial)
+        let tiny = try ScrollStitcher(rows(Array(0..<30))).guide
+        XCTAssertLessThanOrEqual(tiny.origin - tiny.target, 30 - 24)
+    }
+
+    @MainActor
+    func testGuideIsVisibleWithoutExtraManualCapture() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let frame = CGRect(x: screen.frame.midX - 160, y: screen.frame.midY - 120, width: 320, height: 240)
+        let first = try page(start: 0, header: 0, bodyRows: 240)
+        let session = try ScrollCapture(first: first, screen: screen, frame: frame, capture: {
+            XCTFail("手动模式下引导不应触发取屏")
+            return first
+        }) { _ in }
+        defer { session.cancelCapture() }
+        let outline = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.contentView?.identifier?.rawValue == "scroll.guide" })
+        XCTAssertTrue(outline.ignoresMouseEvents)
+        XCTAssertTrue(outline.frame.contains(frame))
+        let ruler = try XCTUnwrap(outline.contentView as? ScrollGuideView)
+        XCTAssertTrue(ruler.hasMarkers)
+        let small = ScrollGuideView(selection: CGRect(x: 0, y: 0, width: 320, height: 32), screen: screen.frame)
+        small.guide = try ScrollStitcher(rows(Array(0..<64))).guide
+        XCTAssertFalse(small.hasMarkers)
+        session.cancelCapture()
+        XCTAssertFalse(outline.isVisible)
+    }
+
     func testStableSamplesCanRecoverFromOverscroll() throws {
         var stitcher = try ScrollStitcher(rows(Array(0..<100)))
         var sampler = ScrollStitcher.Sampler()

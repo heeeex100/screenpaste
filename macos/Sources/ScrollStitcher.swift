@@ -86,10 +86,64 @@ struct ScrollStitcher {
         return try append(pixels: Self.pixels(image))
     }
 
+    private var minimumOverlap: Int { max(24, frameHeight / 5) }
+
+    /// Pixel rows measured from the top of the viewport, not the stitched image.
+    struct Guide: Equatable {
+        let origin: Int
+        let target: Int
+        let height: Int
+    }
+
+    var guide: Guide {
+        let body = frameHeight - headerRows - footerRows
+        // Leave room for unknown fixed bars on the first scroll.
+        let travel = min(body / (count == 1 ? 3 : 2), max(0, body - minimumOverlap) * 3 / 4)
+        let target = headerRows + (body - travel) / 2
+        return Guide(origin: target + travel, target: target, height: frameHeight)
+    }
+
+    // The guide is advisory. Follow a unique, detailed strip near the dot
+    // without changing the stitcher or running seam detection on moving frames.
+    private func trackedRow(in pixels: Data) -> Int? {
+        guard let previous else { return nil }
+        let anchor = guide.origin
+        let radius = min(64, (guide.target - headerRows) * 3 / 4, frameHeight - footerRows - anchor)
+        guard radius >= 6 else { return nil }
+        let stride = width * 4
+        let compared = (width - min(32, width / 12)) * 4
+        return previous.withUnsafeBytes { (old: UnsafeRawBufferPointer) -> Int? in
+            let source = old.baseAddress! + (anchor - radius) * stride
+            // Probe a changing row first. The anchor itself often falls on a blank line.
+            let changes = (1..<(radius * 2)).filter { i in
+                memcmp(source + (i - 1) * stride, source + i * stride, compared) != 0
+            }
+            guard changes.count >= 6 else { return nil }
+            let probe = changes[changes.count / 2] * stride
+            func locate(_ buffer: UnsafeRawBufferPointer) -> Int? {
+                var match: Int?
+                for row in (headerRows + radius)...(frameHeight - footerRows - radius) {
+                    let candidate = buffer.baseAddress! + (row - radius) * stride
+                    guard memcmp(source + probe, candidate + probe, compared) == 0,
+                          (0..<(radius * 2)).allSatisfy({
+                              memcmp(source + $0 * stride, candidate + $0 * stride, compared) == 0
+                          }) else { continue }
+                    guard match == nil else { return nil }
+                    match = row
+                }
+                return match
+            }
+            guard locate(old) == anchor,
+                  let row = pixels.withUnsafeBytes({ locate($0) }), row < anchor else { return nil }
+            return row
+        }
+    }
+
     // Keep only one candidate. Never compare a moving frame against the seam.
     struct Sampler {
         private var candidate: Data?
-        private var settled = false
+        private(set) var settled = false
+        private(set) var trackedRow: Int?
 
         mutating func observe(_ image: CGImage, into stitcher: inout ScrollStitcher) throws -> Step? {
             guard image.width == stitcher.width, image.height == stitcher.frameHeight else {
@@ -97,11 +151,13 @@ struct ScrollStitcher {
             }
             let pixels = try ScrollStitcher.pixels(image)
             guard pixels == candidate else {
+                trackedRow = stitcher.trackedRow(in: pixels)
                 candidate = pixels
                 settled = false
                 return nil
             }
             guard !settled else { return nil }
+            trackedRow = nil
             settled = true
             return stitcher.append(pixels: pixels)
         }
@@ -241,7 +297,7 @@ struct ScrollStitcher {
     private func match(rows: Range<Int>, old: UnsafeRawBufferPointer, new: UnsafeRawBufferPointer,
                        equal: (UnsafeRawBufferPointer, Int, Int) -> Bool) -> Int? {
         let start = rows.lowerBound
-        let minimum = max(24, frameHeight / 5)
+        let minimum = minimumOverlap
         guard rows.count > minimum else { return nil }
         var prefix = [Int](repeating: 0, count: rows.count)
         func advance(_ buffer: UnsafeRawBufferPointer, _ row: Int, _ length: Int) -> Int {

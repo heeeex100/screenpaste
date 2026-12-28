@@ -36,6 +36,65 @@ final class ScrollPreview: NSView {
     }
 }
 
+/// A non-interactive ruler on the existing outline. Prefer the outside gutters.
+final class ScrollGuideView: NSView {
+    override var isFlipped: Bool { true }
+    var guide: ScrollStitcher.Guide? { didSet { trackedRow = nil; needsDisplay = true } }
+    var trackedRow: Int? { didSet { if oldValue != trackedRow { needsDisplay = true } } }
+    private let inset: CGFloat
+    var hasMarkers: Bool {
+        guard let guide else { return false }
+        return CGFloat(guide.origin - guide.target) * (bounds.height - 4) / CGFloat(guide.height) >= 24
+    }
+
+    init(selection: CGRect, screen: CGRect) {
+        inset = selection.minX >= screen.minX + 16 || selection.maxX <= screen.maxX - 16 ? 16 : 2
+        super.init(frame: selection.insetBy(dx: -inset, dy: -2))
+        identifier = NSUserInterfaceItemIdentifier("scroll.guide")
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlAccentColor.setStroke()
+        let border = NSBezierPath(rect: bounds.insetBy(dx: inset - 1, dy: 1))
+        border.lineWidth = 2
+        border.stroke()
+        guard let guide, hasMarkers else { return }
+        let scale = (bounds.height - 4) / CGFloat(guide.height)
+        let target = 2 + CGFloat(guide.target) * scale
+        let origin = 2 + CGFloat(guide.origin) * scale
+        let current = 2 + CGFloat(trackedRow ?? guide.origin) * scale
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(0.55)
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = CGSize(width: 0, height: -1)
+        shadow.set()
+        for (x, direction) in [(CGFloat(7), CGFloat(1)), (bounds.width - 7, CGFloat(-1))] {
+            let arrow = NSBezierPath()
+            arrow.move(to: CGPoint(x: x + direction * 6, y: target))
+            arrow.line(to: CGPoint(x: x - direction * 4, y: target - 6))
+            arrow.line(to: CGPoint(x: x - direction * 4, y: target + 6))
+            arrow.close()
+            let arrived = abs(current - target) <= 9
+            NSColor.white.setStroke()
+            if !arrived {
+                NSColor.systemGreen.setFill()
+                arrow.fill()
+                arrow.stroke()
+            }
+            let dot = NSBezierPath(ovalIn: CGRect(x: x - 4.5, y: current - 4.5, width: 9, height: 9))
+            (arrived ? NSColor.systemGreen : .systemBlue).setFill()
+            dot.fill()
+            dot.lineWidth = 1.5
+            dot.stroke()
+            if abs(current - origin) > 11 {
+                NSBezierPath(ovalIn: CGRect(x: x - 3, y: origin - 3, width: 6, height: 6)).stroke()
+            }
+        }
+    }
+}
+
 /// Manual by default. Automatic sampling is limited to the selected viewport and the current session.
 @MainActor
 final class ScrollCapture: NSObject {
@@ -43,7 +102,8 @@ final class ScrollCapture: NSObject {
                                 backing: .buffered, defer: false)
     private let outline = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                   backing: .buffered, defer: false)
-    private let status = NSTextField(wrappingLabelWithString: "向下滚动，保留至少 20% 重叠，停稳后点「接下一段」。")
+    private let ruler: ScrollGuideView
+    private let status = NSTextField(wrappingLabelWithString: "")
     private let automatic = NSButton(checkboxWithTitle: "自动接图", target: nil, action: nil)
     private let preview = ScrollPreview()
     private static let compactHeight: CGFloat = 122
@@ -66,6 +126,7 @@ final class ScrollCapture: NSObject {
          completion: @escaping (CGImage?) -> Void) throws {
         stitcher = try ScrollStitcher(first)
         let originalFrame = screen.frame
+        ruler = ScrollGuideView(selection: frame, screen: originalFrame)
         let originalScale = screen.backingScaleFactor
         let selection = frame.offsetBy(dx: -originalFrame.minX, dy: -originalFrame.minY)
         self.capture = capture ?? {
@@ -114,6 +175,7 @@ final class ScrollCapture: NSObject {
         stack.orientation = .vertical
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
+        status.alignment = .center
         status.preferredMaxLayoutWidth = 320
         status.maximumNumberOfLines = 2
         panel.contentView = stack
@@ -133,10 +195,10 @@ final class ScrollCapture: NSObject {
         outline.backgroundColor = .clear
         outline.ignoresMouseEvents = true
         outline.hasShadow = false
-        outline.setFrame(frame.insetBy(dx: -2, dy: -2), display: true)
-        outline.contentView?.wantsLayer = true
-        outline.contentView?.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        outline.contentView?.layer?.borderWidth = 2
+        outline.setFrame(ruler.frame, display: true)
+        outline.contentView = ruler
+        ruler.guide = stitcher.guide
+        status.stringValue = scrollHint
         for window in [outline, panel] {
             window.hidesOnDeactivate = false
             window.level = .floating
@@ -151,8 +213,8 @@ final class ScrollCapture: NSObject {
         let origins = [
             CGPoint(x: x, y: frame.minY - size.height - 8),
             CGPoint(x: x, y: frame.maxY + 8),
-            CGPoint(x: frame.maxX + 8, y: y),
-            CGPoint(x: frame.minX - size.width - 8, y: y)
+            CGPoint(x: frame.maxX + 18, y: y),
+            CGPoint(x: frame.minX - size.width - 18, y: y)
         ]
         return origins.map { CGRect(origin: $0, size: size) }.first { bounds.contains($0) }
     }
@@ -210,11 +272,16 @@ final class ScrollCapture: NSObject {
         panel.title = "滚动长截图 · \(stitcher.count) 段 · \(stitcher.outputWidth) × \(stitcher.height)\(note)"
     }
 
+    private var scrollHint: String {
+        let motion = ruler.hasMarkers ? "向下滚动，让蓝点旁的内容移到绿箭头处。" : "选区较矮，请小幅向下滚动。"
+        return motion + "\n" + (automatic.state == .on ? "停稳后自动接图。" : "停稳后点「接下一段」。")
+    }
+
     @objc private func toggleAutomatic() {
         guard pending == nil, completion != nil else { return }
         guard automatic.state == .on else {
             stopSampling()
-            status.stringValue = "已暂停。停稳后可手动接下一段。"
+            status.stringValue = scrollHint
             return
         }
         guard sampling == nil else { return }
@@ -226,7 +293,7 @@ final class ScrollCapture: NSObject {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(contextChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        status.stringValue = "自动截取框内画面。向下滚动后停稳，保留至少 20% 重叠。"
+        status.stringValue = scrollHint
         next.isEnabled = false
         sampling = Task { [weak self] in await self?.sampleFrames() }
     }
@@ -241,6 +308,7 @@ final class ScrollCapture: NSObject {
         guard let sampling else { return }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        ruler.trackedRow = nil
         sampling.cancel()
         self.sampling = nil
         finishRequested = false
@@ -264,9 +332,9 @@ final class ScrollCapture: NSObject {
                 switch step {
                 case .added:
                     deadline = .now + .seconds(15)
-                    status.stringValue = "已自动接入。继续向下滚动，或完成钉住。"
+                    status.stringValue = scrollHint
                 case .same:
-                    status.stringValue = "自动接图中。向下滚动，保留至少 20% 重叠。"
+                    status.stringValue = scrollHint
                 case .unmatched:
                     status.stringValue = "未匹配。向上回滚一点，停稳后会自动重试。"
                 case .limit:
@@ -307,8 +375,17 @@ final class ScrollCapture: NSObject {
         }.value
         try Task.checkCancellation()
         sampler = sample
+        ruler.trackedRow = sample.trackedRow
+        if !finishRequested, ruler.hasMarkers, !sample.settled {
+            if let row = sample.trackedRow, row <= stitcher.guide.target {
+                status.stringValue = "可以停下了，等画面稳定后自动接图。"
+            } else {
+                status.stringValue = scrollHint
+            }
+        }
         if step == .added {
             stitcher = updated
+            ruler.guide = stitcher.guide
             refreshPreview()
             undo.isEnabled = !finishRequested
         }
@@ -319,9 +396,10 @@ final class ScrollCapture: NSObject {
         guard pending == nil, completion != nil, stitcher.count > 1 else { return }
         stopSampling()
         stitcher.undoLastPart()
+        ruler.guide = stitcher.guide
         refreshPreview()
         undo.isEnabled = stitcher.count > 1
-        status.stringValue = "已撤回。保留至少 20% 重叠后再接，必要时向上回滚。"
+        status.stringValue = "已撤回。网页位置未改变，请先回滚到上段内容附近。"
     }
 
     @objc private func appendFrame() {
@@ -346,8 +424,9 @@ final class ScrollCapture: NSObject {
                 stitcher = updated
                 switch step {
                 case .added:
+                    ruler.guide = stitcher.guide
                     refreshPreview()
-                    status.stringValue = "已拼接。继续向下滚动，或完成钉住。"
+                    status.stringValue = scrollHint
                 case .same: status.stringValue = "画面未变化，请先向下滚动。"
                 case .unmatched: status.stringValue = "未匹配。请回滚一点，或重新框选以避开动态内容。"
                 case .limit: status.stringValue = "已达到尺寸上限，请完成当前长截图。"
