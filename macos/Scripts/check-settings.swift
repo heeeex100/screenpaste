@@ -9,27 +9,36 @@ guard let id = Bundle(url: url)?.bundleIdentifier, id == "com.yangchenjie.mac-sc
     exit(2)
 }
 
-func openSettings() async throws -> CGWindowID {
+func openSettings() async throws -> (id: CGWindowID, visible: Bool) {
     let app = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
     try await Task.sleep(for: .seconds(2))
-    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-    let ids = (windows as? [[String: Any]] ?? []).compactMap { info -> CGWindowID? in
+    let windows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
+    let panels = (windows as? [[String: Any]] ?? []).compactMap { info -> (CGWindowID, Bool)? in
         guard info[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier,
               info[kCGWindowLayer as String] as? Int == 0,
               let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
-              (bounds["Height"] ?? 0) > 100 else { return nil }
-        return info[kCGWindowNumber as String] as? CGWindowID
+              (bounds["Height"] ?? 0) > 100,
+              let number = info[kCGWindowNumber as String] as? CGWindowID else { return nil }
+        return (number, info[kCGWindowIsOnscreen as String] as? Bool == true)
     }
-    guard ids.count == 1 else {
-        print("预期一扇设置窗口，实际显示 \(ids.count) 扇。")
+    guard panels.count == 1 else {
+        print("预期一扇设置窗口，实际创建 \(panels.count) 扇。")
         exit(1)
     }
-    return ids[0]
+    return panels[0]
 }
 
 let first = try await openSettings()
-guard try await openSettings() == first else {
+let reopened = try await openSettings()
+guard reopened.id == first.id else {
     print("重新打开应用没有复用原窗口。")
     exit(1)
 }
-print("冷启动和重新打开均只显示同一扇窗口。")
+if CommandLine.arguments.contains("--identity-only") {
+    print("冷启动和重新打开只创建同一扇窗口，未验证屏幕显示。")
+} else if first.visible && reopened.visible {
+    print("冷启动和重新打开均只显示同一扇窗口。")
+} else {
+    print("窗口编号一致，但系统未标记为可见。请检查是否锁屏或处于其他桌面。")
+    exit(2)
+}
