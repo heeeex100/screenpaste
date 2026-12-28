@@ -92,7 +92,8 @@ final class ScrollCapture: NSObject {
     }
 
     private func updateTitle() {
-        panel.title = "滚动长截图 · \(stitcher.count) 段 · \(stitcher.width) × \(stitcher.height)"
+        let note = stitcher.outputWidth < stitcher.width ? " · 已去滚动条" : ""
+        panel.title = "滚动长截图 · \(stitcher.count) 段 · \(stitcher.outputWidth) × \(stitcher.height)\(note)"
     }
 
     @objc private func toggleAutomatic() {
@@ -233,7 +234,7 @@ final class ScrollCapture: NSObject {
                 switch step {
                 case .added: status.stringValue = "已拼接。继续向下滚动，或完成钉住。"
                 case .same: status.stringValue = "画面未变化，请先向下滚动。"
-                case .unmatched: status.stringValue = "未拼接。请回滚一点，避开固定标题和滚动条。"
+                case .unmatched: status.stringValue = "未匹配。请回滚一点，或重新框选以避开动态内容。"
                 case .limit: status.stringValue = "已达到尺寸上限，请完成当前长截图。"
                 }
             } catch {

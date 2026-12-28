@@ -39,6 +39,108 @@ final class CaptureV06Tests: XCTestCase {
         XCTAssertFalse(text.panel.isVisible)
     }
 
+    private func page(start: Int, header: Int = 16, rail: Int = 0, thumb: Int = 0,
+                      bodyRows: Int = 84, rounded: Bool = false, changed: (x: Int, y: Int)? = nil) throws -> CGImage {
+        let width = 100 + rail, height = header + bodyRows
+        var pixels = Data(capacity: width * height * 4)
+        for y in 0..<height {
+            let row = y < header ? 230 + y % 20 : (start + y - header) % 230
+            for x in 0..<width {
+                let padding = rounded ? 2 : 0
+                let inset = rounded && (x == 100 || x == width - padding - 1) ? 2 : 0
+                let inThumb = x < width - padding && ((thumb + inset)..<(thumb + 22 - inset)).contains(y)
+                let value = x < 100 ? row : (inThumb ? 55 : 255)
+                let green = x == changed?.x && y == changed?.y ? 0 : 72
+                pixels.append(contentsOf: [UInt8(value), UInt8(green), 99, 255])
+            }
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: pixels as CFData))
+        return try XCTUnwrap(CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    func testStickyHeaderAndScrollbarJoinExactBodyAndUndo() throws {
+        for (header, rail) in [(16, 0), (0, 6), (16, 6)] {
+            let first = try page(start: 0, header: header, rail: rail)
+            let second = try page(start: 40, header: header, rail: rail, thumb: 14)
+            let third = try page(start: 80, header: header, rail: rail, thumb: 32)
+            var stitcher = try ScrollStitcher(first)
+            XCTAssertEqual(try stitcher.append(second), .added)
+            var sampler = ScrollStitcher.Sampler()
+            XCTAssertNil(try sampler.observe(third, into: &stitcher))
+            XCTAssertEqual(try sampler.observe(third, into: &stitcher), .added)
+            XCTAssertEqual(try stitcher.append(second), .unmatched)
+            let expected = try page(start: 0, header: header, bodyRows: 164)
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+            stitcher.undoLastPart()
+            XCTAssertEqual(try stitcher.append(second), .same)
+            XCTAssertEqual(try stitcher.append(third), .added)
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+            stitcher.undoLastPart()
+            stitcher.undoLastPart()
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, first.dataProvider?.data as Data?)
+        }
+    }
+
+    func testStickyHeaderNeverExcusesChangedBodyOrShortOverlap() throws {
+        let first = try page(start: 0, rail: 6)
+        var stitcher = try ScrollStitcher(first)
+        for change in [(99, 35), (98, 9), (60, 40), (104, 52)] {
+            XCTAssertEqual(try stitcher.append(page(start: 40, rail: 6, thumb: 20, changed: change)), .unmatched)
+        }
+        XCTAssertEqual(try stitcher.append(page(start: 61, rail: 6, thumb: 30)), .unmatched)
+        XCTAssertEqual(stitcher.count, 1)
+        XCTAssertEqual(try stitcher.append(page(start: 60, rail: 6, thumb: 28)), .added)
+    }
+
+    func testStripMustRemainIdenticalAndNeverBeCutFromARejectedFrame() throws {
+        let first = try page(start: 0, rail: 8, rounded: true)
+        var stitcher = try ScrollStitcher(first)
+        XCTAssertEqual(try stitcher.append(page(start: 40, rail: 8, thumb: 12)), .unmatched)
+        XCTAssertEqual(stitcher.outputWidth, 108)
+        XCTAssertEqual(try stitcher.append(page(start: 40, rail: 8, thumb: 12, rounded: true)), .added)
+        XCTAssertEqual(stitcher.outputWidth, 100)
+        XCTAssertEqual(try stitcher.append(page(start: 80, rail: 8, thumb: 8, rounded: true)), .unmatched)
+        XCTAssertEqual(try stitcher.append(page(start: 80, rail: 8, thumb: 26, rounded: true,
+                                               changed: (104, 35))), .unmatched)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?,
+                       try page(start: 0, bodyRows: 124).dataProvider?.data as Data?)
+        stitcher.undoLastPart()
+        XCTAssertEqual(stitcher.outputWidth, 108)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, first.dataProvider?.data as Data?)
+    }
+
+    func testStickyHeaderCannotMakeRepetitionUnique() throws {
+        let header = [UInt8](repeating: 244, count: 16)
+        let pattern = (0..<160).map { UInt8($0 % 12) }
+        var stitcher = try ScrollStitcher(rows(header + pattern[0..<84]))
+        XCTAssertEqual(try stitcher.append(rows(header + pattern[5..<89])), .unmatched)
+        XCTAssertEqual(stitcher.count, 1)
+    }
+
+    @MainActor
+    func testPanelReportsCroppedWidthAndRestoresItOnUndo() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try page(start: 0, rail: 6)
+        let next = try page(start: 40, rail: 6, thumb: 14)
+        let session = try ScrollCapture(first: first, screen: screen, frame: CGRect(x: 100, y: 100, width: 106, height: 100),
+                                        capture: { next }) { _ in }
+        defer { session.cancelCapture() }
+        let (panel, _, undo, done) = try scrollControls()
+        let stack = try XCTUnwrap(panel.contentView as? NSStackView)
+        let buttons = try XCTUnwrap(stack.arrangedSubviews.last as? NSStackView)
+        let append = try XCTUnwrap(buttons.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "接下一段" })
+        append.performClick(nil)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(panel.title.contains("2 段 · 100 × 140 · 已去滚动条"))
+        undo.performClick(nil)
+        XCTAssertTrue(panel.title.contains("1 段 · 106 × 100"))
+        XCTAssertFalse(panel.title.contains("已去滚动条"))
+    }
+
     func testStitchRecoversAfterMissAndPreservesExactPixels() throws {
         let original = try rows(Array(0..<100))
         var session = try ScrollStitcher(original)
