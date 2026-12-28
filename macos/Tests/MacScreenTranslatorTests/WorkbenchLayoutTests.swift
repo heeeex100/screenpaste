@@ -235,6 +235,11 @@ final class WorkbenchLayoutTests: XCTestCase {
         XCTAssertEqual(compactReader.selectedRange(), selection)
         XCTAssertEqual(panel.frame, frame)
         XCTAssertTrue(panel.translationFace === back)
+        // Esc restores the hidden SwiftUI host synchronously. Let AppKit present
+        // its compact layout before injecting a new mouse gesture.
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
         try await click(button)
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(back.isReading)
