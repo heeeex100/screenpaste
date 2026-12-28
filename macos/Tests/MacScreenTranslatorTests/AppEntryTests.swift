@@ -31,6 +31,34 @@ final class AppEntryTests: XCTestCase {
         XCTAssertTrue(visibility.settingsWindow?.isVisible == true)
     }
 
+    func testCommandCommaReusesSettingsAndReopensAfterClose() throws {
+        let app = NSApplication.shared
+        let oldMenus = (app.mainMenu, app.servicesMenu, app.windowsMenu)
+        let delegate = AppDelegate(store: TranslationStore(apiKey: ""))
+        let visibility = delegate.visibilityController
+        defer {
+            visibility.settingsWindow?.close()
+            (app.mainMenu, app.servicesMenu, app.windowsMenu) = oldMenus
+        }
+        delegate.setupMainMenu(app)
+        let menu = try XCTUnwrap(app.mainMenu)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: 0, context: nil, characters: ",", charactersIgnoringModifiers: ",",
+            isARepeat: false, keyCode: 43))
+        XCTAssertTrue(menu.performKeyEquivalent(with: event))
+        let settings = try XCTUnwrap(visibility.settingsWindow)
+        XCTAssertTrue(settings.isVisible)
+        XCTAssertGreaterThan(try XCTUnwrap(settings.contentView).fittingSize.height, 0)
+        XCTAssertFalse(delegate.applicationShouldHandleReopen(app, hasVisibleWindows: true))
+        XCTAssertTrue(menu.performKeyEquivalent(with: event))
+        XCTAssertTrue(visibility.settingsWindow === settings)
+        settings.performClose(nil)
+        XCTAssertNil(visibility.settingsWindow)
+        XCTAssertTrue(menu.performKeyEquivalent(with: event))
+        XCTAssertTrue(visibility.settingsWindow?.isVisible == true)
+        XCTAssertFalse(visibility.settingsWindow === settings)
+    }
+
     func testChangingSettingsPagePreservesWindowAndRestoresPreviewOnce() throws {
         _ = NSApplication.shared
         let visibility = AppVisibilityController()

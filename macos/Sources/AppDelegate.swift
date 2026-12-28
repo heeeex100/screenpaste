@@ -3,10 +3,20 @@ import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
 
-/// 管理应用生命周期，以及 SwiftUI Scene 之外的 AppKit 能力：菜单栏、全局快捷键和系统权限。
+// 直接启动 AppKit，由 AppVisibilityController 独占设置窗口的创建与复用。
+@main
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let store: TranslationStore
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        delegate.setupMainMenu(app)
+        withExtendedLifetime(delegate) { app.run() }
+    }
 
     override convenience init() {
         self.init(store: TranslationStore(archive: .local))
@@ -37,11 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let imageWindows = ImageTranslationWindows()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // `swift run` 启动的是普通可执行文件，不一定会自动采用 GUI 应用的激活策略。
-        // 显式设置后，输入框才能稳定接收键盘事件，而不是把输入继续发送给 Terminal。
-        // 保留 Dock 图标，关闭或隐藏窗口后仍可从 Dock 重新打开。
         visibilityController.appearance.apply()
-        NSApp.setActivationPolicy(.regular)
         pinBoard.showSearch = { [weak self] in self?.showPinSearch() }
         pinBoard.services = { [store] in store.pinServices() }
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
@@ -128,11 +134,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
     }
 
+    func setupMainMenu(_ app: NSApplication) {
+        let bar = NSMenu()
+        func submenu(_ title: String) -> NSMenu {
+            let menu = NSMenu(title: title)
+            bar.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+            return menu
+        }
+
+        let application = submenu("Capin")
+        application.addItem(withTitle: "关于 Capin", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        application.addItem(.separator())
+        application.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        application.addItem(.separator())
+        let services = NSMenu(title: "服务")
+        application.addItem(withTitle: "服务", action: nil, keyEquivalent: "").submenu = services
+        app.servicesMenu = services
+        application.addItem(.separator())
+        application.addItem(withTitle: "隐藏 Capin", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        application.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)),
+                            keyEquivalent: "h").keyEquivalentModifierMask = [.command, .option]
+        application.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        application.addItem(.separator())
+        application.addItem(withTitle: "退出 Capin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let edit = submenu("编辑")
+        edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z").keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "删除", action: #selector(NSText.delete(_:)), keyEquivalent: "")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let window = submenu("窗口")
+        window.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(withTitle: "全部移到前面", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        app.windowsMenu = window
+        app.mainMenu = bar
+    }
+
     func setupStatusItem() {
         // NSStatusItem 必须由 AppDelegate 强引用，否则创建后会立即从菜单栏消失。
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = Self.makeStatusIcon()
+            button.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "Capin")
             button.imagePosition = .imageOnly
             button.toolTip = "Capin 菜单"
         }
@@ -162,17 +211,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "退出 Capin", action: #selector(terminate), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
+        menu.addItem(withTitle: "退出 Capin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
     }
 
     @objc private func startScreenshot() {
         guard hotkeyEnabled, store.preview == nil else { showMainWindow(); return }
         captureRequested()
-    }
-
-    private static func makeStatusIcon() -> NSImage? {
-        NSImage(systemSymbolName: "viewfinder", accessibilityDescription: "Capin")
     }
 
     private func updateCaptureMenuTitle() {
@@ -320,10 +365,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         visibilityController.showSettings(store: store, setHotkeyEnabled: { [weak self] in
             self?.setHotkeyEnabled($0)
         })
-    }
-
-    @objc private func terminate() {
-        NSApp.terminate(nil)
     }
 
     func setHotkeyEnabled(_ enabled: Bool) {
