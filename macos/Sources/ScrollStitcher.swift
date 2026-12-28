@@ -261,10 +261,49 @@ struct ScrollStitcher {
         return nil
     }
 
-    func finish() throws -> CGImage {
+    struct Preview {
+        let image: CGImage
+        /// Fraction measured from the top, before adding any view padding.
+        let seam: CGFloat?
+    }
+
+    var addedRows: Int { count > 1 ? parts[count - 1].rows.count / (width * 4) : 0 }
+
+    func preview() throws -> Preview {
+        // Show the bottom on the first frame, then center on the newest join.
+        // Bound the intermediate crop even for very wide Retina captures.
+        let targetWidth = 624 // 312 points between the markers at 2×
+        let visible = min(height, max(48, outputWidth * 288 / targetWidth), max(2, 4_000_000 / outputWidth))
+        let join = height - footerRows - addedRows
+        let start = min(height - visible, max(0, join - visible / 2))
+        let seam = count > 1 ? CGFloat(join - start) / CGFloat(visible) : nil
+        let crop = try render(start..<(start + visible))
+        guard crop.width > targetWidth else { return Preview(image: crop, seam: seam) }
+        let scaledHeight = max(1, Int((CGFloat(visible * targetWidth) / CGFloat(outputWidth)).rounded()))
+        guard let context = CGContext(data: nil, width: targetWidth, height: scaledHeight,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw PinContentError.copyFailed
+        }
+        context.interpolationQuality = .high
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: targetWidth, height: scaledHeight))
+        guard let image = context.makeImage() else { throw PinContentError.copyFailed }
+        return Preview(image: image, seam: seam)
+    }
+
+    func finish() throws -> CGImage { try render(0..<height) }
+
+    private func render(_ range: Range<Int>) throws -> CGImage {
         let sourceStride = width * 4
-        var bytes = Data(capacity: outputWidth * height * 4)
-        func append(_ rows: Data) {
+        var bytes = Data(capacity: outputWidth * range.count * 4)
+        var offset = 0
+        func append(_ part: Data) {
+            let end = offset + part.count / sourceStride
+            defer { offset = end }
+            guard end > range.lowerBound, offset < range.upperBound else { return }
+            let lower = part.startIndex + max(0, range.lowerBound - offset) * sourceStride
+            let upper = part.startIndex + (min(end, range.upperBound) - offset) * sourceStride
+            let rows = part[lower..<upper]
             if scrollbar == nil {
                 bytes.append(rows)
             } else {
@@ -277,7 +316,7 @@ struct ScrollStitcher {
         for index in parts.indices { append(body(index)) }
         append(footer)
         guard let provider = CGDataProvider(data: bytes as CFData),
-              let image = CGImage(width: outputWidth, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+              let image = CGImage(width: outputWidth, height: range.count, bitsPerComponent: 8, bitsPerPixel: 32,
                                   bytesPerRow: outputWidth * 4, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                   provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)

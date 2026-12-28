@@ -1,5 +1,41 @@
 import AppKit
 
+private final class ScrollControls: NSStackView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+        super.draw(dirtyRect)
+    }
+}
+
+/// The marks live in the gutters, never in the stitched pixels.
+final class ScrollPreview: NSView {
+    var sample: ScrollStitcher.Preview? { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        guard let sample, let context = NSGraphicsContext.current?.cgContext else { return }
+        let image = sample.image
+        let scale = min((bounds.width - 20) / CGFloat(image.width), bounds.height / CGFloat(image.height))
+        let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                          width: size.width, height: size.height)
+        context.draw(image, in: rect)
+        guard let seam = sample.seam else { return }
+        let y = rect.maxY - seam * rect.height
+        NSColor.controlAccentColor.setFill()
+        for (x, direction) in [(rect.minX - 1, CGFloat(-1)), (rect.maxX + 1, CGFloat(1))] {
+            let marker = NSBezierPath()
+            marker.move(to: CGPoint(x: x, y: y))
+            marker.line(to: CGPoint(x: x + direction * 7, y: y + 5))
+            marker.line(to: CGPoint(x: x + direction * 7, y: y - 5))
+            marker.close()
+            marker.fill()
+        }
+    }
+}
+
 /// Manual by default. Automatic sampling is limited to the selected viewport and the current session.
 @MainActor
 final class ScrollCapture: NSObject {
@@ -9,6 +45,12 @@ final class ScrollCapture: NSObject {
                                   backing: .buffered, defer: false)
     private let status = NSTextField(wrappingLabelWithString: "向下滚动，保留至少 20% 重叠，停稳后点「接下一段」。")
     private let automatic = NSButton(checkboxWithTitle: "自动接图", target: nil, action: nil)
+    private let preview = ScrollPreview()
+    private static let compactHeight: CGFloat = 122
+    private static let expandedHeight = compactHeight + 10 + 144
+    private let disclosure = NSButton(title: "拼接预览", target: nil, action: nil)
+    private let delta = NSTextField(labelWithString: "")
+    private var rendering: Task<Void, Never>?
     private var sampling: Task<Void, Never>?
     private var finishRequested = false
     private let undo = NSButton(title: "撤回上一段", target: nil, action: nil)
@@ -50,19 +92,43 @@ final class ScrollCapture: NSObject {
         done.target = self
         done.action = #selector(finish)
         let buttons = NSStackView(views: [cancel, undo, next, done])
-        let stack = NSStackView(views: [automatic, status, buttons])
-        stack.wantsLayer = true
-        stack.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        let width = max(364, buttons.fittingSize.width + 32)
+        disclosure.target = self
+        disclosure.action = #selector(togglePreview)
+        disclosure.isBordered = false
+        disclosure.imagePosition = .imageTrailing
+        disclosure.toolTip = "展开或收起预览。两侧箭头指向最新接缝。"
+        delta.textColor = .secondaryLabelColor
+        delta.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        let options = NSStackView(views: [automatic, NSView(), delta, disclosure])
+        options.widthAnchor.constraint(equalToConstant: width - 32).isActive = true
+        preview.widthAnchor.constraint(equalToConstant: width - 32).isActive = true
+        preview.heightAnchor.constraint(equalToConstant: 144).isActive = true
+        preview.setAccessibilityElement(true)
+        preview.setAccessibilityRole(.image)
+        preview.setAccessibilityLabel("拼接预览")
+        // Reserve two lines so a longer status never moves the action buttons.
+        let message = NSStackView(views: [status])
+        message.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        let stack = ScrollControls(views: [options, preview, message, buttons])
         stack.orientation = .vertical
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16)
         status.preferredMaxLayoutWidth = 320
         status.maximumNumberOfLines = 2
         panel.contentView = stack
-        panel.setContentSize(NSSize(width: max(364, buttons.fittingSize.width + 32), height: 122))
-        panel.title = "滚动长截图 · 1 段"
         panel.isMovableByWindowBackground = true
-        panel.setFrame(PinPlacement.beside(frame, size: panel.frame.size, in: screen.visibleFrame), display: true)
+        let bounds = screen.visibleFrame
+        panel.setContentSize(NSSize(width: width, height: Self.expandedHeight))
+        let expanded = Self.placement(beside: frame, size: panel.frame.size, in: bounds)
+        if expanded == nil {
+            preview.isHidden = true
+            panel.setContentSize(NSSize(width: width, height: Self.compactHeight))
+        }
+        let location = expanded ?? Self.placement(beside: frame, size: panel.frame.size, in: bounds)
+            ?? PinPlacement.beside(frame, size: panel.frame.size, in: bounds)
+        panel.setFrame(location, display: true)
+        refreshPreview()
         outline.isOpaque = false
         outline.backgroundColor = .clear
         outline.ignoresMouseEvents = true
@@ -79,6 +145,53 @@ final class ScrollCapture: NSObject {
         }
     }
 
+    nonisolated static func placement(beside frame: CGRect, size: CGSize, in bounds: CGRect) -> CGRect? {
+        let x = min(max(frame.minX, bounds.minX), bounds.maxX - size.width)
+        let y = min(max(frame.maxY - size.height, bounds.minY), bounds.maxY - size.height)
+        let origins = [
+            CGPoint(x: x, y: frame.minY - size.height - 8),
+            CGPoint(x: x, y: frame.maxY + 8),
+            CGPoint(x: frame.maxX + 8, y: y),
+            CGPoint(x: frame.minX - size.width - 8, y: y)
+        ]
+        return origins.map { CGRect(origin: $0, size: size) }.first { bounds.contains($0) }
+    }
+
+    @objc private func togglePreview() {
+        let bounds = panel.screen?.visibleFrame ?? panel.frame
+        let old = panel.frame
+        preview.isHidden.toggle()
+        let height = preview.isHidden ? Self.compactHeight : Self.expandedHeight
+        panel.setContentSize(CGSize(width: old.width, height: height))
+        // Anchor the disclosure button while the preview expands beneath it.
+        let y = max(bounds.minY, min(old.maxY, bounds.maxY) - panel.frame.height)
+        panel.setFrameOrigin(CGPoint(x: old.minX, y: y))
+        refreshPreview()
+    }
+
+    private func refreshPreview() {
+        rendering?.cancel()
+        updateTitle()
+        disclosure.image = NSImage(systemSymbolName: preview.isHidden ? "chevron.down" : "chevron.up",
+                                   accessibilityDescription: preview.isHidden ? "展开" : "收起")
+        guard !preview.isHidden else {
+            preview.sample = nil
+            return
+        }
+        rendering = Task.detached(priority: .userInitiated) { [weak self, stitcher] in
+            guard !Task.isCancelled else { return }
+            let sample = try? stitcher.preview()
+            await self?.showPreview(sample)
+        }
+    }
+
+    private func showPreview(_ sample: ScrollStitcher.Preview?) {
+        guard !Task.isCancelled, completion != nil else { return }
+        preview.sample = sample
+        if sample == nil { delta.stringValue = "暂时无法预览" }
+        preview.setAccessibilityValue(sample == nil ? "暂时无法预览" : panel.title)
+    }
+
     func show() {
         outline.orderFrontRegardless()
         panel.orderFrontRegardless()
@@ -92,6 +205,7 @@ final class ScrollCapture: NSObject {
     }
 
     private func updateTitle() {
+        delta.stringValue = stitcher.count > 1 ? "新增 \(stitcher.addedRows) px" : ""
         let note = stitcher.outputWidth < stitcher.width ? " · 已去滚动条" : ""
         panel.title = "滚动长截图 · \(stitcher.count) 段 · \(stitcher.outputWidth) × \(stitcher.height)\(note)"
     }
@@ -195,7 +309,7 @@ final class ScrollCapture: NSObject {
         sampler = sample
         if step == .added {
             stitcher = updated
-            updateTitle()
+            refreshPreview()
             undo.isEnabled = !finishRequested
         }
         return step
@@ -205,7 +319,7 @@ final class ScrollCapture: NSObject {
         guard pending == nil, completion != nil, stitcher.count > 1 else { return }
         stopSampling()
         stitcher.undoLastPart()
-        updateTitle()
+        refreshPreview()
         undo.isEnabled = stitcher.count > 1
         status.stringValue = "已撤回。保留至少 20% 重叠后再接，必要时向上回滚。"
     }
@@ -230,9 +344,10 @@ final class ScrollCapture: NSObject {
                 }.value
                 try Task.checkCancellation()
                 stitcher = updated
-                updateTitle()
                 switch step {
-                case .added: status.stringValue = "已拼接。继续向下滚动，或完成钉住。"
+                case .added:
+                    refreshPreview()
+                    status.stringValue = "已拼接。继续向下滚动，或完成钉住。"
                 case .same: status.stringValue = "画面未变化，请先向下滚动。"
                 case .unmatched: status.stringValue = "未匹配。请回滚一点，或重新框选以避开动态内容。"
                 case .limit: status.stringValue = "已达到尺寸上限，请完成当前长截图。"
@@ -271,6 +386,8 @@ final class ScrollCapture: NSObject {
     }
 
     private func end(_ image: CGImage?) {
+        rendering?.cancel()
+        preview.sample = nil
         panel.orderOut(nil)
         outline.orderOut(nil)
         let callback = completion

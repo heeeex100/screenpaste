@@ -379,6 +379,121 @@ final class CaptureV06Tests: XCTestCase {
         panel.sendEvent(event)
     }
 
+    func testPreviewIsAnExactSliceAcrossTheLatestSeamAndUndo() throws {
+        let first = try page(start: 0, footer: 12, rail: 6)
+        var stitcher = try ScrollStitcher(first)
+        let initial = try stitcher.preview()
+        XCTAssertNil(initial.seam)
+        XCTAssertEqual(initial.image.width, 106)
+        XCTAssertEqual(initial.image.dataProvider?.data as Data?, (first.dataProvider!.data! as Data).suffix(106 * 48 * 4))
+        for i in 1...5 {
+            XCTAssertEqual(try stitcher.append(page(start: i * 8, footer: 12, rail: 6, thumb: i * 10)), .added)
+        }
+        for i in (1...5).reversed() {
+            let preview = try stitcher.preview()
+            XCTAssertEqual(stitcher.addedRows, 8)
+            XCTAssertEqual(preview.image.width, 100)
+            XCTAssertEqual(preview.image.height, 48)
+            XCTAssertEqual(try XCTUnwrap(preview.seam), 28.0 / 48, accuracy: 0.001)
+            let expected = try page(start: 0, footer: 12, bodyRows: 84 + i * 8)
+            XCTAssertEqual(preview.image.dataProvider?.data as Data?, (expected.dataProvider!.data! as Data).suffix(100 * 48 * 4))
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+            stitcher.undoLastPart()
+        }
+        XCTAssertEqual(try stitcher.preview().image.dataProvider?.data as Data?, initial.image.dataProvider?.data as Data?)
+    }
+
+    func testWidePreviewIsBoundedAndSidePlacementAvoidsSelection() throws {
+        let stitcher = try ScrollStitcher(rows(Array(0..<100), width: 1248))
+        let image = try stitcher.preview().image
+        XCTAssertEqual(image.width, 624)
+        XCTAssertEqual(image.height, 50)
+        let bounds = CGRect(x: -1440, y: -120, width: 1440, height: 800)
+        let size = CGSize(width: 364, height: 308)
+        for x in [-1440, -1000] {
+            let frame = CGRect(x: x, y: -120, width: 1000, height: 800)
+            let panel = try XCTUnwrap(ScrollCapture.placement(beside: frame, size: size, in: bounds))
+            XCTAssertTrue(bounds.contains(panel))
+            XCTAssertFalse(panel.intersects(frame))
+        }
+        XCTAssertNil(ScrollCapture.placement(beside: bounds, size: size, in: bounds))
+    }
+
+    @MainActor
+    func testCrowdedPanelStartsCompactAndLeavesPreviewUnchangedOnMiss() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let miss = try rows(Array(95..<195))
+        var calls = 0
+        let session = try ScrollCapture(first: first, screen: screen, frame: screen.visibleFrame,
+                                        capture: { calls += 1; return miss }) { _ in }
+        defer { session.cancelCapture() }
+        let (panel, _, _, done) = try scrollControls()
+        let stack = try XCTUnwrap(panel.contentView as? NSStackView)
+        let options = try XCTUnwrap(stack.arrangedSubviews.first as? NSStackView)
+        let toggle = try XCTUnwrap(options.arrangedSubviews.last as? NSButton)
+        let compact = panel.frame.height
+        toggle.performClick(nil)
+        XCTAssertGreaterThan(panel.frame.height, compact)
+        let view = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? ScrollPreview }.first)
+        for _ in 0..<200 where view.sample == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let original = try XCTUnwrap(view.sample?.image)
+        let buttons = try XCTUnwrap(stack.arrangedSubviews.last as? NSStackView)
+        let next = try XCTUnwrap(buttons.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "接下一段" })
+        next.performClick(nil)
+        for _ in 0..<200 where !done.isEnabled { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(view.sample?.image === original)
+        XCTAssertTrue(panel.title.contains("1 段"))
+        toggle.performClick(nil)
+        toggle.performClick(nil)
+        session.cancelCapture()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(view.sample)
+    }
+
+    @MainActor
+    func testScrollPanelShowsAcceptedPreviewWithoutExtraCapture() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let first = try rows(Array(0..<100))
+        let second = try rows(Array(60..<160))
+        var calls = 0
+        let frame = CGRect(x: screen.visibleFrame.minX + 20, y: screen.visibleFrame.minY + 20, width: 48, height: 100)
+        let session = try ScrollCapture(first: first, screen: screen, frame: frame,
+                                        capture: { calls += 1; return second }) { _ in }
+        defer { session.cancelCapture() }
+        let (panel, _, undo, done) = try scrollControls()
+        let stack = try XCTUnwrap(panel.contentView as? NSStackView)
+        let buttons = try XCTUnwrap(stack.arrangedSubviews.last as? NSStackView)
+        let next = try XCTUnwrap(buttons.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "接下一段" })
+        let options = try XCTUnwrap(stack.arrangedSubviews.first as? NSStackView)
+        let toggle = try XCTUnwrap(options.arrangedSubviews.last as? NSButton)
+        let preview = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? ScrollPreview }.first)
+        let originalFrame = panel.frame
+        XCTAssertFalse(frame.intersects(panel.frame))
+        next.performClick(nil)
+        for _ in 0..<200 where !done.isEnabled || preview.sample?.seam == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(panel.title.contains("2 段"))
+        let expected = try rows(Array(76..<124))
+        XCTAssertEqual(preview.sample?.image.dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+        toggle.performClick(nil)
+        XCTAssertNil(preview.sample)
+        XCTAssertLessThan(panel.frame.height, originalFrame.height)
+        toggle.performClick(nil)
+        XCTAssertEqual(panel.frame, originalFrame)
+        undo.performClick(nil)
+        for _ in 0..<200 where preview.sample == nil || preview.sample?.seam != nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(preview.sample?.image.dataProvider?.data as Data?, try rows(Array(52..<100)).dataProvider?.data as Data?)
+        XCTAssertEqual(calls, 1)
+        session.cancelCapture()
+        XCTAssertNil(preview.sample)
+    }
+
     @MainActor
     func testManualScrollCapturesOnlyOnDemandAndCompletesOnce() async throws {
         _ = NSApplication.shared
@@ -483,7 +598,8 @@ final class CaptureV06Tests: XCTestCase {
     private func scrollControls() throws -> (panel: NSWindow, auto: NSButton, undo: NSButton, done: NSButton) {
         let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title.hasPrefix("滚动长截图 ·") })
         let stack = try XCTUnwrap(panel.contentView as? NSStackView)
-        let auto = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "自动接图" })
+        let options = try XCTUnwrap(stack.arrangedSubviews.first as? NSStackView)
+        let auto = try XCTUnwrap(options.arrangedSubviews.compactMap { $0 as? NSButton }.first { $0.title == "自动接图" })
         let buttons = try XCTUnwrap(stack.arrangedSubviews.last as? NSStackView)
         let actions = buttons.arrangedSubviews.compactMap { $0 as? NSButton }
         return (panel, auto, try XCTUnwrap(actions.first { $0.title == "撤回上一段" }),
@@ -576,17 +692,21 @@ final class CaptureV06Tests: XCTestCase {
                                         capture: { calls += 1; return calls == 1 ? transient : stable }) { result = $0 }
         defer { session.cancelCapture() }
         let (panel, auto, undo, done) = try scrollControls()
+        let stack = try XCTUnwrap(panel.contentView as? NSStackView)
+        let preview = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? ScrollPreview }.first)
         XCTAssertEqual(auto.state, .off)
         XCTAssertEqual(calls, 0)
         auto.performClick(nil)
         for _ in 0..<300 where calls < 4 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertGreaterThanOrEqual(calls, 4)
+        XCTAssertEqual(preview.sample?.image.dataProvider?.data as Data?, try rows(Array(76..<124)).dataProvider?.data as Data?)
         XCTAssertTrue(panel.title.contains("2 段 · 48 × 160"))
         undo.performClick(nil)
         XCTAssertEqual(auto.state, .off)
         let stopped = calls
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertEqual(calls, stopped)
+        XCTAssertNil(preview.sample?.seam)
         XCTAssertTrue(panel.title.contains("1 段 · 48 × 100"))
         auto.performClick(nil)
         done.performClick(nil)
