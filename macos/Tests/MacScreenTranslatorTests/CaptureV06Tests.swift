@@ -39,12 +39,15 @@ final class CaptureV06Tests: XCTestCase {
         XCTAssertFalse(text.panel.isVisible)
     }
 
-    private func page(start: Int, header: Int = 16, rail: Int = 0, thumb: Int = 0,
+    private func page(start: Int, header: Int = 16, footer: Int = 0, rail: Int = 0, thumb: Int = 0,
                       bodyRows: Int = 84, rounded: Bool = false, changed: (x: Int, y: Int)? = nil) throws -> CGImage {
-        let width = 100 + rail, height = header + bodyRows
+        let width = 100 + rail, height = header + bodyRows + footer
         var pixels = Data(capacity: width * height * 4)
         for y in 0..<height {
-            let row = y < header ? 230 + y % 20 : (start + y - header) % 230
+            let row: Int
+            if y < header { row = 230 + y % 20 }
+            else if y >= height - footer { row = 210 + (y - height + footer) % 20 }
+            else { row = (start + y - header) % 230 }
             for x in 0..<width {
                 let padding = rounded ? 2 : 0
                 let inset = rounded && (x == 100 || x == width - padding - 1) ? 2 : 0
@@ -59,6 +62,71 @@ final class CaptureV06Tests: XCTestCase {
             bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    }
+
+    func testFixedFooterFollowsLastBodyRowAfterUndoAndRejoin() throws {
+        for (header, rail) in [(0, 0), (16, 0), (16, 8)] {
+            func frame(_ step: Int) throws -> CGImage {
+                try page(start: step * 40, header: header, footer: 12, rail: rail, thumb: step * 15, rounded: true)
+            }
+            let first = try frame(0)
+            var stitcher = try ScrollStitcher(first)
+            XCTAssertEqual(try stitcher.append(frame(1)), .added)
+            var sampler = ScrollStitcher.Sampler()
+            XCTAssertNil(try sampler.observe(frame(2), into: &stitcher))
+            XCTAssertEqual(try sampler.observe(frame(2), into: &stitcher), .added)
+            let expected = try page(start: 0, header: header, footer: 12, bodyRows: 164)
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+            XCTAssertEqual(try stitcher.append(frame(3)), .added)
+            stitcher.undoLastPart()
+            XCTAssertEqual(try stitcher.append(frame(2)), .same)
+            stitcher.undoLastPart()
+            XCTAssertEqual(try stitcher.append(frame(1)), .same)
+            XCTAssertEqual(try stitcher.append(frame(2)), .added)
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
+            stitcher.undoLastPart()
+            stitcher.undoLastPart()
+            XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, first.dataProvider?.data as Data?)
+        }
+    }
+
+    func testFixedFooterKeepsSharedBlankRowsInTheScrollingBody() throws {
+        let footer = [UInt8](repeating: 245, count: 12)
+        let body = (0..<164).map { i in
+            (78..<84).contains(i) || (118..<124).contains(i) ? UInt8(255) : UInt8(i)
+        }
+        var stitcher = try ScrollStitcher(rows(Array(body.prefix(84)) + footer))
+        XCTAssertEqual(try stitcher.append(rows(Array(body[40..<124]) + footer)), .added)
+        XCTAssertEqual(try stitcher.append(rows(Array(body.suffix(84)) + footer)), .added)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?,
+                       try rows(body + footer).dataProvider?.data as Data?)
+    }
+
+    func testFixedFooterRejectsPeriodicBodyAndResetsOnUndo() throws {
+        let footer = [UInt8](repeating: 245, count: 12)
+        let repeated = (0..<100).map { UInt8($0 % 12) }
+        var pattern = try ScrollStitcher(rows(Array(repeated.prefix(84)) + footer))
+        XCTAssertEqual(try pattern.append(rows(Array(repeated[5..<89]) + footer)), .unmatched)
+
+        var stitcher = try ScrollStitcher(rows(Array(0..<84) + footer))
+        XCTAssertEqual(try stitcher.append(rows(Array(40..<124) + footer)), .added)
+        stitcher.undoLastPart()
+        let next = Array(UInt8(40)..<84) + footer + Array(UInt8(124)..<164)
+        XCTAssertEqual(try stitcher.append(rows(next)), .added)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?,
+                       try rows(Array(0..<40) + next).dataProvider?.data as Data?)
+    }
+
+    func testFixedFooterCannotHideChangesOrCountTowardOverlap() throws {
+        var stitcher = try ScrollStitcher(page(start: 0, footer: 12))
+        XCTAssertEqual(try stitcher.append(page(start: 61, footer: 12)), .unmatched)
+        XCTAssertEqual(try stitcher.append(page(start: 40, footer: 12, changed: (99, 103))), .unmatched)
+        XCTAssertEqual(try stitcher.append(page(start: 40, footer: 12, changed: (99, 57))), .unmatched)
+        XCTAssertEqual(try stitcher.append(page(start: 60, footer: 12)), .added)
+        XCTAssertEqual(try stitcher.append(page(start: 80, footer: 12, changed: (0, 111))), .unmatched)
+        XCTAssertEqual(stitcher.count, 2)
+        let expected = try page(start: 0, footer: 12, bodyRows: 144)
+        XCTAssertEqual(try stitcher.finish().dataProvider?.data as Data?, expected.dataProvider?.data as Data?)
     }
 
     func testStickyHeaderAndScrollbarJoinExactBodyAndUndo() throws {
