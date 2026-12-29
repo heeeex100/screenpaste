@@ -4,8 +4,6 @@ import SwiftUI
 @MainActor
 final class ImageTranslationSession: ObservableObject {
     let image: CGImage
-    var isRegion = false
-    var uploadScope: String { isRegion ? "仅选中区域" : "整张图片" }
     let store: TranslationStore
     @Published var language: String
     @Published var style: TranslationStyle

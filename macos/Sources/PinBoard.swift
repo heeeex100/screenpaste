@@ -67,7 +67,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
 
     private func shelve(_ pin: ScreenPin, at point: CGPoint) {
         let panel = pin.panel
-        guard panel.isVisible, panel.shelf == nil, panel.inlineCanvas == nil, panel.region == nil,
+        guard panel.isVisible, panel.shelf == nil, panel.inlineCanvas == nil,
               !panel.ignoresMouseEvents, panel.translationFace?.isReading != true,
               let area = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame,
               let edge = PinEdge.near(point, in: area) else { return }
@@ -236,7 +236,6 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             guard imageTranslationEnabled != oldValue else { return }
             for pin in pins {
                 if !imageTranslationEnabled {
-                    pin.panel.region?.cancel()
                     pin.panel.translationFace?.turnBack(animated: false)
                 }
                 installMenu(on: pin.panel, pin: pin)
@@ -249,41 +248,13 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         translate(pin)
     }
 
-    @objc private func selectRegion(_ item: NSMenuItem) {
-        if let pin = item.representedObject as? ScreenPin { selectRegion(on: pin) }
-    }
-
-    private func selectRegion(on pin: ScreenPin) {
-        let panel = pin.panel
-        guard imageTranslationEnabled, panel.region == nil, panel.translationFace == nil,
-              finishInline(pin), let image = pin.content.image,
-              let surface = panel.contentView as? PinSurface else { return }
-        panel.contextPopover.close()
-        surface.stopInteraction()
-        let region = PinRegion(frame: surface.bounds, image: image) { [weak self, weak pin] crop, translate in
-            guard let self, let pin, pin.panel.region != nil else { return }
-            pin.panel.region?.dismiss()
-            pin.panel.region = nil
-            pin.panel.restorePinControls?()
-            guard let crop, pin.content.image === image else { return }
-            if translate { self.translate(pin, region: crop) }
-            else if !PinContent.writeImage(crop, to: self.pasteboard) { NSSound.beep() }
-        }
-        panel.region = region
-        surface.addSubview(region)
-        panel.makeKey()
-        panel.makeFirstResponder(nil)
-        panel.invalidateCursorRects(for: region)
-    }
-
-    func translate(_ pin: ScreenPin, region: CGImage? = nil) {
+    func translate(_ pin: ScreenPin) {
         guard imageTranslationEnabled, pins.contains(where: { $0 === pin }), pin.panel.translationFace == nil,
-              finishInline(pin), let image = region ?? pin.content.image,
+              finishInline(pin), let image = pin.content.image,
               let surface = pin.panel.contentView as? PinSurface, let glass = surface.glass else { return }
         guard let makeTranslation else { previewImage?(image); return }
         guard let session = makeTranslation(image, pin.panel) else { return }
         surface.stopInteraction()
-        session.isRegion = region != nil
         let face = PinTranslation(panel: pin.panel, front: glass, session: session, pasteboard: pasteboard)
         face.present { [weak self, weak pin] in
             if let pin { self?.close(pin) }
@@ -365,9 +336,6 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         }
         panel.hidePinControls = { [weak surface] in surface?.hideControls() }
         panel.restorePinControls = { [weak surface] in surface?.restoreControls() }
-        panel.selectRegion = { [weak self, weak pin] in
-            if let pin { self?.selectRegion(on: pin) }
-        }
         surface?.onTranslate = { [weak self, weak pin] in
             if let pin { self?.translate(pin) }
         }
@@ -426,7 +394,6 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         }
         if imageTranslationEnabled && pin.content.image != nil {
             add("图片翻译…", #selector(previewPinned(_:)))
-            add("局部翻译…  ⇧ 拖动", #selector(selectRegion(_:)))
         }
         add(pin.content.image == nil ? "打开翻译…" : "本地取字…", #selector(inspectPinned(_:)))
         menu.addItem(.separator())
@@ -720,7 +687,7 @@ private final class PinSurface: NSView {
     }
     private var showingOverlay: Bool {
         guard let panel = window as? PinPanel else { return false }
-        return panel.translationFace != nil || panel.region != nil
+        return panel.translationFace != nil
     }
     private lazy var translateButton: NSButton = {
         let button = NSButton(title: "", target: self, action: #selector(translatePin))
@@ -728,7 +695,7 @@ private final class PinSurface: NSView {
         button.imagePosition = .imageOnly
         button.setAccessibilityLabel("图片翻译")
         button.isHidden = true
-        button.toolTip = "图片翻译 · 按住 Shift 拖动可局部翻译"
+        button.toolTip = "翻译整张图片"
         button.controlSize = .small
         button.bezelStyle = .circular
         #if compiler(>=6.2)
@@ -754,8 +721,8 @@ private final class PinSurface: NSView {
         let button = NSButton(title: "", target: self, action: #selector(closePin))
         button.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭贴图")
         button.imagePosition = .imageOnly
-        button.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
-        button.controlSize = .small
+        button.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
+        button.controlSize = .regular
         button.bezelStyle = .circular
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
@@ -1067,9 +1034,12 @@ private final class PinSurface: NSView {
         let side = min(bounds.width, bounds.height)
         let size = min(side, max(14, min(24, floor(side * 0.5))))
         let inset = max(0, min(3, floor((side-size)/2)))
-        let origin = CGPoint(x: inset, y: bounds.maxY-size-inset)
-        closeButton.frame = NSRect(origin: origin, size: CGSize(width: size, height: size))
-        translateButton.frame = NSRect(x: bounds.maxX - size - inset, y: origin.y, width: size, height: size)
+        let closeSize = min(side, max(size, min(32, floor(side * 0.6))))
+        let closeInset = min(inset, floor((side - closeSize) / 2))
+        closeButton.frame = NSRect(x: closeInset, y: bounds.maxY - closeSize - closeInset,
+                                   width: closeSize, height: closeSize)
+        translateButton.frame = NSRect(x: bounds.maxX - size - inset, y: bounds.maxY - size - inset,
+                                       width: size, height: size)
         toolbar?.position(in: bounds)
         updateToolbar()
         refreshPointer()

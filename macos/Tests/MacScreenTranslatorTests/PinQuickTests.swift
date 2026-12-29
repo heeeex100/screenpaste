@@ -115,7 +115,23 @@ final class PinQuickTests: XCTestCase {
         panel.inlineCanvas?.cancelOperation(nil)
     }
 
-    func testRegionUploadCopyCancel() async throws {
+    func testLargerCloseButtonClosesOnlyThisPin() throws {
+        let board = PinBoard()
+        let pin = try sample(board)
+        defer { if pin.isVisible { board.close(pin) } }
+        let surface = try XCTUnwrap(pin.panel.contentView)
+        let close = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == "关闭贴图" })
+        XCTAssertGreaterThanOrEqual(close.frame.width, 32)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 32)
+        close.isHidden = false
+        XCTAssertTrue(surface.hitTest(CGPoint(x: 31, y: surface.bounds.maxY - 18)) === close)
+        close.performClick(nil)
+        XCTAssertFalse(pin.isVisible)
+        XCTAssertTrue(board.pins.isEmpty)
+    }
+
+    func testShiftDragMovesPinAndOnlyExplicitTranslationUsesWholeImage() async throws {
         let board = PinBoard()
         let paste = NSPasteboard.withUniqueName()
         board.pasteboard = paste
@@ -133,34 +149,27 @@ final class PinQuickTests: XCTestCase {
         store.confirmImageUpload = true
         board.imageTranslationEnabled = true
         board.makeTranslation = { source, _ in ImageTranslationSession(source, store: store) }
-        func select() throws {
-            try mouse(panel, .leftMouseDown, CGPoint(x: 180, y: 110), flags: .shift)
-            try mouse(panel, .leftMouseDragged, CGPoint(x: 60, y: 70))
-            try mouse(panel, .leftMouseUp, CGPoint(x: 60, y: 70))
-            XCTAssertEqual(panel.region?.selection, CGRect(x: 60, y: 70, width: 120, height: 40))
-        }
-        try select()
+        let menu = try XCTUnwrap(panel.contentView?.menu)
+        XCTAssertFalse(menu.items.contains { $0.title.contains("局部翻译") })
+        let origin = panel.frame.origin
+        let change = paste.changeCount
+        try mouse(panel, .leftMouseDown, CGPoint(x: 150, y: 90), flags: .shift)
+        try mouse(panel, .leftMouseDragged, CGPoint(x: 170, y: 90), flags: .shift)
+        try mouse(panel, .leftMouseUp, CGPoint(x: 150, y: 90), flags: .shift)
+        XCTAssertEqual(panel.frame.origin.x, origin.x + 20)
         XCTAssertNil(panel.translationFace)
-        panel.region?.commit(translate: false)
-        let png = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(paste.data(forType: .png))))
-        XCTAssertEqual(png.pixelsWide, image.width / 2)
-        XCTAssertEqual(png.pixelsHigh, image.height / 3)
-        XCTAssertGreaterThan(try XCTUnwrap(png.colorAt(x: 0, y: 0)?.usingColorSpace(.deviceGray)).whiteComponent, 0.95)
-        try select()
-        panel.region?.commit(translate: true)
+        XCTAssertEqual(paste.changeCount, change)
+        menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == "图片翻译…" }))
         let session = try XCTUnwrap(panel.translationFace?.session)
-        XCTAssertTrue(session.isRegion && session.confirming)
+        XCTAssertTrue(session.confirming)
         XCTAssertTrue(uploads.isEmpty)
         let task = try XCTUnwrap(session.send(.init(store)))
         await task.value
         XCTAssertEqual(uploads.count, 1)
-        XCTAssertEqual(uploads.first?.width, png.pixelsWide)
-        XCTAssertEqual(uploads.first?.height, png.pixelsHigh)
-        panel.translationFace?.turnBack(animated: false)
-        XCTAssertTrue(pin.content.image === image)
-        try select()
+        XCTAssertEqual(uploads.first?.width, image.width)
+        XCTAssertEqual(uploads.first?.height, image.height)
         board.imageTranslationEnabled = false
-        XCTAssertNil(panel.region)
-        XCTAssertEqual(uploads.count, 1)
+        XCTAssertNil(panel.translationFace)
+        XCTAssertTrue(pin.content.image === image)
     }
 }
