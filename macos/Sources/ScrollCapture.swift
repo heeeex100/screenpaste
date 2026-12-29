@@ -272,6 +272,10 @@ final class ScrollCapture: NSObject {
         panel.title = "滚动长截图 · \(stitcher.count) 段 · \(stitcher.outputWidth) × \(stitcher.height)\(note)"
     }
 
+    private var overlapHint: String? {
+        stitcher.shortOverlap.map { "重叠仅 \($0) 像素。请向上回滚一点，停稳后再接。" }
+    }
+
     private var scrollHint: String {
         let motion = ruler.hasMarkers ? "向下滚动，让蓝点旁的内容移到绿箭头处。" : "选区较矮，请小幅向下滚动。"
         return motion + "\n" + (automatic.state == .on ? "停稳后自动接图。" : "停稳后点「接下一段」。")
@@ -336,7 +340,7 @@ final class ScrollCapture: NSObject {
                 case .same:
                     status.stringValue = scrollHint
                 case .unmatched:
-                    status.stringValue = "未匹配。向上回滚一点，停稳后会自动重试。"
+                    status.stringValue = overlapHint ?? "未匹配。向上回滚一点，停稳后会自动重试。"
                 case .limit:
                     stopSampling()
                     status.stringValue = "已达到尺寸上限，请完成当前长截图。"
@@ -383,8 +387,8 @@ final class ScrollCapture: NSObject {
                 status.stringValue = scrollHint
             }
         }
+        if step != nil { stitcher = updated }
         if step == .added {
-            stitcher = updated
             ruler.guide = stitcher.guide
             refreshPreview()
             undo.isEnabled = !finishRequested
@@ -428,7 +432,7 @@ final class ScrollCapture: NSObject {
                     refreshPreview()
                     status.stringValue = scrollHint
                 case .same: status.stringValue = "画面未变化，请先向下滚动。"
-                case .unmatched: status.stringValue = "未匹配。请回滚一点，或重新框选以避开动态内容。"
+                case .unmatched: status.stringValue = overlapHint ?? "未匹配。请回滚一点，或重新框选以避开动态内容。"
                 case .limit: status.stringValue = "已达到尺寸上限，请完成当前长截图。"
                 }
             } catch {

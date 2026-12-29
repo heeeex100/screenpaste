@@ -13,10 +13,13 @@ struct ScrollStitcher {
         let thumbTop: Int
     }
     private var scrollbar: Scrollbar?
+    private var overlay: ScrollOverlay?
+    private var compactHeader: Data?
+    private(set) var shortOverlap: Int?
     private var headerRows = 0
     private var footerRows = 0
     private var parts: [Part]
-    var outputWidth: Int { width - (scrollbar?.width ?? 0) }
+    var outputWidth: Int { width - (scrollbar?.width ?? overlay?.width ?? 0) }
     private var previous: Data?
     var count: Int { parts.count }
 
@@ -44,11 +47,14 @@ struct ScrollStitcher {
 
     mutating func undoLastPart() {
         guard parts.count > 1 else { return }
+        shortOverlap = nil
         height -= parts.removeLast().rows.count / (width * 4)
         if count == 1 {
             headerRows = 0
             footerRows = 0
             scrollbar = nil
+            overlay = nil
+            compactHeader = nil
         }
         previous = nil
     }
@@ -74,7 +80,7 @@ struct ScrollStitcher {
             remaining -= body(start).count
         }
         var pixels = Data(capacity: size)
-        pixels.append(header)
+        pixels.append(compactHeader ?? header)
         pixels.append(body(start).dropFirst(-remaining))
         for part in parts[(start + 1)...] { pixels.append(part.rows) }
         pixels.append(footer)
@@ -82,6 +88,7 @@ struct ScrollStitcher {
     }
 
     mutating func append(_ image: CGImage) throws -> Step {
+        shortOverlap = nil
         guard image.width == width, image.height == frameHeight else { return .unmatched }
         return try append(pixels: Self.pixels(image))
     }
@@ -214,15 +221,18 @@ struct ScrollStitcher {
         let added: Range<Int>
         let header: Int
         let footer: Int
+        var collapsed = false
     }
 
     private mutating func append(pixels next: Data) -> Step {
+        shortOverlap = nil
         let previous = self.previous ?? lastFrame()
         guard previous != next else { return .same }
 
         // Lock the content width at the first seam. A later change must never
         // silently trim previously accepted content.
         var rail = scrollbar
+        var floating = overlay
         var thumbTop = 0
         if let rail {
             guard let current = Scrollbar.detect(next, width: width, height: frameHeight),
@@ -234,10 +244,24 @@ struct ScrollStitcher {
                   current.bar == old.bar, current.top > old.top {
             rail = current.bar
             thumbTop = current.top
+        } else if let floating {
+            thumbTop = parts[parts.count - 1].thumbTop
+            switch ScrollOverlay.detect(next, width: width, height: frameHeight) {
+            case .clear: break
+            case let .visible(bar, top) where bar == floating && top >= thumbTop: thumbTop = top
+            default: return .unmatched
+            }
+        } else if count == 1,
+                  case let .visible(bar, top) = ScrollOverlay.detect(next, width: width, height: frameHeight),
+                  case let .visible(old, origin) = ScrollOverlay.detect(previous, width: width, height: frameHeight),
+                  bar == old, top > origin {
+            floating = bar
+            thumbTop = top
         }
 
+        var insufficient: Int?
         let stride = width * 4
-        let compared = (width - (rail?.width ?? 0)) * 4
+        let compared = (width - (rail?.width ?? floating?.width ?? 0)) * 4
         let seam = previous.withUnsafeBytes { (old: UnsafeRawBufferPointer) in
             next.withUnsafeBytes { (new: UnsafeRawBufferPointer) -> Seam? in
                 func equal(_ buffer: UnsafeRawBufferPointer, _ row: Int, _ index: Int) -> Bool {
@@ -247,18 +271,18 @@ struct ScrollStitcher {
                 while top < frameHeight && equal(old, top, top) { top += 1 }
                 if top == frameHeight { return Seam(added: 0..<0, header: 0, footer: 0) }
 
-                func find(header: Int, footer: Int) -> Seam? {
+                func find(header: Int, footer: Int, removed: Int = 0) -> Seam? {
                     var end = frameHeight - footer
-                    guard let overlap = match(rows: header..<end, old: old, new: new, equal: equal)
+                    guard let overlap = match(rows: header..<end, old: old, new: new, removed: removed, insufficient: &insufficient, equal: equal)
                     else { return nil }
                     let offset = end - header - overlap
                     var start = header
-                    if count == 1 {
+                    if count == 1 && removed == 0 {
                         // Extend the alignment across shared whitespace at either edge.
                         while start > 0 && equal(old, start + offset - 1, start - 1) { start -= 1 }
                         while end < frameHeight && equal(old, end, end - offset) { end += 1 }
                     }
-                    return Seam(added: (end - offset)..<end, header: start, footer: frameHeight - end)
+                    return Seam(added: (end - offset)..<end, header: start, footer: frameHeight - end, collapsed: removed > 0)
                 }
 
                 if count == 1, let full = find(header: 0, footer: 0) { return full }
@@ -274,17 +298,38 @@ struct ScrollStitcher {
                 }
                 let fixed = 6...frameHeight / 3
                 if fixed.contains(top), let upper = find(header: top, footer: 0) { return upper }
-                guard fixed.contains(bottom) else { return nil }
-                if let lower = find(header: 0, footer: bottom) { return lower }
-                return fixed.contains(top) ? find(header: top, footer: bottom) : nil
+                if fixed.contains(bottom) {
+                    if let lower = find(header: 0, footer: bottom) { return lower }
+                    if fixed.contains(top), let both = find(header: top, footer: bottom) { return both }
+                }
+                // A compact navbar can remove uniform padding immediately
+                // above its divider. Never search arbitrary offsets in the body.
+                guard fixed.contains(top), width >= 32 else { return nil }
+                func solid(_ buffer: UnsafeRawBufferPointer, _ y: Int) -> Bool {
+                    let row = buffer.baseAddress! + y * stride
+                    return memcmp(row, row + 4, compared - 4) == 0
+                }
+                guard solid(new, top), solid(new, top - 1),
+                      (1...4).allSatisfy({ equal(old, top - $0, top - 1) }) else { return nil }
+                var divider = top
+                while divider < fixed.upperBound && equal(old, divider, top - 1) { divider += 1 }
+                let removed = divider - top
+                guard removed >= 4, equal(old, divider, top) else { return nil }
+                var bar = top + 1
+                while bar < top + 3 && equal(new, bar, top) && equal(old, bar + removed, top) { bar += 1 }
+                guard fixed.contains(bar + removed) else { return nil }
+                if let upper = find(header: bar, footer: 0, removed: removed) { return upper }
+                return fixed.contains(bottom) ? find(header: bar, footer: bottom, removed: removed) : nil
             }
         }
-        guard let seam else { return .unmatched }
+        guard let seam else { shortOverlap = insufficient; return .unmatched }
         guard !seam.added.isEmpty else { return .same }
         let total = height + seam.added.count
         guard Self.fits(width: width, height: total) else { return .limit }
         headerRows = seam.header
         footerRows = seam.footer
+        if count == 1 && seam.collapsed { compactHeader = next.prefix(seam.header * stride) }
+        overlay = floating
         scrollbar = rail
         let range = (seam.added.lowerBound * stride)..<(seam.added.upperBound * stride)
         parts.append(Part(rows: next.subdata(in: range), thumbTop: thumbTop))
@@ -295,6 +340,7 @@ struct ScrollStitcher {
 
     // KMP on every body row. Fixed rows never count toward the minimum overlap.
     private func match(rows: Range<Int>, old: UnsafeRawBufferPointer, new: UnsafeRawBufferPointer,
+                       removed: Int, insufficient: inout Int?,
                        equal: (UnsafeRawBufferPointer, Int, Int) -> Bool) -> Int? {
         let start = rows.lowerBound
         let minimum = minimumOverlap
@@ -307,12 +353,16 @@ struct ScrollStitcher {
         }
         for i in 1..<rows.count { prefix[i] = advance(new, start + i, prefix[i - 1]) }
         var matched = 0
-        for i in rows { matched = advance(old, i, matched) }
-        guard matched >= minimum, prefix[matched - 1] < minimum else { return nil }
+        for i in rows.dropFirst(removed) { matched = advance(old, i, matched) }
+        guard matched >= 8, prefix[matched - 1] < (matched < minimum ? 8 : minimum) else { return nil }
         var changes = 0
         for i in 1..<matched where !equal(new, start + i, start + i - 1) {
             changes += 1
-            if changes == 6 { return matched }
+            if changes == 6 {
+                if matched >= minimum { return matched }
+                insufficient = max(insufficient ?? 0, matched)
+                return nil
+            }
         }
         return nil
     }
@@ -360,7 +410,7 @@ struct ScrollStitcher {
             let lower = part.startIndex + max(0, range.lowerBound - offset) * sourceStride
             let upper = part.startIndex + (min(end, range.upperBound) - offset) * sourceStride
             let rows = part[lower..<upper]
-            if scrollbar == nil {
+            if outputWidth == width {
                 bytes.append(rows)
             } else {
                 for offset in stride(from: rows.startIndex, to: rows.endIndex, by: sourceStride) {
