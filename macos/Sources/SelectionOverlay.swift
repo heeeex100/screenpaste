@@ -34,6 +34,7 @@ final class SelectionOverlay: NSPanel {
         selectionView.supportsQuickScroll = action == .pinImage
         if action == .pinImage, let smart {
             selectionView.smart = smart
+            selectionView.regions = FrozenRegions(snapshot)
             selectionView.previous = previous
             acceptsMouseMovedEvents = true
         }
@@ -197,30 +198,54 @@ private final class SelectionView: NSView {
     var supportsQuickScroll = false
     private(set) var quickScroll = false
     var smart: SmartCapture?
+    var regions: FrozenRegions?
     var previous: CGRect?
     private var candidates: [CGRect] = []
     private var hoverTask: Task<Void, Never>?
-    private var candidate: CGRect? { candidates.first }
+    private var hoverPoint: CGPoint?
+    private var hoverWindow: SmartCapture.Window?
+    private var level = 0
+    private var candidate: CGRect? {
+        guard !candidates.isEmpty else { return nil }
+        let count = candidates.count
+        return candidates[((level % count) + count) % count]
+    }
     private var clicked: CGRect?
 
     func stopHover() {
         hoverTask?.cancel()
         hoverTask = nil
+        hoverPoint = nil
+        hoverWindow = nil
+        level = 0
         candidates = []
     }
 
     func hover(at point: CGPoint) {
         guard let smart, !quickScroll, !dragging, start == nil else { return }
+        let target = smart.front(at: point)
+        let sameWindow = target == hoverWindow
+        if sameWindow, let hoverPoint, abs(hoverPoint.x - point.x) <= 4, abs(hoverPoint.y - point.y) <= 4,
+           candidates.allSatisfy({ $0.contains(point) }) { return }
+        // Keep the current highlight while refining within the same target.
+        let retained = sameWindow ? candidate : nil
         stopHover()
         needsDisplay = true
-        guard let window = smart.front(at: point) else { return }
-        let frame = smart.local(window.frame)
+        guard let target else { return }
+        let frame = smart.local(target.frame)
         guard frame.width > 8 && frame.height > 8 else { return }
+        hoverPoint = point
+        hoverWindow = target
         candidates = [frame]
-        hoverTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-            let children = await Task.detached { smart.controls(at: point, in: window) }.value
-            guard let self, !Task.isCancelled, !children.isEmpty else { return }
+        if let retained, retained != frame, retained.contains(point) { candidates.insert(retained, at: 0) }
+        hoverTask = Task { [weak self, regions] in
+            do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
+            var children = await smart.controls(at: point, in: target)
+            guard !Task.isCancelled else { return }
+            if children.isEmpty, let regions {
+                children = await regions.regions(at: point, in: frame, screen: smart.screen.size)
+            }
+            guard let self, !Task.isCancelled else { return }
             self.candidates = children + [frame]
             self.needsDisplay = true
         }
@@ -241,9 +266,8 @@ private final class SelectionView: NSView {
         }
         guard !quickScroll, smart != nil, !dragging, modifiers.subtracting(.shift).isEmpty else { return false }
         if event.keyCode == 48, !candidates.isEmpty {
-            hoverTask?.cancel()
-            if event.modifierFlags.contains(.shift) { candidates.insert(candidates.removeLast(), at: 0) }
-            else { candidates.append(candidates.removeFirst()) }
+            // A quick Tab must survive an in-flight control lookup.
+            level += event.modifierFlags.contains(.shift) ? -1 : 1
             needsDisplay = true
             return true
         }
@@ -387,14 +411,23 @@ private final class SelectionView: NSView {
                 path.stroke()
             }
             var help = candidate == nil ? hint : "单击钉住高亮区域 · 拖动自由框选"
-            if candidates.count > 1 { help += " · Tab 切换范围" }
+            if candidates.count > 1, let candidate, let index = candidates.firstIndex(of: candidate) {
+                help += " · Tab 切换范围  \(index + 1)/\(candidates.count)"
+                if let image = frozen?.representations.first,
+                   let pixels = ScreenshotGeometry.cropRect(selection: candidate, screenSize: bounds.size,
+                               imageSize: CGSize(width: image.pixelsWide, height: image.pixelsHigh)) {
+                    help += " · \(Int(pixels.width)) × \(Int(pixels.height))"
+                }
+            }
             if quickScroll {
                 help = "长截图 · 框选滚动正文，避开固定栏 · S 切回钉住"
             } else {
                 if smart != nil && previous != nil { help += " · R 重截" }
                 if supportsQuickScroll { help += " · S 长截图" }
             }
-            badge(help + " · Esc 取消", at: CGPoint(x: bounds.midX, y: bounds.maxY-88), centered: true)
+            // Leave the target visible when pointing at a toolbar near the top.
+            let nearTop = hoverPoint.map { $0.y > bounds.maxY - 132 } ?? false
+            badge(help + " · Esc 取消", at: CGPoint(x: bounds.midX, y: nearTop ? 52 : bounds.maxY - 88), centered: true)
             return
         }
         let rect = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),

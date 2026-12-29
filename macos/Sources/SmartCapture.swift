@@ -3,7 +3,7 @@ import ApplicationServices
 
 /// Freeze the z-order before the overlay appears. Quartz uses a top-left global origin.
 struct SmartCapture {
-    struct Window {
+    struct Window: Equatable {
         let frame: CGRect
         let pid: pid_t
     }
@@ -35,8 +35,8 @@ struct SmartCapture {
     }
 
     // Only use an existing accessibility grant. No permission prompt or UI text access.
-    func controls(at point: CGPoint, in window: Window) -> [CGRect] {
-        guard AXIsProcessTrusted() else { return [] }
+    func controls(at point: CGPoint, in window: Window) async -> [CGRect] {
+        guard !Task.isCancelled, window.pid > 0, AXIsProcessTrusted() else { return [] }
         let app = AXUIElementCreateApplication(window.pid)
         AXUIElementSetMessagingTimeout(app, 0.08)
         var current: AXUIElement?
@@ -44,7 +44,7 @@ struct SmartCapture {
             Float(desktopTop - point.y - screen.minY), &current) == .success else { return [] }
         var frames: [CGRect] = []
         for _ in 0..<10 {
-            guard let element = current else { break }
+            guard !Task.isCancelled, let element = current else { break }
             AXUIElementSetMessagingTimeout(element, 0.08)
             var position: CFTypeRef?, size: CFTypeRef?, parent: CFTypeRef?
             var origin = CGPoint.zero, extent = CGSize.zero
