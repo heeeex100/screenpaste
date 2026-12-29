@@ -2,7 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import UniformTypeIdentifiers
 
-/// 默认截图松手钉住。只有选择多操作或识别入口时才显示选区工具条。
+/// 默认松手钉住。按住 Shift 松手时复用选区工具条进行精调。
 final class SelectionOverlay: NSPanel {
     private let selectionView = SelectionView(frame: .zero)
     private var completion: ((CaptureCommit?, NSRect) -> Void)?
@@ -29,9 +29,9 @@ final class SelectionOverlay: NSPanel {
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
-        selectionView.frozen = NSImage(cgImage: snapshot, size: screen.frame.size)
+        selectionView.snapshot = snapshot
         contentView = selectionView
-        selectionView.supportsQuickScroll = action == .pinImage
+        selectionView.pinCapture = action == .pinImage
         if action == .pinImage, let smart {
             selectionView.smart = smart
             selectionView.regions = FrozenRegions(snapshot)
@@ -49,76 +49,98 @@ final class SelectionOverlay: NSPanel {
             selectionView.released = { [weak self] in self?.commit(action) }
         } else {
             selectionView.doubleClicked = { [weak self] in self?.commit(action) }
-            let bar = NSStackView()
-            bar.spacing = 5
-            bar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
-            bar.wantsLayer = true
-            bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            bar.layer?.cornerRadius = 11
-            bar.layer?.shadowColor = NSColor.black.cgColor
-            bar.layer?.shadowOpacity = 0.24
-            bar.layer?.shadowRadius = 7
-            bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
-            // 长截图在主操作左侧，给右侧的识别和翻译按钮留出空间。
-            for (kind, title) in [(OutputKind.pinImage, "钉住"), (.scroll, "长截图"), (.copyImage, "复制"),
-                                  (.savePNG, "保存"), (.recognizeOnly, "识别并复制"),
-                                  (.translate, confirmImageUpload ? "确认翻译" : "直接翻译")] {
-                if kind == .translate && !allowTranslation { continue }
-                let button = NSButton(title: title + (kind == action ? " ↩" : ""), target: self, action: #selector(choose(_:)))
-                let symbol: String = switch kind {
-                case .scroll: "arrow.up.and.down"
-                case .pinImage: "pin"
-                case .copyImage: "doc.on.doc"
-                case .savePNG: "square.and.arrow.down"
-                case .recognizeOnly: "text.viewfinder"
-                case .translate: "character.bubble"
-                }
-                button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-                button.imagePosition = .imageLeading
-                button.bezelStyle = .rounded
-                button.controlSize = .large
-                if kind == action { button.bezelColor = .controlAccentColor }
-                button.tag = kind.rawValue
-                button.isEnabled = false
-                actions.append(button)
-                bar.addArrangedSubview(button)
-            }
-            let cancel = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "取消")!,
-                                  target: self, action: #selector(cancelSelection))
-            cancel.isBordered = false
-            cancel.toolTip = "取消截图  Esc"
-            bar.addArrangedSubview(cancel)
-            selectionView.addSubview(bar)
-            selectionView.changed = { [weak self] in
-                guard let self else { return }
-                let rect = self.selectionView.selection
-                self.actions.forEach { $0.isEnabled = rect != nil }
-                bar.isHidden = rect == nil
-                if let rect {
-                    let bounds = self.selectionView.bounds.insetBy(dx: 6, dy: 6)
-                    let compact = bounds.width < 710
-                    for button in self.actions {
-                        button.imagePosition = compact ? .imageOnly : .imageLeading
-                        button.toolTip = button.title
-                    }
-                    let size = bar.fittingSize
-                    // 让工具条靠近松手位置，即使选区很宽也不必把鼠标移回起点。
-                    bar.setFrameSize(size)
-                    bar.layoutSubtreeIfNeeded()
-                    let primary = self.actions.first { $0.tag == action.rawValue }
-                    let offset = primary.map { bar.convert($0.bounds, from: $0).midX } ?? size.width / 2
-                    var anchor = rect
-                    anchor.origin.x = self.selectionView.releasePoint.x - offset
-                    var frame = PinPlacement.beside(anchor, size: size, in: bounds)
-                    if self.selectionView.releasePoint.y > rect.midY, rect.maxY + 8 + size.height <= bounds.maxY {
-                        frame.origin.y = rect.maxY + 8
-                    }
-                    bar.frame = frame
-                    self.selectionView.actionFrame = bar.frame
-                }
-            }
-            bar.isHidden = true
+            installActions(action: action, allowTranslation: allowTranslation, confirmImageUpload: confirmImageUpload)
         }
+        if action == .pinImage {
+            // Ordinary drag-to-pin does not create or lay out a toolbar.
+            selectionView.prepareAdjustment = { [weak self] in
+                self?.installActions(action: .pinImage, allowTranslation: false, confirmImageUpload: true)
+            }
+        }
+    }
+
+    private func installActions(action: OutputKind, allowTranslation: Bool, confirmImageUpload: Bool) {
+        let bar = NSStackView()
+        bar.spacing = 5
+        bar.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        bar.wantsLayer = true
+        bar.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        bar.layer?.cornerRadius = 11
+        bar.layer?.shadowColor = NSColor.black.cgColor
+        bar.layer?.shadowOpacity = 0.24
+        bar.layer?.shadowRadius = 7
+        bar.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        // 长截图在主操作左侧，给右侧的识别和翻译按钮留出空间。
+        for (kind, title) in [(OutputKind.pinImage, "钉住"), (.scroll, "长截图"), (.copyImage, "复制"),
+                              (.savePNG, "保存"), (.recognizeOnly, "识别并复制"),
+                              (.translate, confirmImageUpload ? "确认翻译" : "直接翻译")] {
+            if action == .pinImage && ![.pinImage, .copyImage, .savePNG].contains(kind) { continue }
+            if kind == .translate && !allowTranslation { continue }
+            let button = NSButton(title: title + (kind == action ? " ↩" : ""), target: self, action: #selector(choose(_:)))
+            let symbol: String = switch kind {
+            case .scroll: "arrow.up.and.down"
+            case .pinImage: "pin"
+            case .copyImage: "doc.on.doc"
+            case .savePNG: "square.and.arrow.down"
+            case .recognizeOnly: "text.viewfinder"
+            case .translate: "character.bubble"
+            }
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.bezelStyle = .rounded
+            button.controlSize = .large
+            if kind == action { button.bezelColor = .controlAccentColor }
+            button.tag = kind.rawValue
+            button.isEnabled = false
+            actions.append(button)
+            bar.addArrangedSubview(button)
+        }
+        let cancel = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "取消")!,
+                              target: self, action: #selector(cancelSelection))
+        cancel.isBordered = false
+        cancel.toolTip = "取消截图  Esc"
+        bar.addArrangedSubview(cancel)
+        let compact = selectionView.bounds.width < (action == .pinImage ? 342 : 722)
+        for button in actions {
+            button.imagePosition = compact ? .imageOnly : .imageLeading
+            button.toolTip = button.title
+        }
+        let size = bar.fittingSize
+        bar.setFrameSize(size)
+        selectionView.addSubview(bar)
+        selectionView.changed = { [weak self] in
+            guard let self else { return }
+            let rect = self.selectionView.adjustment == nil ? self.selectionView.selection : nil
+            self.actions.forEach { $0.isEnabled = rect != nil }
+            bar.isHidden = rect == nil
+            if let rect {
+                let bounds = self.selectionView.bounds.insetBy(dx: 6, dy: 6)
+                if action == .pinImage {
+                    // Keep all handles accessible, even for a full-height crop.
+                    let x = min(bounds.maxX - size.width, max(bounds.minX, rect.maxX - size.width))
+                    let below = rect.minY - size.height - 12
+                    let above = rect.maxY + 12
+                    let y = below >= bounds.minY ? below : (above + size.height <= bounds.maxY
+                        ? above : rect.minY + 14)
+                    bar.setFrameOrigin(CGPoint(x: x, y: y))
+                    self.selectionView.actionFrame = bar.frame
+                    return
+                }
+                // 让工具条靠近松手位置，即使选区很宽也不必把鼠标移回起点。
+                bar.layoutSubtreeIfNeeded()
+                let primary = self.actions.first { $0.tag == action.rawValue }
+                let offset = primary.map { bar.convert($0.bounds, from: $0).midX } ?? size.width / 2
+                var anchor = rect
+                anchor.origin.x = self.selectionView.releasePoint.x - offset
+                var frame = PinPlacement.beside(anchor, size: size, in: bounds)
+                if self.selectionView.releasePoint.y > rect.midY, rect.maxY + 8 + size.height <= bounds.maxY {
+                    frame.origin.y = rect.maxY + 8
+                }
+                bar.frame = frame
+                self.selectionView.actionFrame = bar.frame
+            }
+        }
+        bar.isHidden = true
     }
 
     func present() {
@@ -195,7 +217,10 @@ final class SelectionOverlay: NSPanel {
 }
 
 private final class SelectionView: NSView {
-    var supportsQuickScroll = false
+    var pinCapture = false
+    var snapshot: CGImage?
+    var prepareAdjustment: (() -> Void)?
+    private var canAdjust: Bool { pinCapture && !quickScroll }
     private(set) var quickScroll = false
     var smart: SmartCapture?
     var regions: FrozenRegions?
@@ -255,7 +280,7 @@ private final class SelectionView: NSView {
 
     func shortcut(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if supportsQuickScroll, modifiers.isEmpty, [kVK_ANSI_S, kVK_F3].contains(Int(event.keyCode)) {
+        if pinCapture, modifiers.isEmpty, [kVK_ANSI_S, kVK_F3].contains(Int(event.keyCode)) {
             // Reuse this frozen frame. A held key must not change a drag's destination.
             guard !event.isARepeat, !dragging, start == nil else { return true }
             stopHover()
@@ -264,7 +289,7 @@ private final class SelectionView: NSView {
             needsDisplay = true
             return true
         }
-        guard !quickScroll, smart != nil, !dragging, modifiers.subtracting(.shift).isEmpty else { return false }
+        guard canAdjust, !dragging, modifiers.subtracting(.shift).isEmpty else { return false }
         if event.keyCode == 48, !candidates.isEmpty {
             // A quick Tab must survive an in-flight control lookup.
             level += event.modifierFlags.contains(.shift) ? -1 : 1
@@ -272,7 +297,7 @@ private final class SelectionView: NSView {
             return true
         }
         if event.keyCode == kVK_ANSI_R, let previous, bounds.contains(previous) {
-            guard !event.isARepeat, moving == nil else { return true }
+            guard !event.isARepeat, adjustment == nil else { return true }
             if modifiers.contains(.shift) {
                 setSelection(previous)
             } else {
@@ -280,7 +305,7 @@ private final class SelectionView: NSView {
             }
             return true
         }
-        guard let rect = selection, moving == nil else { return false }
+        guard let rect = selection, adjustment == nil else { return false }
         let step: CGFloat = modifiers.contains(.shift) ? 10 : 1
         switch Int(event.keyCode) {
         case kVK_LeftArrow: move(rect, dx: -step / pixelScale, dy: 0)
@@ -292,25 +317,27 @@ private final class SelectionView: NSView {
         return true
     }
 
-    private var moving: (point: CGPoint, rect: CGRect)?
+    private(set) var adjustment: (point: CGPoint, rect: CGRect, grip: SelectionGrip)?
+    private var resizeFocus: CGPoint?
     private var pixelScale: CGFloat {
-        guard let image = frozen?.representations.first, bounds.width > 0 else { return 1 }
-        return CGFloat(image.pixelsWide) / bounds.width
+        guard let snapshot, bounds.width > 0 else { return 1 }
+        return CGFloat(snapshot.width) / bounds.width
     }
 
     private func move(_ rect: CGRect, dx: CGFloat, dy: CGFloat) {
-        let scale = pixelScale
-        let x = max(0, min(bounds.width - rect.width, rect.minX + (dx * scale).rounded() / scale))
-        let y = max(0, min(bounds.height - rect.height, rect.minY + (dy * scale).rounded() / scale))
-        setSelection(CGRect(origin: CGPoint(x: x, y: y), size: rect.size))
+        setSelection(SelectionGrip.move.applying(to: rect, dx: dx, dy: dy, scale: pixelScale, bounds: bounds))
     }
 
     private func select(_ rect: CGRect) {
-        setSelection(rect)
+        setSelection(rect, preview: false)
         released?()
     }
 
-    private func setSelection(_ rect: CGRect) {
+    private func setSelection(_ rect: CGRect, preview: Bool = true) {
+        if preview {
+            prepareAdjustment?()
+            prepareAdjustment = nil
+        }
         stopHover()
         dragging = false
         start = rect.origin
@@ -324,13 +351,15 @@ private final class SelectionView: NSView {
     private var current: NSPoint?
     private var dragging = false
     private var pendingStart: CGPoint?
-    var frozen: NSImage?
     var hint = ""
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
-        if smart != nil, let selection {
-            addCursorRect(selection, cursor: moving == nil ? .openHand : .closedHand)
+        if canAdjust, let selection {
+            addCursorRect(SelectionGrip.move.hitBox(in: selection), cursor: adjustment == nil ? .openHand : .closedHand)
+            for grip in SelectionGrip.handles {
+                addCursorRect(grip.hitBox(in: selection).intersection(bounds), cursor: grip.cursor)
+            }
         }
     }
 
@@ -364,7 +393,8 @@ private final class SelectionView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     func reset() {
-        moving = nil
+        adjustment = nil
+        resizeFocus = nil
         clicked = nil
         start = nil; current = nil; dragging = false; pendingStart = nil
         window?.invalidateCursorRects(for: self)
@@ -378,17 +408,20 @@ private final class SelectionView: NSView {
         clicked = candidate?.contains(point) == true ? candidate : nil
         stopHover()
         pendingStart = nil
-        moving = nil
-        if let selection, selection.contains(point) {
-            if smart != nil {
-                if event.clickCount == 2 { released?() }
-                else {
-                    moving = (point, selection)
-                    window?.invalidateCursorRects(for: self)
-                }
-            } else if event.clickCount == 2 { doubleClicked?() }
-            else { pendingStart = point }
-            return
+        adjustment = nil
+        resizeFocus = nil
+        if let selection {
+            if canAdjust, let grip = (SelectionGrip.handles + [.move]).first(where: { $0.hitBox(in: selection).contains(point) }) {
+                if event.clickCount == 2 && grip == .move { released?(); return }
+                adjustment = (point, selection, grip)
+                changed?()
+                window?.invalidateCursorRects(for: self)
+                return
+            } else if !canAdjust && selection.contains(point) {
+                if event.clickCount == 2 { doubleClicked?() }
+                else { pendingStart = point }
+                return
+            }
         }
         beginSelection(at: point)
     }
@@ -407,9 +440,12 @@ private final class SelectionView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if let moving {
+        if let adjustment {
             let point = clampedPoint(event)
-            move(moving.rect, dx: point.x - moving.point.x, dy: point.y - moving.point.y)
+            let rect = adjustment.grip.applying(to: adjustment.rect, dx: point.x - adjustment.point.x,
+                dy: point.y - adjustment.point.y, scale: pixelScale, bounds: bounds)
+            if adjustment.grip != .move { resizeFocus = adjustment.grip.focus(in: rect, near: point) }
+            setSelection(rect)
             return
         }
         if let point = pendingStart {
@@ -424,22 +460,30 @@ private final class SelectionView: NSView {
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
-        if moving != nil {
+        if adjustment != nil {
             mouseDragged(with: event)
-            moving = nil
+            adjustment = nil
+            resizeFocus = nil
+            changed?()
+            needsDisplay = true
             window?.invalidateCursorRects(for: self)
             return
         }
         pendingStart = nil
         guard dragging else { return }
         current = clampedPoint(event)
+        let preview = canAdjust && event.modifierFlags.intersection([.shift, .control, .command, .option]) == .shift
         if let clicked, let start, let current, abs(start.x - current.x) < 3, abs(start.y - current.y) < 3 {
             self.clicked = nil
-            select(clicked)
+            if preview { setSelection(clicked) } else { select(clicked) }
             return
         }
         clicked = nil
         dragging = false
+        if preview, let selection {
+            setSelection(selection)
+            return
+        }
         changed?()
         needsDisplay = true
         if selection != nil { released?() }
@@ -451,8 +495,15 @@ private final class SelectionView: NSView {
     }
     override func keyDown(with event: NSEvent) { window?.keyDown(with: event) }
 
+    private func drawLoupe(at point: CGPoint, in rect: CGRect, dimensions: String) -> Bool {
+        guard let snapshot, let lens = CaptureLoupe(point: point, selection: rect, bounds: bounds,
+            imageSize: CGSize(width: snapshot.width, height: snapshot.height)) else { return false }
+        lens.draw(image: snapshot, caption: dimensions)
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        frozen?.draw(in: bounds)
+        if let snapshot { NSGraphicsContext.current?.cgContext.draw(snapshot, in: bounds) }
         let outside = NSBezierPath(rect: bounds)
         outside.windingRule = .evenOdd
         if let candidate { outside.append(NSBezierPath(rect: candidate)) }
@@ -472,9 +523,8 @@ private final class SelectionView: NSView {
             var help = candidate == nil ? hint : "单击钉住高亮区域 · 拖动自由框选"
             if candidates.count > 1, let candidate, let index = candidates.firstIndex(of: candidate) {
                 help += " · Tab 切换范围  \(index + 1)/\(candidates.count)"
-                if let image = frozen?.representations.first,
-                   let pixels = ScreenshotGeometry.cropRect(selection: candidate, screenSize: bounds.size,
-                               imageSize: CGSize(width: image.pixelsWide, height: image.pixelsHigh)) {
+                if let snapshot, let pixels = ScreenshotGeometry.cropRect(selection: candidate, screenSize: bounds.size,
+                               imageSize: CGSize(width: snapshot.width, height: snapshot.height)) {
                     help += " · \(Int(pixels.width)) × \(Int(pixels.height))"
                 }
             }
@@ -482,7 +532,7 @@ private final class SelectionView: NSView {
                 help = "长截图 · 框选滚动正文，避开固定栏 · S 切回钉住"
             } else {
                 if smart != nil && previous != nil { help += " · R 重截 · ⇧R 微调" }
-                if supportsQuickScroll { help += " · S 长截图" }
+                if pinCapture { help += " · ⇧ 松手调整 · S 长截图" }
             }
             // Leave the target visible when pointing at a toolbar near the top.
             let nearTop = hoverPoint.map { $0.y > bounds.maxY - 132 } ?? false
@@ -491,20 +541,36 @@ private final class SelectionView: NSView {
         }
         let rect = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
                           width: abs(current.x - start.x), height: abs(current.y - start.y))
-        if let image = frozen?.representations.first,
-           let pixels = ScreenshotGeometry.cropRect(selection: rect, screenSize: bounds.size,
-                             imageSize: CGSize(width: image.pixelsWide, height: image.pixelsHigh)) {
-            if smart != nil && !dragging {
-                let y = rect.maxY > bounds.maxY - 100 && rect.midY > bounds.midY ? 52 : bounds.maxY - 88
-                badge("上次选区  \(Int(pixels.width)) × \(Int(pixels.height))  ·  拖动选框  ·  方向键微调  ·  ↩ 钉住  ·  右键重选  ·  Esc 取消",
+        let adjusting = canAdjust && !dragging
+        (adjusting ? NSColor.controlAccentColor : NSColor.systemCyan).setStroke()
+        let outline = NSBezierPath(rect: rect)
+        outline.lineWidth = 2
+        outline.stroke()
+        if let snapshot, let pixels = ScreenshotGeometry.cropRect(selection: rect, screenSize: bounds.size,
+                imageSize: CGSize(width: snapshot.width, height: snapshot.height)) {
+            let dimensions = "\(Int(pixels.width)) × \(Int(pixels.height))"
+            if adjusting {
+                if adjustment == nil {
+                    for grip in SelectionGrip.handles {
+                        if min(rect.width, rect.height) < 24 && (grip.x == .middle || grip.y == .middle) { continue }
+                        let center = grip.focus(in: rect, near: CGPoint(x: rect.midX, y: rect.midY))
+                        let dot = NSBezierPath(ovalIn: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
+                        NSColor.white.setFill()
+                        dot.fill()
+                        dot.lineWidth = 1.5
+                        dot.stroke()
+                    }
+                }
+                if let resizeFocus, drawLoupe(at: resizeFocus, in: rect, dimensions: dimensions) { return }
+                let showBelow = rect.midY > bounds.midY && actionFrame.minY > 92
+                let y = showBelow ? 52 : bounds.maxY - 88
+                badge(dimensions + "  ·  拖动边角调整  ·  方向键微调  ·  右键重选  ·  Esc 取消",
                       at: CGPoint(x: bounds.midX, y: y), centered: true)
-                NSColor.controlAccentColor.setStroke()
-                let outline = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
-                outline.lineWidth = 2
-                outline.stroke()
                 return
             }
-            let title = (quickScroll ? "长截图 · " : "") + "\(Int(pixels.width)) × \(Int(pixels.height))"
+            if dragging, clicked == nil, drawLoupe(at: current, in: rect,
+                dimensions: (quickScroll ? "长图 · " : "") + dimensions) { return }
+            let title = (quickScroll ? "长截图 · " : "") + dimensions
                 + (dragging ? "" : "    ·    右键重选")
             let y = rect.maxY + 42 < bounds.maxY ? rect.maxY + 6 : rect.maxY - 40
             if dragging || actionFrame.minY < rect.minY {
@@ -513,8 +579,6 @@ private final class SelectionView: NSView {
                 badge(title, at: CGPoint(x: rect.minX, y: rect.minY - 38))
             }
         }
-        NSColor.systemCyan.setStroke()
-        let path = NSBezierPath(rect: rect); path.lineWidth = 2; path.stroke()
     }
 }
 
