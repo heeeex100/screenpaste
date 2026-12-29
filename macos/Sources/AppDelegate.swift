@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hotKeyRegistry: HotKeyRegistry<EventHotKeyRef>?
     private var eventHandler: EventHandlerRef?
     private var scrollCapture: ScrollCapture?
-    private var lastPinRegion: (screen: CGRect, frame: CGRect)?
+    private var pinHistory = PinCaptureHistory()
     private var selectionOverlay: SelectionOverlay?
     private var freezing = false
     private var screenshotItem: NSMenuItem?
@@ -453,9 +453,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             do {
                 // freeze 已排除本进程的窗口，保留工作台原有的可见性和层级。
                 let snapshot = try await ScreenCapture.freeze(screen)
+                let display = PinCaptureHistory.Display.current(screen)
+                let origin = screen.frame.origin
                 let overlay = SelectionOverlay(screen: screen, snapshot: snapshot, action: mode,
                                                smart: mode == .pinImage ? SmartCapture.snapshot(on: screen) : nil,
-                                               previous: lastPinRegion?.screen == screen.frame ? lastPinRegion?.frame : nil,
+                                               previous: display.flatMap { pinHistory.previous(on: $0) },
                                                allowTranslation: store.plugins.enabled(.image),
                                                confirmImageUpload: store.confirmImageUpload) { [weak self] result, frame in
                     guard let self else { return }
@@ -481,7 +483,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         do {
                             let pin = try self.pinBoard.pinImage(result.image)
                             self.pinBoard.reveal(pin, at: frame)
-                            self.lastPinRegion = (screen.frame, frame.offsetBy(dx: -screen.frame.minX, dy: -screen.frame.minY))
+                            if let display {
+                                self.pinHistory.remember(frame.offsetBy(dx: -origin.x, dy: -origin.y), on: display)
+                            }
                         } catch { self.showProblem("无法创建贴图，请重试。") }
                     case .recognizeOnly, .translate:
                         self.translationPanelController.hide()

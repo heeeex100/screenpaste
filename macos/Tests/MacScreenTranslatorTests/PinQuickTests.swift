@@ -124,7 +124,15 @@ final class PinQuickTests: XCTestCase {
             .first { $0.accessibilityLabel() == "关闭贴图" })
         XCTAssertGreaterThanOrEqual(close.frame.width, 32)
         XCTAssertGreaterThanOrEqual(close.frame.height, 32)
-        close.isHidden = false
+        func hover(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.enterExitEvent(with: type, location: close.frame.origin,
+                modifierFlags: [], timestamp: 0, windowNumber: pin.panel.windowNumber, context: nil,
+                eventNumber: 0, trackingNumber: 0, userData: nil))
+        }
+        surface.mouseExited(with: try hover(.mouseExited))
+        XCTAssertTrue(close.isHidden)
+        surface.mouseEntered(with: try hover(.mouseEntered))
+        XCTAssertFalse(close.isHidden)
         XCTAssertTrue(surface.hitTest(CGPoint(x: 31, y: surface.bounds.maxY - 18)) === close)
         close.performClick(nil)
         XCTAssertFalse(pin.isVisible)

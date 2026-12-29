@@ -63,3 +63,29 @@ struct SmartCapture {
         return frames
     }
 }
+
+/// Remember only local coordinates. Two displays may share a resolution or swap positions.
+struct PinCaptureHistory {
+    struct Display: Equatable {
+        let id: CGDirectDisplayID
+        let size: CGSize
+        let scale: CGFloat
+
+        @MainActor static func current(_ screen: NSScreen) -> Self? {
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+            return Self(id: id.uint32Value, size: screen.frame.size, scale: screen.backingScaleFactor)
+        }
+    }
+
+    private var entries: [CGDirectDisplayID: (display: Display, rect: CGRect)] = [:]
+
+    func previous(on display: Display) -> CGRect? {
+        guard let entry = entries[display.id], entry.display == display else { return nil }
+        return entry.rect
+    }
+
+    mutating func remember(_ rect: CGRect, on display: Display) {
+        guard rect.width > 8, rect.height > 8, CGRect(origin: .zero, size: display.size).contains(rect) else { return }
+        entries[display.id] = (display, rect)
+    }
+}

@@ -271,21 +271,53 @@ private final class SelectionView: NSView {
             needsDisplay = true
             return true
         }
-        if event.keyCode == 15, let previous, bounds.contains(previous) {
-            select(previous)
+        if event.keyCode == kVK_ANSI_R, let previous, bounds.contains(previous) {
+            guard !event.isARepeat, moving == nil else { return true }
+            if modifiers.contains(.shift) {
+                setSelection(previous)
+            } else {
+                select(selection ?? previous)
+            }
             return true
         }
-        return false
+        guard let rect = selection, moving == nil else { return false }
+        let step: CGFloat = modifiers.contains(.shift) ? 10 : 1
+        switch Int(event.keyCode) {
+        case kVK_LeftArrow: move(rect, dx: -step / pixelScale, dy: 0)
+        case kVK_RightArrow: move(rect, dx: step / pixelScale, dy: 0)
+        case kVK_UpArrow: move(rect, dx: 0, dy: step / pixelScale)
+        case kVK_DownArrow: move(rect, dx: 0, dy: -step / pixelScale)
+        default: return false
+        }
+        return true
+    }
+
+    private var moving: (point: CGPoint, rect: CGRect)?
+    private var pixelScale: CGFloat {
+        guard let image = frozen?.representations.first, bounds.width > 0 else { return 1 }
+        return CGFloat(image.pixelsWide) / bounds.width
+    }
+
+    private func move(_ rect: CGRect, dx: CGFloat, dy: CGFloat) {
+        let scale = pixelScale
+        let x = max(0, min(bounds.width - rect.width, rect.minX + (dx * scale).rounded() / scale))
+        let y = max(0, min(bounds.height - rect.height, rect.minY + (dy * scale).rounded() / scale))
+        setSelection(CGRect(origin: CGPoint(x: x, y: y), size: rect.size))
     }
 
     private func select(_ rect: CGRect) {
+        setSelection(rect)
+        released?()
+    }
+
+    private func setSelection(_ rect: CGRect) {
         stopHover()
         dragging = false
         start = rect.origin
         current = CGPoint(x: rect.maxX, y: rect.maxY)
+        window?.invalidateCursorRects(for: self)
         changed?()
         needsDisplay = true
-        released?()
     }
 
     private var start: NSPoint?
@@ -297,6 +329,9 @@ private final class SelectionView: NSView {
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
+        if smart != nil, let selection {
+            addCursorRect(selection, cursor: moving == nil ? .openHand : .closedHand)
+        }
     }
 
     private func badge(_ text: String, at position: CGPoint, centered: Bool = false) {
@@ -329,8 +364,10 @@ private final class SelectionView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     func reset() {
+        moving = nil
         clicked = nil
         start = nil; current = nil; dragging = false; pendingStart = nil
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
         changed?()
     }
@@ -341,8 +378,15 @@ private final class SelectionView: NSView {
         clicked = candidate?.contains(point) == true ? candidate : nil
         stopHover()
         pendingStart = nil
-        if selection?.contains(point) == true {
-            if event.clickCount == 2 { doubleClicked?() }
+        moving = nil
+        if let selection, selection.contains(point) {
+            if smart != nil {
+                if event.clickCount == 2 { released?() }
+                else {
+                    moving = (point, selection)
+                    window?.invalidateCursorRects(for: self)
+                }
+            } else if event.clickCount == 2 { doubleClicked?() }
             else { pendingStart = point }
             return
         }
@@ -353,6 +397,7 @@ private final class SelectionView: NSView {
         start = point
         current = start
         dragging = true
+        window?.invalidateCursorRects(for: self)
         changed?()
         needsDisplay = true
     }
@@ -362,6 +407,11 @@ private final class SelectionView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let moving {
+            let point = clampedPoint(event)
+            move(moving.rect, dx: point.x - moving.point.x, dy: point.y - moving.point.y)
+            return
+        }
         if let point = pendingStart {
             pendingStart = nil
             beginSelection(at: point)
@@ -374,6 +424,12 @@ private final class SelectionView: NSView {
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
+        if moving != nil {
+            mouseDragged(with: event)
+            moving = nil
+            window?.invalidateCursorRects(for: self)
+            return
+        }
         pendingStart = nil
         guard dragging else { return }
         current = clampedPoint(event)
@@ -389,7 +445,10 @@ private final class SelectionView: NSView {
         if selection != nil { released?() }
         else if smart != nil || quickScroll { reset(); hover(at: clampedPoint(event)) }
     }
-    override func rightMouseDown(with event: NSEvent) { reset() }
+    override func rightMouseDown(with event: NSEvent) {
+        reset()
+        hover(at: clampedPoint(event))
+    }
     override func keyDown(with event: NSEvent) { window?.keyDown(with: event) }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -422,7 +481,7 @@ private final class SelectionView: NSView {
             if quickScroll {
                 help = "长截图 · 框选滚动正文，避开固定栏 · S 切回钉住"
             } else {
-                if smart != nil && previous != nil { help += " · R 重截" }
+                if smart != nil && previous != nil { help += " · R 重截 · ⇧R 微调" }
                 if supportsQuickScroll { help += " · S 长截图" }
             }
             // Leave the target visible when pointing at a toolbar near the top.
@@ -435,6 +494,16 @@ private final class SelectionView: NSView {
         if let image = frozen?.representations.first,
            let pixels = ScreenshotGeometry.cropRect(selection: rect, screenSize: bounds.size,
                              imageSize: CGSize(width: image.pixelsWide, height: image.pixelsHigh)) {
+            if smart != nil && !dragging {
+                let y = rect.maxY > bounds.maxY - 100 && rect.midY > bounds.midY ? 52 : bounds.maxY - 88
+                badge("上次选区  \(Int(pixels.width)) × \(Int(pixels.height))  ·  拖动选框  ·  方向键微调  ·  ↩ 钉住  ·  右键重选  ·  Esc 取消",
+                      at: CGPoint(x: bounds.midX, y: y), centered: true)
+                NSColor.controlAccentColor.setStroke()
+                let outline = NSBezierPath(rect: rect.insetBy(dx: 1, dy: 1))
+                outline.lineWidth = 2
+                outline.stroke()
+                return
+            }
             let title = (quickScroll ? "长截图 · " : "") + "\(Int(pixels.width)) × \(Int(pixels.height))"
                 + (dragging ? "" : "    ·    右键重选")
             let y = rect.maxY + 42 < bounds.maxY ? rect.maxY + 6 : rect.maxY - 40
