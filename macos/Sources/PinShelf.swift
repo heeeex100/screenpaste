@@ -68,6 +68,14 @@ final class PinShelf {
     private let edge: PinEdge
     private(set) var area: CGRect
     private(set) var slot: CGRect
+    var anchor: CGPoint {
+        switch edge {
+        case .left: CGPoint(x: slot.minX + 1, y: slot.midY)
+        case .right: CGPoint(x: slot.maxX - 1, y: slot.midY)
+        case .top: CGPoint(x: slot.midX, y: slot.maxY - 1)
+        case .bottom: CGPoint(x: slot.midX, y: slot.minY + 1)
+        }
+    }
     private var motion: Task<Void, Never>?
     private enum Mode { case click, reorder, pull }
     private var mode = Mode.click

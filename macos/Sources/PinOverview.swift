@@ -4,6 +4,13 @@ import Combine
 /// Lay out the last row around the center. Once a cell gets too small,
 /// grow the scrollable canvas rather than shrinking the previews further.
 struct OverviewGrid {
+    static let header: CGFloat = 86
+    static let footer: CGFloat = 66
+
+    static func viewport(in panel: CGSize) -> CGSize {
+        CGSize(width: panel.width - 64, height: panel.height - header - footer)
+    }
+
     let count: Int
     let columns: Int
     let cell: CGSize
@@ -38,6 +45,8 @@ final class PinOverviewPanel: NSPanel {
     private var onDismiss: (() -> Void)?
     private let phase = OverviewPhase()
 
+    var selectedIDs: [UUID] { phase.selected }
+
     init(board: PinBoard, screen: NSScreen, onDismiss: @escaping () -> Void) {
         self.board = board
         self.onDismiss = onDismiss
@@ -58,9 +67,15 @@ final class PinOverviewPanel: NSPanel {
         material.blendingMode = .behindWindow
         material.material = .fullScreenUI
         material.state = .active
-        let view = PinOverview(board: board, phase: phase, screen: screen.frame) { [weak self] id in
-            self?.dismiss(selecting: id)
-        }
+        let view = PinOverview(board: board, phase: phase, screen: screen.frame,
+            dismiss: { [weak self] id in self?.dismiss(selecting: id) },
+            arrange: { [weak self] layout in
+                guard let self, !self.phase.closing else { return }
+                let ids = self.selectedIDs
+                self.dismiss(immediately: true)
+                if let layout { board.arrange(ids, as: layout, in: screen.visibleFrame) }
+                else { board.restoreArrangement() }
+            })
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         host.frame = material.bounds
@@ -104,6 +119,11 @@ final class PinOverviewPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            phase.commandClick = event.modifierFlags.contains(.command)
+        } else if event.type == .keyDown {
+            phase.commandClick = false
+        }
         if event.type == .keyDown, event.keyCode == 53,
            (firstResponder as? NSTextView)?.hasMarkedText() != true {
             dismiss()
@@ -148,6 +168,9 @@ final class PinOverviewPanel: NSPanel {
 private final class OverviewPhase: ObservableObject {
     let pointer = PassthroughSubject<CGPoint, Never>()
     @Published var expanded = false
+    @Published var selected: [UUID] = []
+    @Published var notice = ""
+    var commandClick = false
     var closing = false
 }
 
@@ -156,6 +179,7 @@ private struct PinOverview: View {
     @ObservedObject var phase: OverviewPhase
     let screen: CGRect
     let dismiss: (UUID?) -> Void
+    let arrange: (PinArrangement?) -> Void
     @State private var query = ""
     @State private var favorites = false
     @State private var scanning = false
@@ -164,6 +188,53 @@ private struct PinOverview: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var phrase: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func select(_ pin: ScreenPin) {
+        guard phase.commandClick || !phase.selected.isEmpty else { dismiss(pin.id); return }
+        guard pin.canArrange else {
+            phase.notice = pin.isEditing ? "请先完成编辑" : "请先翻回原图"
+            return
+        }
+        phase.notice = ""
+        if let index = phase.selected.firstIndex(of: pin.id) { phase.selected.remove(at: index) }
+        else { phase.selected.append(pin.id) }
+    }
+
+    @ViewBuilder private var controls: some View {
+        if phase.selected.isEmpty {
+            HStack(spacing: 16) {
+                Text(phase.notice.isEmpty ? "⌘ 点选多张排列     ·     回车定位第一张     ·     Esc 退出" : phase.notice)
+                    .foregroundStyle(.secondary)
+                if board.canRestoreArrangement {
+                    Button { arrange(nil) } label: { Label("还原上次排列", systemImage: "arrow.uturn.backward") }
+                        .buttonStyle(.bordered)
+                }
+            }.font(.callout)
+        } else {
+            HStack(spacing: 12) {
+                Text(phase.notice.isEmpty ? "已选 \(phase.selected.count) 张" : phase.notice)
+                    .monospacedDigit().foregroundStyle(.secondary)
+                Divider().frame(height: 18)
+                ForEach(PinArrangement.allCases, id: \.self) { layout in
+                    Button { arrange(layout) } label: {
+                        Label(layout.rawValue, systemImage: layout.symbol)
+                            .frame(minWidth: 58, minHeight: 24)
+                    }
+                    .disabled(phase.selected.count < 2)
+                    .help("按选择顺序" + layout.rawValue)
+                }
+                Divider().frame(height: 18)
+                Button {
+                    phase.selected = []
+                    phase.notice = ""
+                } label: { Image(systemName: "xmark.circle.fill").font(.title3) }
+                .buttonStyle(.plain).help("取消多选").accessibilityLabel("取消多选")
+            }
+            .buttonStyle(.bordered)
+            .padding(.horizontal, 16).padding(.vertical, 7)
+            .capinGlass()
+        }
+    }
 
     var body: some View {
         let pins = board.overviewMatches(phrase, favorites: favorites, found: found)
@@ -196,7 +267,7 @@ private struct PinOverview: View {
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(0.18)))
             }
-            .padding(.horizontal, 38).frame(height: 86)
+            .padding(.horizontal, 38).frame(height: OverviewGrid.header)
             GeometryReader { proxy in
                 let grid = OverviewGrid(count: pins.count, viewport: proxy.size)
                 ScrollView {
@@ -206,9 +277,10 @@ private struct PinOverview: View {
                             let center = grid.center(index)
                             let source = pin.panel.shelf?.tab.frame ?? pin.contentFrame
                             let fly = !reduceMotion && pin.isVisible && screen.contains(CGPoint(x: source.midX, y: source.midY))
-                            let origin = CGPoint(x: source.midX - screen.minX - 32, y: screen.maxY - source.midY - 86)
+                            let origin = CGPoint(x: source.midX - screen.minX - 32, y: screen.maxY - source.midY - OverviewGrid.header)
                             OverviewTile(pin: pin, size: grid.cell, pointer: phase.pointer,
-                                select: { dismiss(pin.id) }, favorite: { board.changeFavorite(pin) },
+                                number: phase.selected.firstIndex(of: pin.id).map { $0 + 1 },
+                                select: { select(pin) }, favorite: { board.changeFavorite(pin) },
                                 close: {
                                     board.close(pin)
                                     if board.pins.isEmpty { dismiss(nil) }
@@ -230,10 +302,15 @@ private struct PinOverview: View {
                     }
                 }
             }.padding(.horizontal, 32)
-            Text("回车定位第一张     ·     Esc 退出总览").font(.callout).foregroundStyle(.secondary).frame(height: 54)
+            controls.frame(height: OverviewGrid.footer - 12).padding(.bottom, 12)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: phase.selected.isEmpty)
         }
         .background(Color.black.opacity(0.36).onTapGesture { dismiss(nil) })
         .environment(\.colorScheme, .dark)
+        .onChange(of: board.searchRevision) { _, _ in
+            guard !phase.selected.isEmpty else { return }
+            phase.selected.removeAll { id in !board.pins.contains { $0.id == id && $0.canArrange } }
+        }
         .onChange(of: phase.expanded) { _, expanded in if expanded { focused = true } }
         .task(id: SearchRun(query: phrase, changes: board.searchRevision)) {
             found = [:]
@@ -267,6 +344,7 @@ private struct OverviewTile: View {
     let pin: ScreenPin
     let size: CGSize
     let pointer: PassthroughSubject<CGPoint, Never>
+    let number: Int?
     let select: () -> Void
     let favorite: () -> Void
     let close: () -> Void
@@ -294,7 +372,7 @@ private struct OverviewTile: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(hover ? 0.92 : 0.24), lineWidth: hover ? 2 : 1))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(number != nil ? Color.cyan : .white.opacity(hover ? 0.92 : 0.24), lineWidth: number != nil ? 3 : (hover ? 2 : 1)))
                 .shadow(color: .black.opacity(0.32), radius: hover ? 15 : 8, y: 5)
                 .frame(width: min(width, max(150, previewWidth)), height: max(56, previewHeight))
                 .contentShape(Rectangle())
@@ -308,6 +386,14 @@ private struct OverviewTile: View {
             }.font(.callout).frame(height: 20).onTapGesture(perform: select)
         }
         .frame(width: min(width, max(150, previewWidth)))
+        .overlay(alignment: .topLeading) {
+            if let number {
+                Text(String(number)).font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.black).frame(width: 28, height: 28)
+                    .background(.cyan, in: Circle()).shadow(radius: 3)
+                    .padding(8).allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             HStack(spacing: 4) {
                 Button(action: favorite) {

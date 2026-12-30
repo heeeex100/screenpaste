@@ -70,7 +70,9 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         }
     }
 
-    private func shelve(_ pin: ScreenPin, at point: CGPoint) {
+    var arrangementUndo: [PinPlacementSnapshot] = []
+
+    func shelve(_ pin: ScreenPin, at point: CGPoint) {
         let panel = pin.panel
         guard panel.isVisible, panel.shelf == nil, panel.inlineCanvas == nil,
               !panel.ignoresMouseEvents, panel.translationFace?.isReading != true,
@@ -314,6 +316,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         pin.panel.shelf?.detach(show: false)
         pin.panel.translationFace?.turnBack(animated: false)
         remember(pin)
+        arrangementUndo.removeAll { $0.id == pin.id }
         pins.remove(at: index)
         pin.inspector.cancel()
         pin.detail?.close()

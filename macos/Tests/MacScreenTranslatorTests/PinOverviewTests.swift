@@ -154,9 +154,9 @@ extension PinOverviewTests {
             try bitmap.representation(using: .png, properties: [:])?.write(to:
                 URL(fileURLWithPath: folder).appendingPathComponent("overview.png"))
         }
-        let grid = OverviewGrid(count: 4, viewport: CGSize(width: panel.frame.width - 64, height: panel.frame.height - 140))
+        let grid = OverviewGrid(count: 4, viewport: OverviewGrid.viewport(in: panel.frame.size))
         let point = grid.center(0)
-        let location = CGPoint(x: point.x + 32, y: panel.frame.height - point.y - 86)
+        let location = CGPoint(x: point.x + 32, y: panel.frame.height - point.y - OverviewGrid.header)
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
@@ -192,9 +192,9 @@ extension PinOverviewTests {
         defer { panel.dismiss(immediately: true) }
         panel.present()
         try await Task.sleep(for: .milliseconds(500))
-        let grid = OverviewGrid(count: 2, viewport: CGSize(width: panel.frame.width - 64, height: panel.frame.height - 140))
+        let grid = OverviewGrid(count: 2, viewport: OverviewGrid.viewport(in: panel.frame.size))
         let origin = grid.center(0)
-        let center = CGPoint(x: origin.x + 32, y: panel.frame.height - origin.y - 86)
+        let center = CGPoint(x: origin.x + 32, y: panel.frame.height - origin.y - OverviewGrid.header)
         let halfHeight = min((grid.cell.width - 40) / 4, (grid.cell.height - 68) / 2)
         let corner = CGPoint(x: center.x + halfHeight * 2, y: center.y + halfHeight + 16)
         func send(_ type: NSEvent.EventType, _ location: CGPoint) throws {
