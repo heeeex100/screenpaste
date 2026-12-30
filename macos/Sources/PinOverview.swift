@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 /// Lay out the last row around the center. Once a cell gets too small,
 /// grow the scrollable canvas rather than shrinking the previews further.
@@ -50,6 +51,7 @@ final class PinOverviewPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
+        acceptsMouseMovedEvents = true
         animationBehavior = .none
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let material = NSVisualEffectView(frame: CGRect(origin: .zero, size: frame.size))
@@ -96,8 +98,8 @@ final class PinOverviewPanel: NSPanel {
     }
 
     private func setExpanded(_ expanded: Bool) {
-        // SwiftUI's display clock can stop while the screen is locked.
-        let animate = occlusionState.contains(.visible) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // A newly ordered panel can still be reported as occluded until its first frame.
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         withAnimation(animate ? .easeInOut(duration: 0.19) : nil) { phase.expanded = expanded }
     }
 
@@ -106,6 +108,10 @@ final class PinOverviewPanel: NSPanel {
            (firstResponder as? NSTextView)?.hasMarkedText() != true {
             dismiss()
             return
+        }
+        if event.type == .mouseMoved {
+            let point = event.locationInWindow
+            phase.pointer.send(CGPoint(x: point.x, y: frame.height - point.y))
         }
         super.sendEvent(event)
     }
@@ -140,6 +146,7 @@ final class PinOverviewPanel: NSPanel {
 }
 
 private final class OverviewPhase: ObservableObject {
+    let pointer = PassthroughSubject<CGPoint, Never>()
     @Published var expanded = false
     var closing = false
 }
@@ -200,15 +207,16 @@ private struct PinOverview: View {
                             let source = pin.panel.shelf?.tab.frame ?? pin.contentFrame
                             let fly = !reduceMotion && pin.isVisible && screen.contains(CGPoint(x: source.midX, y: source.midY))
                             let origin = CGPoint(x: source.midX - screen.minX - 32, y: screen.maxY - source.midY - 86)
-                            OverviewTile(pin: pin, size: grid.cell,
+                            OverviewTile(pin: pin, size: grid.cell, pointer: phase.pointer,
                                 select: { dismiss(pin.id) }, favorite: { board.changeFavorite(pin) },
                                 close: {
                                     board.close(pin)
                                     if board.pins.isEmpty { dismiss(nil) }
                                 })
+                                .zIndex(Double(pins.count - index))
                                 .scaleEffect(phase.expanded || !fly ? 1 : min(1.6, source.width / grid.cell.width))
                                 .position(phase.expanded || !fly ? center : origin)
-                                .opacity(phase.expanded ? 1 : 0)
+                                .opacity(phase.expanded ? 1 : (fly ? 0.85 : 0))
                         }
                     }
                     .frame(width: grid.width, height: grid.height)
@@ -258,6 +266,7 @@ extension PinBoard {
 private struct OverviewTile: View {
     let pin: ScreenPin
     let size: CGSize
+    let pointer: PassthroughSubject<CGPoint, Never>
     let select: () -> Void
     let favorite: () -> Void
     let close: () -> Void
@@ -267,6 +276,7 @@ private struct OverviewTile: View {
     var body: some View {
         let width = max(40, size.width - 40), height = max(40, size.height - 68)
         let previewWidth = pin.content.image.map { min(width, height * CGFloat($0.width) / CGFloat($0.height)) } ?? width
+        let previewHeight = pin.content.image.map { min(height, width * CGFloat($0.height) / CGFloat($0.width)) } ?? height
         let title = pin.name.isEmpty ? (pin.content.image.map { "\($0.width) × \($0.height)" } ?? "文字贴图") : pin.name
         VStack(spacing: 12) {
             Button(action: select) {
@@ -286,7 +296,7 @@ private struct OverviewTile: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(hover ? 0.92 : 0.24), lineWidth: hover ? 2 : 1))
                 .shadow(color: .black.opacity(0.32), radius: hover ? 15 : 8, y: 5)
-                .frame(width: min(width, max(150, previewWidth)), height: height)
+                .frame(width: min(width, max(150, previewWidth)), height: max(56, previewHeight))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel("定位" + title)
@@ -314,6 +324,15 @@ private struct OverviewTile: View {
         }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
+        // The panel may receive moves without an enter event after expanding under the pointer.
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onReceive(pointer) { point in
+                    let inside = proxy.frame(in: .global).contains(point)
+                    if hover != inside { hover = inside }
+                }
+            }
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
     }
 }

@@ -145,6 +145,8 @@ extension PinOverviewTests {
         try await Task.sleep(for: .milliseconds(950))
         XCTAssertTrue(panel.isVisible)
         if let folder = ProcessInfo.processInfo.environment["CAPIN_PREVIEW_DIR"] {
+            try await Task.sleep(for: .milliseconds(1500))
+            panel.displayIfNeeded()
             let view = try XCTUnwrap(panel.contentView?.subviews.first)
             view.layoutSubtreeIfNeeded()
             let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
@@ -171,5 +173,48 @@ extension PinOverviewTests {
                                        translate: { _ in XCTFail(); return "" }) }
         let result = await board.searchText(for: image)
         XCTAssertNil(result)
+    }
+}
+
+extension PinOverviewTests {
+    func testPointerMoveReachesWidePreviewActionsWithoutPriorEnter() async throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let board = PinBoard()
+        let other = try board.pinText("保持不变")
+        defer { for pin in board.pins { board.close(pin) } }
+        let context = try XCTUnwrap(CGContext(data: nil, width: 480, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(NSColor.red.cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: 480, height: 240))
+        let pin = try board.pinImage(try XCTUnwrap(context.makeImage()))
+        let panel = PinOverviewPanel(board: board, screen: screen) {}
+        defer { panel.dismiss(immediately: true) }
+        panel.present()
+        try await Task.sleep(for: .milliseconds(500))
+        let grid = OverviewGrid(count: 2, viewport: CGSize(width: panel.frame.width - 64, height: panel.frame.height - 140))
+        let origin = grid.center(0)
+        let center = CGPoint(x: origin.x + 32, y: panel.frame.height - origin.y - 86)
+        let halfHeight = min((grid.cell.width - 40) / 4, (grid.cell.height - 68) / 2)
+        let corner = CGPoint(x: center.x + halfHeight * 2, y: center.y + halfHeight + 16)
+        func send(_ type: NSEvent.EventType, _ location: CGPoint) throws {
+            panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+        }
+        try send(.mouseMoved, center)
+        for dx in [58, 24] {
+            let button = CGPoint(x: corner.x - CGFloat(dx), y: corner.y - 24)
+            try send(.mouseMoved, button)
+            try await Task.sleep(for: .milliseconds(210))
+            try send(.leftMouseDown, button)
+            try send(.leftMouseUp, button)
+            try await Task.sleep(for: .milliseconds(220))
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertTrue(pin.favorite)
+            XCTAssertFalse(other.favorite)
+        }
+        XCTAssertEqual(board.pins, [other])
+        XCTAssertFalse(other.isVisible)
     }
 }
