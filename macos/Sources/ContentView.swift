@@ -323,6 +323,7 @@ struct SettingsView: View {
     @EnvironmentObject var store: TranslationStore
     var closeSettings: () -> Void = {}
     @FocusState private var focusedField: SettingsField?
+    @AppStorage(PinSnap.preference) private var smartSnap = true
     @AppStorage("capinMainWindowClose") private var closeBehavior = MainWindowClose.hide
     @State private var saveFeedback = ""
     @State private var keyCheck: Task<Void, Never>?
@@ -538,6 +539,11 @@ struct SettingsView: View {
                     ForEach(MainWindowClose.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 Text("隐藏后可从菜单栏恢复工作台和贴图。退出将清空最近关闭的贴图。")
+                    .font(.callout).foregroundStyle(AppTheme.secondary)
+            }
+            settingsSection("贴图", icon: "rectangle.on.rectangle") {
+                Toggle("拖动时智能吸附", isOn: $smartSnap)
+                Text("靠近其他贴图时对齐边缘或中心，也可贴齐屏幕工作区边缘。按住 ⌘ 暂停吸附。")
                     .font(.callout).foregroundStyle(AppTheme.secondary)
             }
             settingsSection("语言偏好", icon: "character.bubble") {

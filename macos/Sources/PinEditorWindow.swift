@@ -7,6 +7,8 @@ final class PinPanel: NSPanel {
     private(set) lazy var contextPopover = NSPopover()
 
     var shelf: PinShelf?
+    let snap = PinSnapSession()
+
     var finishMove: ((CGPoint) -> Void)?
     private var hoverTask: Task<Void, Never>?
     private(set) var lookingThrough = false
@@ -64,7 +66,12 @@ final class PinPanel: NSPanel {
     var trackTextDrag: ((NSEvent) -> Void)?
 
     override func sendEvent(_ event: NSEvent) {
+        if (event.type == .flagsChanged || event.type == .leftMouseUp) && event.modifierFlags.contains(.command) {
+            snap.bypass(self)
+        }
+        if event.type == .leftMouseUp { snap.clear() }
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            snap.clear()
             shelf?.detach(show: true)
         }
         if let translationFace {
@@ -121,6 +128,7 @@ final class PinPanel: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
+        snap.clear()
         hoverTask?.cancel()
         hoverTask = nil
         setLookingThrough(false, animated: false)

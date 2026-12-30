@@ -48,6 +48,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         return text
     }
 
+    var snapEnabled = { UserDefaults.standard.object(forKey: PinSnap.preference) as? Bool ?? true }
     private let preferences: PinEditPreferences
 
     init(preferences: PinEditPreferences? = nil) {
@@ -59,6 +60,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
 
     @objc private func screensChanged() {
         for pin in pins {
+            pin.panel.snap.clear()
             guard let shelf = pin.panel.shelf,
                   !NSScreen.screens.contains(where: { $0.visibleFrame.contains(shelf.tab.frame) }) else { continue }
             shelf.detach(show: shelf.tab.isVisible)
@@ -332,6 +334,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         let pin = ScreenPin(content: content, panel: panel, style: preferences.style)
         let surface = panel.contentView as? PinSurface
         if content.image != nil { surface?.observeToolbar(preferences) }
+        panel.snap.board = self
         panel.finishMove = { [weak self, weak pin] point in
             if let pin { self?.shelve(pin, at: point) }
         }
@@ -1109,15 +1112,17 @@ private final class PinSurface: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let dragOrigin, let window else { super.mouseDragged(with: event); return }
+        guard let dragOrigin, let window = window as? PinPanel else { super.mouseDragged(with: event); return }
         // Use screen coordinates: the window itself moves between successive events.
         let point = window.convertPoint(toScreen: event.locationInWindow)
-        window.setFrameOrigin(CGPoint(x: dragOrigin.window.x + point.x - dragOrigin.pointer.x,
-                                      y: dragOrigin.window.y + point.y - dragOrigin.pointer.y))
+        let origin = CGPoint(x: dragOrigin.window.x + point.x - dragOrigin.pointer.x,
+                             y: dragOrigin.window.y + point.y - dragOrigin.pointer.y)
+        window.snap.move(window, origin: origin, point: point, flags: event.modifierFlags)
     }
 
     func endInterruptedDrag() {
         guard dragOrigin != nil else { return }
+        (window as? PinPanel)?.snap.clear()
         dragOrigin = nil
         updateToolbar()
     }

@@ -345,10 +345,11 @@ private struct PinDragRegion: NSViewRepresentable {
             start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
         }
         override func mouseDragged(with event: NSEvent) {
-            guard let start, let window else { return }
-            let point = window.convertPoint(toScreen: event.locationInWindow)
-            window.setFrameOrigin(CGPoint(x: start.origin.x + point.x - start.pointer.x,
-                                          y: start.origin.y + point.y - start.pointer.y))
+            guard let start, let panel = window as? PinPanel else { return }
+            let point = panel.convertPoint(toScreen: event.locationInWindow)
+            let origin = CGPoint(x: start.origin.x + point.x - start.pointer.x,
+                                 y: start.origin.y + point.y - start.pointer.y)
+            panel.snap.move(panel, origin: origin, point: point, flags: event.modifierFlags)
         }
         override func mouseUp(with event: NSEvent) {
             defer { start = nil }

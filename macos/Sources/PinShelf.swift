@@ -115,6 +115,7 @@ final class PinShelf {
         pending?.cancel()
         tab.close()
         guard let panel else { return }
+        panel.snap.clear()
         panel.shelf = nil
         if show {
             panel.orderFrontRegardless()
@@ -128,7 +129,7 @@ final class PinShelf {
         if let panel { dragging = (point, panel.frame.origin) }
     }
 
-    func drag(to point: CGPoint) {
+    func drag(to point: CGPoint, flags: NSEvent.ModifierFlags = []) {
         guard let panel, let dragging else { return }
         var origin = CGPoint(x: dragging.origin.x + point.x - dragging.point.x,
                              y: dragging.origin.y + point.y - dragging.point.y)
@@ -136,7 +137,7 @@ final class PinShelf {
             origin.x = max(area.minX, min(origin.x, area.maxX - panel.frame.width))
             origin.y = max(area.minY, min(origin.y, area.maxY - panel.frame.height))
         }
-        panel.setFrameOrigin(origin)
+        panel.snap.move(panel, origin: origin, point: point, flags: flags)
     }
 }
 
@@ -169,7 +170,7 @@ private final class ShelfHandle: NSView {
         if let window { shelf?.begin(at: window.convertPoint(toScreen: event.locationInWindow)) }
     }
     override func mouseDragged(with event: NSEvent) {
-        if let window { shelf?.drag(to: window.convertPoint(toScreen: event.locationInWindow)) }
+        if let window { shelf?.drag(to: window.convertPoint(toScreen: event.locationInWindow), flags: event.modifierFlags) }
     }
     override func mouseUp(with event: NSEvent) { shelf?.detach(show: true) }
 }
