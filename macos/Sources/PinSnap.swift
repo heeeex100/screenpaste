@@ -135,6 +135,7 @@ final class PinSnapSession {
             line.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             line.ignoresMouseEvents = true
             line.backgroundColor = .systemPink
+            line.alphaValue = 0.65
             line.hasShadow = false
             line.hidesOnDeactivate = false
             line.animationBehavior = .none
