@@ -44,6 +44,63 @@ final class PinQuickTests: XCTestCase {
         }
     }
 
+    func testShelfReordersAcrossNeighborsOnEveryEdge() async throws {
+        for edge in PinEdge.allCases {
+            let board = PinBoard()
+            let pins = try (0..<3).map { _ in try sample(board) }
+            defer { for pin in pins { board.close(pin) } }
+            let area = try XCTUnwrap(pins[0].panel.screen).visibleFrame
+            let vertical = edge == .left || edge == .right
+            let center = CGPoint(x: edge == .left ? area.minX + 2 : edge == .right ? area.maxX - 2 : area.midX,
+                                 y: edge == .bottom ? area.minY + 2 : edge == .top ? area.maxY - 2 : area.midY)
+            for (i, pin) in pins.enumerated() {
+                let delta = CGFloat(i - 1) * 72
+                pin.panel.finishMove?(CGPoint(x: center.x + (vertical ? 0 : delta), y: center.y + (vertical ? delta : 0)))
+            }
+            let tabs = try pins.map { try XCTUnwrap($0.panel.shelf?.tab) }
+            let old = tabs.map(\.frame)
+            func send(_ type: NSEvent.EventType, _ index: Int) throws {
+                let point = CGPoint(x: old[index].midX, y: old[index].midY)
+                try mouse(tabs[0], type, tabs[0].convertPoint(fromScreen: point))
+            }
+            try send(.leftMouseDown, 0)
+            try send(.leftMouseDragged, 2)
+            XCTAssertFalse(pins[0].panel.isVisible)
+            try send(.leftMouseUp, 2)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(tabs.map(\.frame), [old[2], old[0], old[1]])
+            XCTAssertTrue(tabs.allSatisfy(\.isVisible))
+            XCTAssertTrue(pins.allSatisfy { !$0.panel.isVisible })
+            try send(.leftMouseDown, 2)
+            try send(.leftMouseDragged, 0)
+            try send(.leftMouseDragged, 1)
+            try send(.leftMouseUp, 1)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertEqual(tabs.map(\.frame), [old[1], old[0], old[2]])
+            try send(.leftMouseDown, 1)
+            try mouse(tabs[0], .leftMouseDragged, CGPoint(x: tabs[0].frame.width / 2 + 2, y: tabs[0].frame.height / 2))
+            XCTAssertFalse(pins[0].panel.isVisible)
+            try send(.leftMouseUp, 1)
+            XCTAssertTrue(pins[0].panel.isVisible)
+            XCTAssertNil(pins[0].panel.shelf)
+            let expected = edge.origin(for: pins[0].panel.frame.size, by: old[1], in: area)
+            XCTAssertEqual(pins[0].panel.frame.origin, expected)
+            let last = tabs[2]
+            let start = CGPoint(x: old[2].midX, y: old[2].midY)
+            let empty = CGPoint(x: start.x + (vertical ? 0 : 72), y: start.y + (vertical ? 72 : 0))
+            try mouse(last, .leftMouseDown, last.convertPoint(fromScreen: start))
+            try mouse(last, .leftMouseDragged, last.convertPoint(fromScreen: empty))
+            XCTAssertFalse(pins[2].panel.isVisible)
+            let inward = CGPoint(x: empty.x + (area.midX - empty.x) * 0.2,
+                                 y: empty.y + (area.midY - empty.y) * 0.2)
+            try mouse(last, .leftMouseDragged, last.convertPoint(fromScreen: inward))
+            XCTAssertTrue(pins[2].panel.isVisible)
+            try mouse(last, .leftMouseUp, last.convertPoint(fromScreen: inward))
+            XCTAssertNil(pins[2].panel.shelf)
+            XCTAssertTrue(tabs[1].isVisible)
+        }
+    }
+
     func testShelfRequiresClickOrDragToRestore() throws {
         let board = PinBoard()
         let a = try sample(board)

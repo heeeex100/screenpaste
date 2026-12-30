@@ -62,7 +62,9 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         for pin in pins {
             pin.panel.snap.clear()
             guard let shelf = pin.panel.shelf,
-                  !NSScreen.screens.contains(where: { $0.visibleFrame.contains(shelf.tab.frame) }) else { continue }
+                  !NSScreen.screens.contains(where: { $0.visibleFrame == shelf.area }) else { continue }
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(shelf.slot) }),
+               shelf.refit(in: screen.visibleFrame) { continue }
             shelf.detach(show: shelf.tab.isVisible)
             pin.panel.center()
         }
@@ -74,14 +76,14 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
               !panel.ignoresMouseEvents, panel.translationFace?.isReading != true,
               let area = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame,
               let edge = PinEdge.near(point, in: area) else { return }
-        let occupied = pins.compactMap { $0.panel.shelf?.tab.frame }
+        let occupied = pins.compactMap { $0.panel.shelf?.slot }
         guard let slot = edge.slot(near: point, in: area, occupied: occupied) else {
             panel.center()
             NSSound.beep()
             return
         }
         let symbol = panel.translationFace != nil ? "translate" : (pin.content.image == nil ? "text.alignleft" : "photo")
-        panel.shelf = PinShelf(panel: panel, slot: slot, edge: edge, area: area, symbol: symbol,
+        panel.shelf = PinShelf(board: self, panel: panel, slot: slot, edge: edge, area: area, symbol: symbol,
                                title: pin.name.isEmpty ? "贴图" : pin.name)
         searchRevision += 1
     }
