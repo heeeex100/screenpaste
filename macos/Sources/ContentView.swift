@@ -587,6 +587,9 @@ struct SettingsView: View {
                         store.setCaptureShortcut(keyCode: keyCode, modifiers: modifiers)
                     }
                 }
+                shortcutRow("贴图总览", title: store.overviewShortcutTitle) { keyCode, modifiers in
+                    store.setOverviewShortcut(keyCode: keyCode, modifiers: modifiers)
+                }
                 shortcutRow("翻译剪贴板", title: store.clipboardShortcutTitle) { keyCode, modifiers in
                     store.setClipboardShortcut(keyCode: keyCode, modifiers: modifiers)
                 }

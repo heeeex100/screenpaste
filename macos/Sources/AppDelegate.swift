@@ -6,7 +6,7 @@ import CoreGraphics
 // 直接启动 AppKit，由 AppVisibilityController 独占设置窗口的创建与复用。
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let store: TranslationStore
 
     static func main() {
@@ -41,14 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clipboardMenuItem: NSMenuItem?
     private var translationObserver: NSObjectProtocol?
     private let translationPanelController = TranslationResultPanelController()
-    private let pinBoard = PinBoard()
-    private var searchWindow: NSWindow?
+    let pinBoard = PinBoard()
+    private var overviewItem: NSMenuItem?
+    private(set) var overview: PinOverviewPanel?
     private var historyWindow: NSWindow?
     private let imageWindows = ImageTranslationWindows()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         visibilityController.appearance.apply()
-        pinBoard.showSearch = { [weak self] in self?.showPinSearch() }
         pinBoard.services = { [store] in store.pinServices() }
         pinBoard.pinTranslation = { [weak self] in self?.pinText($0) }
         store.presentImage = { [weak self] image in
@@ -196,6 +196,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(withTitle: "截图后选择操作…", action: #selector(captureOptions), keyEquivalent: "")
         menu.addItem(withTitle: "钉住剪贴板", action: #selector(pinClipboard), keyEquivalent: "")
         menu.addItem(.separator())
+        pinBoard.showOverview = { [weak self] in self?.toggleOverview() }
+        overviewItem = menu.addItem(withTitle: "贴图总览  " + store.overviewShortcutTitle,
+                                    action: #selector(toggleOverview), keyEquivalent: "")
+        overviewItem?.target = self
+        overviewItem?.image = NSImage(systemSymbolName: "rectangle.grid.2x2", accessibilityDescription: nil)
         let management = menu.addItem(withTitle: "贴图管理", action: nil, keyEquivalent: "")
         let pinMenu = NSMenu()
         pinMenu.delegate = pinBoard
@@ -230,24 +235,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         clipboardMenuItem?.title = "翻译剪贴板  \(store.clipboardShortcutTitle)"
     }
 
-    func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === searchWindow { searchWindow = nil }
-    }
-
-    private func showPinSearch() {
-        NSApp.activate()
-        if let searchWindow { searchWindow.makeKeyAndOrderFront(nil); return }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 494, height: 462),
-                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        window.level = .floating
-        window.title = "搜索贴图"
-        window.contentMinSize = CGSize(width: 360, height: 240)
-        window.contentView = NSHostingView(rootView: PinSearch(board: pinBoard) { [weak window] in window?.close() })
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        searchWindow = window
+    @objc func toggleOverview() {
+        if let overview { overview.dismiss(); return }
+        guard selectionOverlay == nil, !freezing, hotkeyEnabled, scrollCapture == nil,
+              NSApp.modalWindow == nil,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+        else { return }
+        let panel = PinOverviewPanel(board: pinBoard, screen: screen) { [weak self] in
+            self?.overview = nil
+        }
+        overview = panel
+        panel.present()
     }
 
     @objc private func showTranslationHistory() {
@@ -384,8 +382,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             let screenshot = store.screenshotShortcut
             let capture = store.captureShortcut
+            let overview = store.overviewShortcut
             let clipboard = store.clipboardShortcut
             hotKeyRegistry = HotKeyRegistry(shortcuts: [
+                .overview: HotKeyShortcut(keyCode: overview.keyCode, modifiers: overview.modifiers),
                 .screenshot: HotKeyShortcut(keyCode: screenshot.keyCode, modifiers: screenshot.modifiers),
                 .capture: HotKeyShortcut(keyCode: capture.keyCode, modifiers: capture.modifiers),
                 .clipboard: HotKeyShortcut(keyCode: clipboard.keyCode, modifiers: clipboard.modifiers)
@@ -404,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     DispatchQueue.main.async { [weak self] in
                         self?.updateCaptureMenuTitle()
                         self?.updateClipboardMenuTitle()
+                        if let self { self.overviewItem?.title = "贴图总览  " + self.store.overviewShortcutTitle }
                     }
                 }
                 return error
@@ -444,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard mode != .translate || store.plugins.enabled(.image) else { return }
         if let scrollCapture { scrollCapture.show(); return }
         guard selectionOverlay == nil, !freezing, hotkeyEnabled, store.preview == nil else { return }
+        overview?.dismiss(immediately: true)
         freezing = true
         guard checkRequiredPermissions() else { freezing = false; return }
         let mouse = NSEvent.mouseLocation
@@ -520,6 +522,7 @@ private func hotKeyHandler(_ nextHandler: EventHandlerCallRef?, _ event: EventRe
                             nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID) == noErr else { return noErr }
     DispatchQueue.main.async {
         switch HotKeyAction(rawValue: hotKeyID.id) {
+        case .overview: delegate.toggleOverview()
         case .screenshot: delegate.captureRequested()
         case .clipboard: delegate.translateClipboard()
         case .capture: delegate.captureRequested(mode: .translate)

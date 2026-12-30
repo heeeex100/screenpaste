@@ -1,0 +1,319 @@
+import SwiftUI
+
+/// Lay out the last row around the center. Once a cell gets too small,
+/// grow the scrollable canvas rather than shrinking the previews further.
+struct OverviewGrid {
+    let count: Int
+    let columns: Int
+    let cell: CGSize
+    let height: CGFloat
+    let width: CGFloat
+
+    init(count: Int, viewport: CGSize) {
+        self.count = count
+        width = viewport.width
+        let aspect = viewport.width / max(1, viewport.height)
+        let ideal = Int((CGFloat(count) * aspect / 1.42).squareRoot().rounded())
+        columns = max(1, min(count, Int(viewport.width / 236), ideal))
+        let rows = max(1, (count + columns - 1) / columns)
+        cell = CGSize(width: min(740, viewport.width / CGFloat(columns)),
+                      height: max(200, min(560, viewport.height / CGFloat(rows))))
+        height = max(viewport.height, CGFloat(rows) * cell.height)
+    }
+
+    func center(_ index: Int) -> CGPoint {
+        let row = index / columns
+        let items = min(columns, count - row * columns)
+        let rows = (count + columns - 1) / columns
+        return CGPoint(x: width / 2 + (CGFloat(index % columns) + 0.5 - CGFloat(items) / 2) * cell.width,
+                       y: height / 2 + (CGFloat(row) + 0.5 - CGFloat(rows) / 2) * cell.height)
+    }
+}
+
+@MainActor
+final class PinOverviewPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    private let board: PinBoard
+    private var onDismiss: (() -> Void)?
+    private let phase = OverviewPhase()
+
+    init(board: PinBoard, screen: NSScreen, onDismiss: @escaping () -> Void) {
+        self.board = board
+        self.onDismiss = onDismiss
+        super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        setFrame(screen.frame, display: false)
+        title = "贴图总览"
+        level = .popUpMenu
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        animationBehavior = .none
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        let material = NSVisualEffectView(frame: CGRect(origin: .zero, size: frame.size))
+        material.blendingMode = .behindWindow
+        material.material = .fullScreenUI
+        material.state = .active
+        let view = PinOverview(board: board, phase: phase, screen: screen.frame) { [weak self] id in
+            self?.dismiss(selecting: id)
+        }
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        host.frame = material.bounds
+        host.autoresizingMask = [.width, .height]
+        material.addSubview(host)
+        contentView = material
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    func present() {
+        makeKeyAndOrderFront(nil)
+        contentView?.layoutSubtreeIfNeeded()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !phase.closing else { return }
+            setExpanded(true)
+            contentView?.layoutSubtreeIfNeeded()
+            displayIfNeeded()
+            focusSearch()
+        }
+    }
+
+    private func focusSearch() {
+        func field(in view: NSView) -> NSTextField? {
+            if let text = view as? NSTextField, text.isEditable { return text }
+            for subview in view.subviews {
+                if let text = field(in: subview) { return text }
+            }
+            return nil
+        }
+        if let contentView, let input = field(in: contentView) {
+            initialFirstResponder = input
+            makeFirstResponder(input)
+        }
+    }
+
+    private func setExpanded(_ expanded: Bool) {
+        // SwiftUI's display clock can stop while the screen is locked.
+        let animate = occlusionState.contains(.visible) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        withAnimation(animate ? .easeInOut(duration: 0.19) : nil) { phase.expanded = expanded }
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == 53,
+           (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            dismiss()
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        if !phase.closing { dismiss(immediately: true) }
+    }
+
+    @objc private func screenChanged() { dismiss(immediately: true) }
+
+    func dismiss(selecting id: UUID? = nil, immediately: Bool = false) {
+        guard onDismiss != nil, !phase.closing || immediately else { return }
+        phase.closing = true
+        setExpanded(false)
+        if immediately || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            finish(id)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.19) { [weak self] in self?.finish(id) }
+        }
+    }
+
+    private func finish(_ id: UUID?) {
+        guard let callback = onDismiss else { return }
+        onDismiss = nil
+        orderOut(nil)
+        contentView = nil
+        close()
+        callback()
+        if let id { board.locatePin(id) }
+    }
+}
+
+private final class OverviewPhase: ObservableObject {
+    @Published var expanded = false
+    var closing = false
+}
+
+private struct PinOverview: View {
+    @ObservedObject var board: PinBoard
+    @ObservedObject var phase: OverviewPhase
+    let screen: CGRect
+    let dismiss: (UUID?) -> Void
+    @State private var query = ""
+    @State private var favorites = false
+    @State private var scanning = false
+    @State private var found: [UUID: String] = [:]
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var phrase: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        let pins = board.overviewMatches(phrase, favorites: favorites, found: found)
+        VStack(spacing: 0) {
+            HStack {
+                Label("贴图总览", systemImage: "rectangle.grid.2x2.fill").font(.headline)
+                Text("\(pins.count)").monospacedDigit().foregroundStyle(.secondary)
+                Spacer()
+                Button { dismiss(nil) } label: { Image(systemName: "xmark.circle.fill").font(.title2) }
+                    .buttonStyle(.plain).help("退出总览 (Esc)")
+            }
+            .overlay {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜索名称或图中文字", text: $query)
+                        .textFieldStyle(.plain).focused($focused)
+                        .onSubmit { if let pin = pins.first { dismiss(pin.id) } }
+                    if scanning { ProgressView().controlSize(.small) }
+                    if !query.isEmpty {
+                        Button { query = ""; focused = true } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain)
+                    }
+                    Divider().frame(height: 16)
+                    Button { favorites.toggle(); focused = true } label: {
+                        Label("收藏", systemImage: favorites ? "star.fill" : "star")
+                            .foregroundStyle(favorites ? Color.yellow : Color.primary)
+                    }.buttonStyle(.plain).help("仅收藏").accessibilityValue(favorites ? "开启" : "关闭")
+                }
+                .padding(.horizontal, 18).frame(width: min(440, screen.width * 0.48), height: 42)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.18)))
+            }
+            .padding(.horizontal, 38).frame(height: 86)
+            GeometryReader { proxy in
+                let grid = OverviewGrid(count: pins.count, viewport: proxy.size)
+                ScrollView {
+                    ZStack(alignment: .topLeading) {
+                        Color.clear.contentShape(Rectangle()).onTapGesture { dismiss(nil) }
+                        ForEach(Array(pins.enumerated()), id: \.element.id) { index, pin in
+                            let center = grid.center(index)
+                            let source = pin.panel.shelf?.tab.frame ?? pin.contentFrame
+                            let fly = !reduceMotion && pin.isVisible && screen.contains(CGPoint(x: source.midX, y: source.midY))
+                            let origin = CGPoint(x: source.midX - screen.minX - 32, y: screen.maxY - source.midY - 86)
+                            OverviewTile(pin: pin, size: grid.cell,
+                                select: { dismiss(pin.id) }, favorite: { board.changeFavorite(pin) },
+                                close: {
+                                    board.close(pin)
+                                    if board.pins.isEmpty { dismiss(nil) }
+                                })
+                                .scaleEffect(phase.expanded || !fly ? 1 : min(1.6, source.width / grid.cell.width))
+                                .position(phase.expanded || !fly ? center : origin)
+                                .opacity(phase.expanded ? 1 : 0)
+                        }
+                    }
+                    .frame(width: grid.width, height: grid.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .overlay {
+                    if pins.isEmpty {
+                        ContentUnavailableView(board.pins.isEmpty ? "还没有贴图" : (scanning ? "正在本机识别…" : "没有匹配的贴图"),
+                            systemImage: "rectangle.on.rectangle", description: Text(board.pins.isEmpty ? "截图钉住后，在这里查看" : "试试其他关键词或取消收藏筛选"))
+                            .allowsHitTesting(false)
+                    }
+                }
+            }.padding(.horizontal, 32)
+            Text("回车定位第一张     ·     Esc 退出总览").font(.callout).foregroundStyle(.secondary).frame(height: 54)
+        }
+        .background(Color.black.opacity(0.36).onTapGesture { dismiss(nil) })
+        .environment(\.colorScheme, .dark)
+        .onChange(of: phase.expanded) { _, expanded in if expanded { focused = true } }
+        .task(id: SearchRun(query: phrase, changes: board.searchRevision)) {
+            found = [:]
+            scanning = !phrase.isEmpty
+            guard scanning else { return }
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            for pin in board.pins.reversed() {
+                guard !Task.isCancelled else { return }
+                if let text = await board.searchText(for: pin), !Task.isCancelled { found[pin.id] = text }
+            }
+            if !Task.isCancelled { scanning = false }
+        }
+    }
+
+    private struct SearchRun: Equatable {
+        let query: String
+        let changes: Int
+    }
+}
+
+extension PinBoard {
+    func overviewMatches(_ phrase: String, favorites: Bool, found: [UUID: String]) -> [ScreenPin] {
+        pins.reversed().filter { pin in
+            (!favorites || pin.favorite) && (phrase.isEmpty || pin.name.localizedCaseInsensitiveContains(phrase)
+             || (pin.content.text ?? found[pin.id] ?? "").localizedCaseInsensitiveContains(phrase))
+        }
+    }
+}
+
+private struct OverviewTile: View {
+    let pin: ScreenPin
+    let size: CGSize
+    let select: () -> Void
+    let favorite: () -> Void
+    let close: () -> Void
+    @State private var hover = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let width = max(40, size.width - 40), height = max(40, size.height - 68)
+        let previewWidth = pin.content.image.map { min(width, height * CGFloat($0.width) / CGFloat($0.height)) } ?? width
+        let title = pin.name.isEmpty ? (pin.content.image.map { "\($0.width) × \($0.height)" } ?? "文字贴图") : pin.name
+        VStack(spacing: 12) {
+            Button(action: select) {
+                Group {
+                    if pin.isEditing {
+                        // The saved image can still contain text hidden by a pending redaction.
+                        Label("正在编辑", systemImage: "pencil.and.outline")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(.regularMaterial)
+                    } else if let image = pin.content.image {
+                        Image(decorative: image, scale: 2).resizable().scaledToFit()
+                    } else {
+                        Text(pin.content.text ?? "").font(.system(size: 17)).lineSpacing(5)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(22).background(.regularMaterial)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(hover ? 0.92 : 0.24), lineWidth: hover ? 2 : 1))
+                .shadow(color: .black.opacity(0.32), radius: hover ? 15 : 8, y: 5)
+                .frame(width: min(width, max(150, previewWidth)), height: height)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("定位" + title)
+            HStack(spacing: 6) {
+                if pin.favorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+                Text(title).fontWeight(.medium).lineLimit(1)
+                if !pin.isVisible { Label("已隐藏", systemImage: "eye.slash").foregroundStyle(.secondary) }
+                else if pin.panel.shelf != nil { Label("已贴边", systemImage: "sidebar.left").foregroundStyle(.secondary) }
+            }.font(.callout).frame(height: 20).onTapGesture(perform: select)
+        }
+        .frame(width: min(width, max(150, previewWidth)))
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 4) {
+                Button(action: favorite) {
+                    Image(systemName: pin.favorite ? "star.fill" : "star").frame(width: 30, height: 30)
+                        .foregroundStyle(pin.favorite ? Color.yellow : Color.white)
+                }.help(pin.favorite ? "取消收藏" : "收藏")
+                if !pin.isEditing {
+                    Button(action: close) {
+                        Image(systemName: "xmark").frame(width: 30, height: 30)
+                    }.help("关闭这张贴图")
+                }
+            }.buttonStyle(.plain).padding(3).background(.black.opacity(0.78), in: Capsule())
+                .padding(6).opacity(hover ? 1 : 0).allowsHitTesting(hover)
+        }
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover)
+    }
+}

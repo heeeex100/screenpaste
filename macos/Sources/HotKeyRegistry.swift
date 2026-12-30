@@ -1,11 +1,12 @@
 import Foundation
 
 enum HotKeyAction: UInt32, CaseIterable {
-    case capture = 1, clipboard = 2, screenshot = 4
+    case capture = 1, clipboard = 2, screenshot = 4, overview = 5
     var title: String {
         switch self {
         case .screenshot: return "截图"
         case .capture: return "框选翻译"
+        case .overview: return "贴图总览"
         case .clipboard: return "翻译剪贴板"
         }
     }
@@ -52,9 +53,9 @@ final class HotKeyRegistry<Handle> {
         for action in HotKeyAction.allCases where handles[action] == nil {
             if action == .capture && !captureAvailable { continue }
             guard let shortcut = shortcuts[action] else { continue }
-            // 新增截图键不能抢占升级前已自定义的键位，包括暂时停用的图片翻译键。
-            if action == .screenshot, shortcuts.contains(where: { $0.key != action && $0.value == shortcut }) {
-                errors.append("截图快捷键与已有快捷键重复，请在设置中更换截图快捷键。")
+            // 升级新增的快捷键让位于已有配置，包括暂时停用的图片翻译键。
+            if action == .overview || action == .screenshot, shortcuts.contains(where: { $0.key.id < action.id && $0.value == shortcut }) {
+                errors.append("\(action.title)快捷键与已有快捷键重复，请在设置中更换\(action.title)快捷键。")
                 continue
             }
             if let handle = register(action, shortcut) { handles[action] = handle }

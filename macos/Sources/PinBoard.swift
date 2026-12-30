@@ -35,14 +35,15 @@ extension PinContent {
 @MainActor
 final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     @Published private(set) var searchRevision = 0
-    var showSearch: (() -> Void)?
-    @objc private func searchPins() { showSearch?() }
+    var showOverview: (() -> Void)?
+    @objc private func openOverview() { showOverview?() }
 
     func searchText(for pin: ScreenPin) async -> String? {
+        guard !pin.isEditing else { return nil }
         if let text = pin.content.text ?? pin.indexedText { return text }
         guard let image = pin.content.image, let services = services?() else { return nil }
         let text = try? await services.recognize(image)
-        guard !Task.isCancelled, pin.content.image === image, !pin.lifetime.isCancellationRequested else { return nil }
+        guard !Task.isCancelled, !pin.isEditing, pin.content.image === image, !pin.lifetime.isCancellationRequested else { return nil }
         pin.indexedText = text
         return text
     }
@@ -200,7 +201,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             item.isEnabled = enabled
             return item
         }
-        _ = action("搜索贴图…", #selector(searchPins), enabled: !pins.isEmpty)
+        _ = action("贴图总览…", #selector(openOverview), enabled: !pins.isEmpty)
         _ = action("隐藏全部贴图", #selector(hideAll), enabled: pins.contains { $0.isVisible })
         _ = action("显示全部贴图", #selector(showAll), enabled: pins.contains { !$0.isVisible })
         _ = action("恢复鼠标点击", #selector(restoreClicks), enabled: pins.contains { $0.panel.ignoresMouseEvents })
@@ -419,6 +420,11 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
 
     @objc private func toggleFavorite(_ sender: NSMenuItem) {
         guard let pin = sender.representedObject as? ScreenPin else { return }
+        changeFavorite(pin)
+    }
+
+    func changeFavorite(_ pin: ScreenPin) {
+        guard pins.contains(where: { $0 === pin }) else { return }
         pin.favorite.toggle()
         searchRevision += 1
         installMenu(on: pin.panel, pin: pin)
@@ -652,6 +658,7 @@ final class ScreenPin: NSObject, NSWindowDelegate {
     let lifetime: PinLifetime
     private(set) var job: TranslationJob
     let panel: PinPanel
+    var isEditing: Bool { panel.inlineCanvas != nil || editor != nil }
     var isVisible: Bool { panel.shelf?.tab.isVisible ?? panel.isVisible }
     var contentFrame: CGRect { panel.frame }
 

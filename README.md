@@ -50,6 +50,8 @@ Capin 用于即时截图、贴图和翻译。我们不会设计需要长期保�
 
 鼠标移入图片贴图，在底部选择画笔等工具即可[直接编辑](docs/design/capin-mac-inline.png)。点对勾应用到贴图。点「详细编辑」、按 `⌘E` 或右键选「编辑图片…」打开[独立编辑器](docs/design/capin-mac-editor-day.png)，可调颜色和粗细、缩放或钉住副本。
 
+Mac 按 `⌃⇧P` 打开[贴图总览](docs/v0.9.md)，可搜索、收藏或定位隐藏和贴边的贴图。按 Esc 原样返回。
+
 点击菜单栏图标 →「贴图管理」可以找回单张贴图、显隐全部贴图、恢复鼠标点击或重新打开最近关闭的贴图。右键贴图可以开启鼠标穿透。历史只保留在内存，最多 10 张，单张不超过 160 MiB，合计不超过 512 MiB。退出后清空。
 
 图片翻译完成后可在工作台对照原图校对，点「钉住原图」独立显示，点 × 移除预览。在[图片编辑设置](docs/design/capin-mac-settings-edit-day.png)中可预览新贴图的默认样式，调整悬浮工具栏。新配置默认不安装插件。安装「图片翻译」后可按需安装「智能场景识别」与「深入理解」。[插件页预览](docs/design/capin-mac-plugins.png) · [默认模型服务](docs/design/capin-mac-settings.png) · [启用图片翻译后](docs/design/capin-mac-settings-image.png)

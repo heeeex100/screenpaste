@@ -347,6 +347,24 @@ final class TranslationStore: ObservableObject {
         (UInt32(captureHotKeyCode), UInt32(captureHotKeyModifiers))
     }
 
+    @AppStorage("overviewHotKeyCode") private var overviewKey = Int(kVK_ANSI_P)
+    @AppStorage("overviewHotKeyModifiers") private var overviewModifiers = Int(controlKey | shiftKey)
+
+    var overviewShortcut: (keyCode: UInt32, modifiers: UInt32) {
+        (UInt32(overviewKey), UInt32(overviewModifiers))
+    }
+
+    var overviewShortcutTitle: String {
+        ShortcutFormatter.title(keyCode: overviewShortcut.keyCode, modifiers: overviewShortcut.modifiers)
+    }
+
+    func setOverviewShortcut(keyCode: UInt32, modifiers: UInt32) {
+        guard acceptShortcut(.overview, keyCode: keyCode, modifiers: modifiers) else { return }
+        overviewKey = Int(keyCode)
+        overviewModifiers = Int(modifiers)
+        objectWillChange.send()
+    }
+
     var clipboardShortcutTitle: String {
         ShortcutFormatter.title(keyCode: UInt32(clipboardHotKeyCode), modifiers: UInt32(clipboardHotKeyModifiers))
     }
@@ -391,7 +409,7 @@ final class TranslationStore: ObservableObject {
 
     private func acceptShortcut(_ action: HotKeyAction, keyCode: UInt32, modifiers: UInt32) -> Bool {
         let shortcuts: [HotKeyAction: (keyCode: UInt32, modifiers: UInt32)] =
-            [.capture: captureShortcut, .clipboard: clipboardShortcut, .screenshot: screenshotShortcut]
+            [.capture: captureShortcut, .clipboard: clipboardShortcut, .screenshot: screenshotShortcut, .overview: overviewShortcut]
         if shortcuts.contains(where: { $0.key != action && $0.value == (keyCode, modifiers) }) {
             shortcutError = "两个快捷键不能设置为同一组合键，已保留原配置。"
         } else if let registerShortcut {
