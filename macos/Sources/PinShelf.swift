@@ -49,8 +49,6 @@ enum PinEdge: CaseIterable {
 final class PinShelf {
     private weak var panel: PinPanel?
     let tab: NSPanel
-    private var waitForExit = false
-    private var pending: Task<Void, Never>?
     private var dragging: (point: CGPoint, origin: CGPoint)?
 
     init(panel: PinPanel, slot: CGRect, edge: PinEdge, area: CGRect, symbol: String, title: String) {
@@ -67,52 +65,16 @@ final class PinShelf {
         panel.hidePinControls?()
         panel.orderOut(nil)
         panel.setFrameOrigin(edge.origin(for: panel.frame.size, by: slot, in: area))
-        waitForExit = slot.contains(NSEvent.mouseLocation)
         tab.orderFrontRegardless()
-    }
-
-    func hover(_ inside: Bool) {
-        // Releasing the drag directly over the new handle isn't a hover.
-        if !inside { waitForExit = false }
-        guard !waitForExit else { return }
-        pending?.cancel()
-        pending = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(inside ? 160 : 240)) } catch { return }
-            guard let self, let panel = self.panel, self.tab.isVisible, self.dragging == nil else { return }
-            let point = NSEvent.mouseLocation
-            if self.tab.frame.contains(point) { self.preview() }
-            else if !panel.frame.contains(point) { panel.hidePinControls?(); panel.orderOut(nil) }
-        }
-    }
-
-    func preview(animated: Bool = true) {
-        guard let panel, !panel.isVisible, tab.isVisible else { return }
-        let origin = panel.frame.origin
-        let animate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        if animate {
-            let dx = tab.frame.midX - panel.frame.midX, dy = tab.frame.midY - panel.frame.midY
-            let scale = 18 / max(1, hypot(dx, dy))
-            panel.setFrameOrigin(CGPoint(x: origin.x + dx * scale, y: origin.y + dy * scale))
-        }
-        panel.orderFrontRegardless()
-        tab.orderFrontRegardless()
-        if animate {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.16
-                panel.animator().setFrameOrigin(origin)
-            }
-        }
     }
 
     func hide() {
-        pending?.cancel()
         dragging = nil
         tab.orderOut(nil)
         panel?.orderOut(nil)
     }
 
     func detach(show: Bool) {
-        pending?.cancel()
         tab.close()
         guard let panel else { return }
         panel.snap.clear()
@@ -124,13 +86,12 @@ final class PinShelf {
     }
 
     func begin(at point: CGPoint) {
-        pending?.cancel()
-        preview(animated: false)
         if let panel { dragging = (point, panel.frame.origin) }
     }
 
     func drag(to point: CGPoint, flags: NSEvent.ModifierFlags = []) {
         guard let panel, let dragging else { return }
+        if !panel.isVisible { panel.orderFrontRegardless() }
         var origin = CGPoint(x: dragging.origin.x + point.x - dragging.point.x,
                              y: dragging.origin.y + point.y - dragging.point.y)
         if let area = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame {
@@ -153,19 +114,15 @@ private final class ShelfHandle: NSView {
         icon.symbolConfiguration = .init(pointSize: 15, weight: .medium)
         icon.contentTintColor = .labelColor
         addSubview(icon)
-        toolTip = title + " · 悬停预览，点击或拖出固定"
+        toolTip = title + " · 点击展开或直接拖出"
         setAccessibilityRole(.button)
         setAccessibilityLabel(toolTip)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited],
-                                       owner: self, userInfo: nil))
     }
 
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func accessibilityPerformPress() -> Bool { shelf?.detach(show: true); return true }
-    override func mouseEntered(with event: NSEvent) { shelf?.hover(true) }
-    override func mouseExited(with event: NSEvent) { shelf?.hover(false) }
     override func mouseDown(with event: NSEvent) {
         if let window { shelf?.begin(at: window.convertPoint(toScreen: event.locationInWindow)) }
     }

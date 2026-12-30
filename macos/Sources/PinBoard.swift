@@ -728,18 +728,9 @@ private final class PinSurface: NSView {
         updateToolbar()
     }
     lazy var closeButton: NSButton = {
-        let button = NSButton(title: "", target: self, action: #selector(closePin))
-        button.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭贴图")
-        button.imagePosition = .imageOnly
-        button.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
-        button.controlSize = .regular
-        button.bezelStyle = .circular
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            button.bezelStyle = .glass
-            button.borderShape = .circle
-        }
-        #endif
+        let button = PinCloseButton(frame: .zero)
+        button.target = self
+        button.action = #selector(closePin)
         button.toolTip = "关闭贴图，可从「贴图管理」恢复"
         button.setAccessibilityLabel("关闭贴图")
         button.isHidden = true
@@ -758,7 +749,6 @@ private final class PinSurface: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func mouseEntered(with event: NSEvent) {
-        (window as? PinPanel)?.shelf?.hover(true)
         (window as? PinPanel)?.trackOption()
         guard !showingOverlay else { return }
         bypassToolbar = event.modifierFlags.contains(.option)
@@ -854,7 +844,6 @@ private final class PinSurface: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
-        (window as? PinPanel)?.shelf?.hover(false)
         hideControls()
         bypassToolbar = false
         updateToolbar()
@@ -1044,7 +1033,7 @@ private final class PinSurface: NSView {
         let side = min(bounds.width, bounds.height)
         let size = min(side, max(14, min(24, floor(side * 0.5))))
         let inset = max(0, min(3, floor((side-size)/2)))
-        let closeSize = min(side, max(size, min(32, floor(side * 0.6))))
+        let closeSize = min(side, max(24, min(32, floor(side * 0.6))))
         let closeInset = min(inset, floor((side - closeSize) / 2))
         closeButton.frame = NSRect(x: closeInset, y: bounds.maxY - closeSize - closeInset,
                                    width: closeSize, height: closeSize)

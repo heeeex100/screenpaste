@@ -107,3 +107,42 @@ private final class RefractingPicture: NSImageView {
         context.restoreGState()
     }
 }
+
+/// Blur the screenshot itself, even when the nonactivating panel is in the background.
+final class PinCloseButton: NSButton {
+    private let glass = NSVisualEffectView()
+    private let mark = NSImageView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        title = ""
+        isBordered = false
+        glass.material = .popover
+        glass.blendingMode = .withinWindow
+        glass.state = .active
+        glass.wantsLayer = true
+        glass.layer?.masksToBounds = true
+        glass.layer?.borderWidth = 0.75
+        glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        addSubview(glass)
+        mark.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
+        mark.contentTintColor = .labelColor
+        mark.imageScaling = .scaleProportionallyDown
+        addSubview(mark)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let diameter = max(0, min(bounds.width, bounds.height) - 2)
+        glass.frame = bounds.insetBy(dx: 1, dy: 1)
+        glass.layer?.cornerRadius = diameter / 2
+        mark.symbolConfiguration = .init(pointSize: max(1, floor(diameter * 0.48)), weight: .bold)
+        mark.frame = bounds
+    }
+
+    override var isHighlighted: Bool {
+        didSet { mark.alphaValue = isHighlighted ? 0.5 : 1 }
+    }
+}

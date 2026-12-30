@@ -44,7 +44,7 @@ final class PinQuickTests: XCTestCase {
         }
     }
 
-    func testDragToShelfPreviewPullOutAndRestore() throws {
+    func testShelfRequiresClickOrDragToRestore() throws {
         let board = PinBoard()
         let a = try sample(board)
         let b = try sample(board)
@@ -66,11 +66,11 @@ final class PinQuickTests: XCTestCase {
         XCTAssertEqual(suspended.count, 2)
         XCTAssertFalse(first.tab.isVisible || second.tab.isVisible)
         board.restoreSuspended(suspended)
-        first.preview(animated: false)
-        XCTAssertTrue(a.panel.isVisible)
+        XCTAssertFalse(a.panel.isVisible)
         XCTAssertTrue(area.contains(a.panel.frame))
         let before = a.panel.frame
         try mouse(first.tab, .leftMouseDown, CGPoint(x: 14, y: 33))
+        XCTAssertFalse(a.panel.isVisible)
         try mouse(first.tab, .leftMouseDragged, CGPoint(x: 126, y: 39))
         try mouse(first.tab, .leftMouseUp, CGPoint(x: 126, y: 39))
         XCTAssertNil(a.panel.shelf)
@@ -84,8 +84,15 @@ final class PinQuickTests: XCTestCase {
         XCTAssertTrue(b.panel.isVisible)
         XCTAssertFalse(second.tab.isVisible)
         let again = try park(b.panel)
-        board.close(b)
+        try mouse(again.tab, .leftMouseDown, CGPoint(x: 14, y: 33))
+        XCTAssertFalse(b.panel.isVisible)
+        try mouse(again.tab, .leftMouseUp, CGPoint(x: 14, y: 33))
+        XCTAssertTrue(b.panel.isVisible)
+        XCTAssertNil(b.panel.shelf)
         XCTAssertFalse(again.tab.isVisible)
+        let last = try park(b.panel)
+        board.close(b)
+        XCTAssertFalse(last.tab.isVisible)
     }
 
     func testTemporaryPassThroughResetsAndRespectsPersistentMode() throws {
@@ -134,6 +141,11 @@ final class PinQuickTests: XCTestCase {
         surface.mouseEntered(with: try hover(.mouseEntered))
         XCTAssertFalse(close.isHidden)
         XCTAssertTrue(surface.hitTest(CGPoint(x: 31, y: surface.bounds.maxY - 18)) === close)
+        board.reveal(pin, at: CGRect(x: 160, y: 180, width: 420, height: 29))
+        surface.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThanOrEqual(close.frame.width, 24)
+        XCTAssertTrue(surface.bounds.contains(close.frame))
+        XCTAssertEqual(close.frame.width, close.frame.height)
         close.performClick(nil)
         XCTAssertFalse(pin.isVisible)
         XCTAssertTrue(board.pins.isEmpty)

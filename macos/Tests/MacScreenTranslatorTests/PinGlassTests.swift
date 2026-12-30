@@ -150,13 +150,17 @@ final class PinGlassTests: XCTestCase {
             pin.panel.ignoresMouseEvents = false
             surface.mouseEntered(with: event)
             XCTAssertFalse(button.isHidden)
-            XCTAssertNotNil(button.image)
-            #if compiler(>=6.2)
-            if #available(macOS 26, *) {
-                XCTAssertEqual(button.bezelStyle, .glass)
-                XCTAssertEqual(button.borderShape, .circle)
-            }
-            #endif
+            button.layoutSubtreeIfNeeded()
+            let backdrop = try XCTUnwrap(button.subviews.compactMap { $0 as? NSVisualEffectView }.first)
+            XCTAssertEqual(backdrop.blendingMode, .withinWindow)
+            XCTAssertEqual(backdrop.state, .active)
+            XCTAssertEqual(backdrop.frame, button.bounds.insetBy(dx: 1, dy: 1))
+            XCTAssertEqual(backdrop.frame.width, backdrop.frame.height)
+            XCTAssertEqual(backdrop.layer?.cornerRadius, backdrop.frame.width / 2)
+            XCTAssertTrue(backdrop.layer?.masksToBounds == true)
+            let mark = try XCTUnwrap(button.subviews.last as? NSImageView)
+            XCTAssertNotNil(mark.image)
+            XCTAssertEqual(mark.frame, button.bounds)
             XCTAssertTrue(surface.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY)) === button)
             XCTAssertTrue(surface.hitTest(CGPoint(x: 20, y: 35)) === surface)
             if let path = ProcessInfo.processInfo.environment["CAPIN_PIN_WINDOW_DIR"] {
