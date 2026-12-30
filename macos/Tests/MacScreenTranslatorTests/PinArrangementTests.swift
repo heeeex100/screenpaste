@@ -63,8 +63,11 @@ final class PinArrangementTests: XCTestCase {
         for layout in PinArrangement.allCases {
             XCTAssertNotNil(NSImage(systemSymbolName: layout.symbol, accessibilityDescription: nil))
             for count in [2, 3, 4, 8, 17, 64] {
-                let sizes = (0..<count).map { i in
-                    CGSize(width: 120 + i % 5 * 130, height: 85 + i % 3 * 210)
+                var sizes: [CGSize] = []
+                for i in 0..<count {
+                    let width: Int = 120 + (i % 5) * 130
+                    let height: Int = 85 + (i % 3) * 210
+                    sizes.append(CGSize(width: CGFloat(width), height: CGFloat(height)))
                 }
                 let frames = layout.frames(for: sizes, in: area)
                 XCTAssertEqual(frames.count, count)
