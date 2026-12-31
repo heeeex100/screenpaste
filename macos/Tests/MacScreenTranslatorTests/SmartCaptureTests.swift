@@ -41,6 +41,10 @@ final class SmartCaptureTests: XCTestCase {
         try await checkClick(nested: true, tabs: [[], .shift], expected: button)
     }
 
+    func testTabKeepsCardAfterAnotherHoverLookup() async throws {
+        try await checkClick(nested: true, tabs: [[]], moveAgain: true, expected: card)
+    }
+
     func testDarkLightClippingAndIncompleteEdges() async throws {
         let size = CGSize(width: 520, height: 400)
         for scale: CGFloat in [1, 2] {
@@ -67,7 +71,7 @@ final class SmartCaptureTests: XCTestCase {
     }
 
     private func checkClick(nested: Bool = false, earlyTab: Bool = false, tabs: [NSEvent.ModifierFlags] = [],
-                            switchWindow: Bool = false, drag: Bool = false, expected: CGRect) async throws {
+                            moveAgain: Bool = false, switchWindow: Bool = false, drag: Bool = false, expected: CGRect) async throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
         let desktop = screen.frame
@@ -107,8 +111,9 @@ final class SmartCaptureTests: XCTestCase {
         if !drag {
             try await Task.sleep(for: .milliseconds(400))
             for flags in tabs { try tab(flags) }
-            point.x += 2
+            point.x += moveAgain ? 12 : 2
             view.mouseMoved(with: try event(.mouseMoved))
+            if moveAgain { try await Task.sleep(for: .milliseconds(400)) }
         }
         view.mouseDown(with: try event(.leftMouseDown))
         if drag {

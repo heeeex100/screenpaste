@@ -39,8 +39,8 @@ final class SelectionOverlay: NSPanel {
             acceptsMouseMovedEvents = true
         }
         selectionView.hint = switch action {
-        case .pinImage: allowTranslation ? "松手钉住，右键贴图可翻译" : "松手钉住，右键贴图可取字"
-        case .scroll: "框选滚动正文，避开固定标题与滚动条，松手开始"
+        case .pinImage: "拖动框选"
+        case .scroll: "框选滚动区域"
         case .translate: confirmImageUpload ? "拖动框选，松手后确认发送" : "松手后直接发送选区图片并翻译"
         case .recognizeOnly: "拖动框选，回车识别并复制"
         default: "拖动框选，回车复制图片"
@@ -229,6 +229,7 @@ private final class SelectionView: NSView {
     private var hoverTask: Task<Void, Never>?
     private var hoverPoint: CGPoint?
     private var hoverWindow: SmartCapture.Window?
+    private var preferredRange: CGRect?
     private var level = 0
     private var candidate: CGRect? {
         guard !candidates.isEmpty else { return nil }
@@ -242,6 +243,7 @@ private final class SelectionView: NSView {
         hoverTask = nil
         hoverPoint = nil
         hoverWindow = nil
+        preferredRange = nil
         level = 0
         candidates = []
     }
@@ -254,11 +256,14 @@ private final class SelectionView: NSView {
            candidates.allSatisfy({ $0.contains(point) }) { return }
         // Keep the current highlight while refining within the same target.
         let retained = sameWindow ? candidate : nil
+        // Preserve an explicit Tab choice by bounds, not by its changing depth.
+        let chosen = retained?.contains(point) == true ? preferredRange : nil
         stopHover()
         needsDisplay = true
         guard let target else { return }
         let frame = smart.local(target.frame)
         guard frame.width > 8 && frame.height > 8 else { return }
+        preferredRange = chosen
         hoverPoint = point
         hoverWindow = target
         candidates = [frame]
@@ -271,7 +276,13 @@ private final class SelectionView: NSView {
                 children = await regions.regions(at: point, in: frame, screen: smart.screen.size)
             }
             guard let self, !Task.isCancelled else { return }
+            self.hoverTask = nil
             self.candidates = children + [frame]
+            if let chosen = self.preferredRange, let index = self.candidates.firstIndex(of: chosen) {
+                self.level = index
+            } else {
+                self.preferredRange = self.level == 0 ? nil : self.candidate
+            }
             self.needsDisplay = true
         }
     }
@@ -293,6 +304,7 @@ private final class SelectionView: NSView {
         if event.keyCode == 48, !candidates.isEmpty {
             // A quick Tab must survive an in-flight control lookup.
             level += event.modifierFlags.contains(.shift) ? -1 : 1
+            preferredRange = hoverTask == nil && candidates.count > 1 ? candidate : nil
             needsDisplay = true
             return true
         }
@@ -365,14 +377,14 @@ private final class SelectionView: NSView {
 
     private func badge(_ text: String, at position: CGPoint, centered: Bool = false) {
         let label = NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.white
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.white
         ])
         let size = label.size()
         let left = centered ? bounds.midX - (size.width + 24) / 2 : position.x
         let x = max(6, min(bounds.width-size.width-30, left))
         let y = max(6, min(bounds.height-size.height-20, position.y))
         let box = CGRect(x: x, y: y, width: size.width+24, height: size.height+14)
-        NSColor.black.withAlphaComponent(0.92).setFill()
+        NSColor.black.withAlphaComponent(0.8).setFill()
         NSBezierPath(roundedRect: box, xRadius: 9, yRadius: 9).fill()
         label.draw(at: CGPoint(x: x+12, y: y+7))
     }
@@ -516,27 +528,16 @@ private final class SelectionView: NSView {
         guard let start, let current else {
             if let candidate {
                 NSColor.controlAccentColor.setStroke()
-                let path = NSBezierPath(rect: candidate.insetBy(dx: 1, dy: 1))
-                path.lineWidth = 2
+                let outer = candidate.insetBy(dx: -1, dy: -1).intersection(bounds)
+                let path = NSBezierPath(rect: outer.insetBy(dx: 0.5, dy: 0.5))
+                path.lineWidth = 1
                 path.stroke()
             }
-            var help = candidate == nil ? hint : "单击钉住高亮区域 · 拖动自由框选"
-            if candidates.count > 1, let candidate, let index = candidates.firstIndex(of: candidate) {
-                help += " · Tab 切换范围  \(index + 1)/\(candidates.count)"
-                if let snapshot, let pixels = ScreenshotGeometry.cropRect(selection: candidate, screenSize: bounds.size,
-                               imageSize: CGSize(width: snapshot.width, height: snapshot.height)) {
-                    help += " · \(Int(pixels.width)) × \(Int(pixels.height))"
-                }
-            }
-            if quickScroll {
-                help = "长截图 · 框选滚动正文，避开固定栏 · S 切回钉住"
-            } else {
-                if smart != nil && previous != nil { help += " · R 重截 · ⇧R 微调" }
-                if pinCapture { help += " · ⇧ 松手调整 · S 长截图" }
-            }
+            let help = quickScroll ? "框选滚动区域 · Esc 取消"
+                : (candidate == nil ? hint + " · Esc 取消" : "单击钉住 · 拖动框选")
             // Leave the target visible when pointing at a toolbar near the top.
             let nearTop = hoverPoint.map { $0.y > bounds.maxY - 132 } ?? false
-            badge(help + " · Esc 取消", at: CGPoint(x: bounds.midX, y: nearTop ? 52 : bounds.maxY - 88), centered: true)
+            badge(help, at: CGPoint(x: bounds.midX, y: nearTop ? 52 : bounds.maxY - 88), centered: true)
             return
         }
         let rect = NSRect(x: min(start.x, current.x), y: min(start.y, current.y),
@@ -564,14 +565,13 @@ private final class SelectionView: NSView {
                 if let resizeFocus, drawLoupe(at: resizeFocus, in: rect, dimensions: dimensions) { return }
                 let showBelow = rect.midY > bounds.midY && actionFrame.minY > 92
                 let y = showBelow ? 52 : bounds.maxY - 88
-                badge(dimensions + "  ·  拖动边角调整  ·  方向键微调  ·  右键重选  ·  Esc 取消",
+                badge(dimensions,
                       at: CGPoint(x: bounds.midX, y: y), centered: true)
                 return
             }
             if dragging, clicked == nil, drawLoupe(at: current, in: rect,
                 dimensions: (quickScroll ? "长图 · " : "") + dimensions) { return }
             let title = (quickScroll ? "长截图 · " : "") + dimensions
-                + (dragging ? "" : "    ·    右键重选")
             let y = rect.maxY + 42 < bounds.maxY ? rect.maxY + 6 : rect.maxY - 40
             if dragging || actionFrame.minY < rect.minY {
                 badge(title, at: CGPoint(x: rect.minX, y: y))
