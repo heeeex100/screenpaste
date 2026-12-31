@@ -30,6 +30,43 @@ final class SmartCaptureTests: XCTestCase {
         return try XCTUnwrap(context.makeImage())
     }
 
+    func testPaneTitleIsIntactBeforeRoundedPinDisplay() async throws {
+        let size = CGSize(width: 520, height: 400)
+        let pane = CGRect(x: 170, y: 150, width: 250, height: 178)
+        let safe = CGRect(x: 170, y: 150, width: 250, height: 186)
+        for scale: CGFloat in [1, 2] {
+            for dark in [false, true] {
+                let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale),
+                    height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.scaleBy(x: scale, y: scale)
+                context.setFillColor(CGColor(gray: dark ? 0.1 : 1, alpha: 1))
+                context.fill(CGRect(origin: .zero, size: size))
+                context.setFillColor(CGColor(gray: dark ? 1 : 0, alpha: 1))
+                for x in stride(from: 190, to: 260, by: 7) {
+                    context.fill(CGRect(x: x, y: 316, width: 3, height: 14))
+                }
+                let image = try XCTUnwrap(context.makeImage())
+                let regions = FrozenRegions(image)
+                let frames = await regions.protectingTitles([button, pane], in: window, screen: size)
+                XCTAssertEqual(frames, [button, safe])
+                let actual = try XCTUnwrap(ScreenCapture.crop(displayImage: image, selection: XCTUnwrap(frames.last), screenSize: size))
+                let reference = try XCTUnwrap(ScreenCapture.crop(displayImage: image, selection: safe, screenSize: size))
+                XCTAssertEqual(actual.height, reference.height)
+                XCTAssertEqual(try PinImages.copy(actual).dataProvider?.data as Data?,
+                               try PinImages.copy(reference).dataProvider?.data as Data?)
+                let clean = await regions.protectingTitles([safe], in: window, screen: size)
+                XCTAssertEqual(clean, [safe])
+                let parent = CGRect(x: 150, y: 150, width: 270, height: 183)
+                let nested = await regions.protectingTitles([pane, parent], in: window, screen: size)
+                XCTAssertEqual(nested, [CGRect(x: 170, y: 150, width: 250, height: 183), parent])
+                let small = CGRect(x: 180, y: 310, width: 100, height: 18)
+                let control = await regions.protectingTitles([small], in: window, screen: size)
+                XCTAssertEqual(control, [small])
+            }
+        }
+    }
+
     func testClickFrozenCardWithoutAccessibility() async throws {
         try await checkClick(expected: card)
     }

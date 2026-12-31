@@ -272,8 +272,11 @@ private final class SelectionView: NSView {
             do { try await Task.sleep(for: .milliseconds(110)) } catch { return }
             var children = await smart.controls(at: point, in: target)
             guard !Task.isCancelled else { return }
-            if children.isEmpty, let regions {
-                children = await regions.regions(at: point, in: frame, screen: smart.screen.size)
+            if let regions {
+                if children.isEmpty {
+                    children = await regions.regions(at: point, in: frame, screen: smart.screen.size)
+                }
+                children = await regions.protectingTitles(children, in: frame, screen: smart.screen.size)
             }
             guard let self, !Task.isCancelled else { return }
             self.hoverTask = nil

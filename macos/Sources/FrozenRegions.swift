@@ -1,12 +1,77 @@
 import CoreGraphics
 
-/// Only consulted when the foreground app exposes no usable control bounds.
 /// Normalize the frozen display once, off the UI thread. Never sample the overlay.
 actor FrozenRegions {
     private let image: CGImage
     private var bitmap: CGContext?
 
     init(_ image: CGImage) { self.image = image }
+
+    private func normalizedBitmap() -> CGContext? {
+        if bitmap == nil {
+            guard let context = CGContext(data: nil, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            bitmap = context
+        }
+        return bitmap
+    }
+
+    // A pane can start partway through a title drawn over it. Work outside-in
+    // so the repaired bounds never extend beyond the enclosing Tab level.
+    func protectingTitles(_ frames: [CGRect], in window: CGRect, screen: CGSize) -> [CGRect] {
+        var outer = window
+        var result: [CGRect] = []
+        for frame in frames.reversed() {
+            var pane = frame
+            if frame.width >= max(180, window.width * 0.45), frame.height >= window.height * 0.55,
+               window.maxY - frame.maxY <= 48, outer.maxY > frame.maxY,
+               let top = titleTop(frame, limit: outer.maxY, screen: screen) {
+                pane.size.height = top - frame.minY
+            }
+            if pane != outer { result.append(pane) }
+            outer = pane
+        }
+        return result.reversed()
+    }
+
+    private func titleTop(_ pane: CGRect, limit: CGFloat, screen: CGSize) -> CGFloat? {
+        guard !Task.isCancelled,
+              let clip = ScreenshotGeometry.cropRect(selection: pane, screenSize: screen,
+                  imageSize: CGSize(width: image.width, height: image.height)),
+              let bitmap = normalizedBitmap(), let data = bitmap.data else { return nil }
+        let scale = CGFloat(image.width) / screen.width
+        let edge = Int(clip.minY)
+        let first = max(0, Int(ceil((screen.height - limit) * scale)), edge - Int(24 * scale))
+        let padding = max(1, Int(6 * scale))
+        guard edge > first else { return nil }
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        // Ignore the rounded sides. Look for sparse horizontal changes across
+        // the cut, followed by a clear band above. Reject solid rules and noise.
+        let inset = Int(8 * scale)
+        guard Int(clip.width) > 2 * inset + 1 else { return nil }
+        func transitions(_ y: Int) -> Int {
+            let row = pixels.advanced(by: y * bitmap.bytesPerRow)
+            var count = 0
+            for x in (Int(clip.minX) + inset + 1)..<(Int(clip.maxX) - inset) {
+                let i = x * 4
+                if abs(Int(row[i + 1]) - Int(row[i - 3])) >= 45 { count += 1 }
+            }
+            return count
+        }
+        var clear = 0
+        for y in stride(from: edge, through: first, by: -1) {
+            let count = transitions(y)
+            if y == edge && count < 4 { return nil }
+            guard count < Int(clip.width) / 4 else { return nil }
+            clear = count < 2 ? clear + 1 : 0
+            if clear == padding || (y == first && clear >= Int(ceil(2 * scale))) {
+                return screen.height - CGFloat(y) / scale
+            }
+        }
+        return nil
+    }
 
     func regions(at point: CGPoint, in window: CGRect, screen: CGSize) -> [CGRect] {
         guard !Task.isCancelled, window.contains(point),
@@ -16,14 +81,7 @@ actor FrozenRegions {
         let x = Int((point.x * scale).rounded(.down))
         let y = Int(((screen.height - point.y) * scale).rounded(.down))
         guard clip.contains(CGPoint(x: x, y: y)) else { return [] }
-        if bitmap == nil {
-            guard let context = CGContext(data: nil, width: image.width, height: image.height,
-                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            bitmap = context
-        }
-        guard !Task.isCancelled, let bitmap, let data = bitmap.data else { return [] }
+        guard !Task.isCancelled, let bitmap = normalizedBitmap(), let data = bitmap.data else { return [] }
         let pixels = data.assumingMemoryBound(to: UInt8.self)
         let stride = bitmap.bytesPerRow
 
