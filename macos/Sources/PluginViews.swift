@@ -25,7 +25,7 @@ struct PluginSettings: View {
                     HStack {
                         Text("翻译风格").font(.headline)
                         Spacer()
-                        Button("配置模型服务", action: configure).capinButton()
+                        Button("配置模型服务", action: configure).buttonStyle(.bordered)
                     }
                     Picker("翻译风格", selection: $store.style) {
                         ForEach(TranslationStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -64,7 +64,7 @@ struct PluginSettings: View {
                 Toggle("启用" + plugin.title, isOn: Binding(
                     get: { store.plugins.selected(plugin) }, set: { change(plugin, .enable($0)) }))
                     .labelsHidden().toggleStyle(.switch).disabled(paused)
-                Button("卸载") { removing = plugin }.capinButton()
+                Button("卸载") { removing = plugin }.buttonStyle(.bordered)
             } else {
                 Button(damaged ? "修复" : "安装") { change(plugin, .install()) }
                     .capinButton(prominent: true).disabled(missing)
