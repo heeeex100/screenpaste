@@ -80,13 +80,18 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
               let edge = PinEdge.near(point, in: area) else { return }
         let occupied = pins.compactMap { $0.panel.shelf?.slot }
         guard let slot = edge.slot(near: point, in: area, occupied: occupied) else {
-            panel.center()
+            let bounds = panel.groupBounds
+            panel.moveTogether(to: CGPoint(x: panel.frame.minX + area.midX - bounds.midX,
+                                           y: panel.frame.minY + area.midY - bounds.midY))
             NSSound.beep()
             return
         }
+        guard panel.companions.allSatisfy({ $0.inlineCanvas == nil && $0.translationFace?.isReading != true }) else { return }
         let symbol = panel.translationFace != nil ? "translate" : (pin.content.image == nil ? "text.alignleft" : "photo")
-        panel.shelf = PinShelf(board: self, panel: panel, slot: slot, edge: edge, area: area, symbol: symbol,
-                               title: pin.name.isEmpty ? "贴图" : pin.name)
+        let shelf = PinShelf(board: self, panel: panel, slot: slot, edge: edge, area: area,
+                             symbol: panel.groupNumber == nil ? symbol : "square.stack.3d.up",
+                             title: panel.groupNumber.map { "第 " + String($0) + " 组" } ?? (pin.name.isEmpty ? "贴图" : pin.name))
+        for member in members(of: panel) { member.panel.shelf = shelf }
         searchRevision += 1
     }
 
@@ -154,14 +159,16 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     }
 
     @objc func hideAll() {
-        for pin in pins {
-            pin.restoreEditor = pin.editor?.isVisible == true
-            pin.editor?.orderOut(nil)
-            pin.restoreDetail = pin.detail?.isVisible == true
-            pin.detail?.orderOut(nil)
-            (pin.panel.contentView as? PinSurface)?.hideControls()
-            if let shelf = pin.panel.shelf { shelf.hide() } else { pin.panel.orderOut(nil) }
-        }
+        for pin in pins { hidePin(pin) }
+    }
+
+    func hidePin(_ pin: ScreenPin) {
+        pin.restoreEditor = pin.editor?.isVisible == true
+        pin.editor?.orderOut(nil)
+        pin.restoreDetail = pin.detail?.isVisible == true
+        pin.detail?.orderOut(nil)
+        (pin.panel.contentView as? PinSurface)?.hideControls()
+        if let shelf = pin.panel.shelf { shelf.hide() } else { pin.panel.orderOut(nil) }
     }
 
     private func showPanel(_ pin: ScreenPin) {
@@ -190,12 +197,15 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
     func locatePin(_ id: UUID) {
         guard let pin = pins.first(where: { $0.id == id }) else { return }
         pin.panel.shelf?.detach(show: false)
-        pin.panel.setLookingThrough(false)
-        pin.panel.ignoresMouseEvents = false
-        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(pin.contentFrame) }) {
-            pin.panel.center()
+        for member in members(of: pin.panel) {
+            member.panel.setLookingThrough(false)
+            member.panel.ignoresMouseEvents = false
+            if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(member.contentFrame) }) {
+                member.panel.center()
+            }
+            restore(member)
         }
-        restore(pin)
+        pin.panel.orderFrontRegardless()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -313,11 +323,22 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
             editor.close()
         }
         guard finishInline(pin) else { return }
+        let remaining = members(of: pin.panel).filter { $0 !== pin }
+        let anchor = pin.panel.shelf?.anchor
+        let wasVisible = pin.isVisible
         pin.panel.shelf?.detach(show: false)
         pin.panel.translationFace?.turnBack(animated: false)
         remember(pin)
         arrangementUndo.removeAll { $0.id == pin.id }
         pins.remove(at: index)
+        if let survivor = remaining.first {
+            if remaining.count == 1 { ungroup(survivor) }
+            if let anchor {
+                survivor.panel.orderFrontRegardless()
+                shelve(survivor, at: anchor)
+                if !wasVisible { hidePin(survivor) }
+            }
+        }
         pin.inspector.cancel()
         pin.detail?.close()
         pin.detail = nil
@@ -387,7 +408,7 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         return pin
     }
 
-    private func installMenu(on panel: PinPanel, pin: ScreenPin) {
+    func installMenu(on panel: PinPanel, pin: ScreenPin) {
         panel.contextPopover.close()
         let menu = NSMenu()
         func add(_ title: String, _ action: Selector, key: String = "") {
@@ -406,6 +427,11 @@ final class PinBoard: NSObject, NSMenuDelegate, ObservableObject {
         }
         add(pin.content.image == nil ? "打开翻译…" : "本地取字…", #selector(inspectPinned(_:)))
         menu.addItem(.separator())
+        if let number = panel.groupNumber {
+            add("隐藏整组（第 " + String(number) + " 组）", #selector(hideGroup(_:)))
+            add("解散分组", #selector(dissolveGroup(_:)))
+            menu.addItem(.separator())
+        }
         add("重命名…", #selector(renamePin(_:)))
         add(pin.favorite ? "取消收藏" : "收藏贴图", #selector(toggleFavorite(_:)))
         add("鼠标穿透（在菜单栏「贴图管理」恢复）", #selector(enablePassThrough(_:)))

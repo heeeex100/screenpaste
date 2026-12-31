@@ -96,10 +96,19 @@ final class PinShelf {
         tab.backgroundColor = .clear
         tab.animationBehavior = .none
         tab.contentView = ShelfHandle(shelf: self, size: slot.size, symbol: symbol, title: title)
-        panel.hidePinControls?()
-        panel.orderOut(nil)
-        panel.setFrameOrigin(edge.origin(for: panel.frame.size, by: slot, in: area))
+        for member in [panel] + panel.companions {
+            member.hidePinControls?()
+            member.orderOut(nil)
+        }
+        position(panel)
         tab.orderFrontRegardless()
+    }
+
+    private func position(_ panel: PinPanel) {
+        let bounds = panel.groupBounds
+        let origin = edge.origin(for: bounds.size, by: slot, in: area)
+        panel.moveTogether(to: CGPoint(x: origin.x + panel.frame.minX - bounds.minX,
+                                       y: origin.y + panel.frame.minY - bounds.minY))
     }
 
     func refit(in newArea: CGRect) -> Bool {
@@ -117,18 +126,20 @@ final class PinShelf {
         motion?.cancel()
         tab.setFrameOrigin(slot.origin)
         tab.orderOut(nil)
-        panel?.orderOut(nil)
+        if let panel { for member in [panel] + panel.companions { member.orderOut(nil) } }
     }
 
     func detach(show: Bool) {
         motion?.cancel()
         tab.close()
         guard let panel else { return }
-        panel.snap.clear()
-        panel.shelf = nil
-        if show {
-            panel.orderFrontRegardless()
-            panel.restorePinControls?()
+        for member in [panel] + panel.companions {
+            member.snap.clear()
+            member.shelf = nil
+            if show {
+                member.orderFrontRegardless()
+                member.restorePinControls?()
+            }
         }
     }
 
@@ -150,7 +161,7 @@ final class PinShelf {
         motion?.cancel()
         slot = destination
         if let panel {
-            panel.setFrameOrigin(edge.origin(for: panel.frame.size, by: slot, in: area))
+            position(panel)
         }
         let start = tab.frame.origin
         let end = destination.origin
@@ -207,12 +218,16 @@ final class PinShelf {
             }
             mode = .pull
         }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible {
+            for member in [panel] + panel.companions { member.orderFrontRegardless() }
+        }
         var origin = CGPoint(x: dragging.origin.x + point.x - dragging.point.x,
                              y: dragging.origin.y + point.y - dragging.point.y)
         if let area = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame {
-            origin.x = max(area.minX, min(origin.x, area.maxX - panel.frame.width))
-            origin.y = max(area.minY, min(origin.y, area.maxY - panel.frame.height))
+            let bounds = panel.groupBounds
+            let dx = panel.frame.minX - bounds.minX, dy = panel.frame.minY - bounds.minY
+            origin.x = dx + max(area.minX, min(origin.x - dx, area.maxX - bounds.width))
+            origin.y = dy + max(area.minY, min(origin.y - dy, area.maxY - bounds.height))
         }
         panel.snap.move(panel, origin: origin, point: point, flags: flags)
     }

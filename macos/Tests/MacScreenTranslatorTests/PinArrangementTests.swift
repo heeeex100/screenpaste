@@ -41,7 +41,7 @@ final class PinArrangementTests: XCTestCase {
         try click(tile(2))
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(panel.selectedIDs, [board.pins[1].id, board.pins[0].id])
-        try click(CGPoint(x: panel.frame.width / 2 + 22, y: 39))
+        try click(CGPoint(x: panel.frame.width / 2 - 25, y: 39))
         try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(dismissed)
         XCTAssertTrue(board.canRestoreArrangement)

@@ -72,19 +72,22 @@ final class PinSnapSession {
               let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }),
               PinEdge.near(point, in: screen.visibleFrame) == nil else {
             clear()
-            panel.setFrameOrigin(origin)
+            panel.moveTogether(to: origin)
             return
         }
         let targets = board.pins.compactMap { pin -> CGRect? in
             let other = pin.panel
-            guard other !== panel, other.isVisible, other.shelf == nil, !other.lookingThrough,
+            guard other !== panel, panel.groupNumber == nil || other.groupNumber != panel.groupNumber,
+                  other.isVisible, other.shelf == nil, !other.lookingThrough,
                   other.screen === screen else { return nil }
             return other.frame
         }
         let area = screen.visibleFrame
-        let frame = snap.align(CGRect(origin: origin, size: panel.frame.size), targets: targets,
-                               in: area, scale: screen.backingScaleFactor)
-        panel.setFrameOrigin(frame.origin)
+        let bounds = panel.groupBounds
+        let dx = panel.frame.minX - bounds.minX, dy = panel.frame.minY - bounds.minY
+        let proposed = CGRect(x: origin.x - dx, y: origin.y - dy, width: bounds.width, height: bounds.height)
+        let frame = snap.align(proposed, targets: targets, in: area, scale: screen.backingScaleFactor)
+        panel.moveTogether(to: CGPoint(x: frame.minX + dx, y: frame.minY + dy))
         show(&vertical, snap.x, frame: frame, area: area, upright: true)
         show(&horizontal, snap.y, frame: frame, area: area, upright: false)
         if showingGuides {
@@ -105,7 +108,7 @@ final class PinSnapSession {
 
     func bypass(_ panel: PinPanel) {
         guard let unsnapped else { return }
-        panel.setFrameOrigin(unsnapped)
+        panel.moveTogether(to: unsnapped)
         clear()
     }
 

@@ -77,7 +77,7 @@ extension PinBoard {
     @discardableResult
     func arrange(_ ids: [UUID], as layout: PinArrangement, in area: CGRect, animated: Bool = true) -> Bool {
         let selected = ids.compactMap { id in pins.first { $0.id == id && $0.canArrange } }
-        guard selected.count == ids.count, Set(ids).count == ids.count, selected.count >= 2 else { return false }
+        guard includesWholeGroups(ids), selected.count == ids.count, Set(ids).count == ids.count, selected.count >= 2 else { return false }
         let saved = selected.map { PinPlacementSnapshot($0) }
         let frames = layout.frames(for: saved.map { $0.frame.size }, in: area)
         guard frames.count == ids.count else { return false }
@@ -94,9 +94,10 @@ extension PinBoard {
     func restoreArrangement(animated: Bool = true) {
         let previous = arrangementUndo
         arrangementUndo.removeAll()
+        var parked: [(ScreenPin, CGPoint, Bool)] = []
         for entry in previous {
             guard let pin = pins.first(where: { $0.id == entry.id }) else { continue }
-            guard pin.canArrange else { arrangementUndo.append(entry); continue }
+            guard members(of: pin.panel).allSatisfy(\.canArrange) else { arrangementUndo.append(entry); continue }
             let panel = pin.panel
             panel.shelf?.detach(show: false)
             if !entry.visible { panel.orderOut(nil) }
@@ -109,21 +110,35 @@ extension PinBoard {
             }
             if entry.visible || entry.anchor != nil { panel.orderFrontRegardless() }
             if let anchor = entry.anchor, available {
-                shelve(pin, at: anchor)
-                if !entry.visible { pin.panel.shelf?.hide(); panel.orderOut(nil) }
+                parked.append((pin, anchor, entry.visible))
             }
+        }
+        for (pin, anchor, visible) in parked where pin.panel.shelf == nil {
+            shelve(pin, at: anchor)
+            if !visible { hidePin(pin) }
         }
     }
 
     private func place(_ panel: PinPanel, at frame: CGRect, animated: Bool) {
-        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.21
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                panel.animator().setFrame(frame, display: true)
-            }
-        } else {
+        panel.arrangementMotion?.cancel()
+        guard animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             panel.setFrame(frame, display: true)
+            return
+        }
+        // Window-server animations can stall while the display is asleep.
+        let start = panel.frame
+        panel.arrangementMotion = Task { [weak panel] in
+            let began = ProcessInfo.processInfo.systemUptime
+            while !Task.isCancelled, let panel {
+                let t = min(1, (ProcessInfo.processInfo.systemUptime - began) / 0.21)
+                let progress = 1 - pow(1 - t, 3)
+                func value(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * progress }
+                let next = CGRect(x: value(start.minX, frame.minX), y: value(start.minY, frame.minY),
+                                  width: value(start.width, frame.width), height: value(start.height, frame.height))
+                panel.setFrame(t == 1 ? frame : next, display: true)
+                if t == 1 { return }
+                do { try await Task.sleep(for: .milliseconds(12)) } catch { return }
+            }
         }
     }
 }

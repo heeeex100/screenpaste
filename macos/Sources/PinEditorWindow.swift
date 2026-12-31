@@ -6,6 +6,8 @@ final class PinPanel: NSPanel {
 
     private(set) lazy var contextPopover = NSPopover()
 
+    var arrangementMotion: Task<Void, Never>?
+    var groupNumber: Int?
     var shelf: PinShelf?
     let snap = PinSnapSession()
 
@@ -71,6 +73,7 @@ final class PinPanel: NSPanel {
         }
         if event.type == .leftMouseUp { snap.clear() }
         if event.type == .leftMouseDown || event.type == .rightMouseDown {
+            for member in [self] + companions { member.arrangementMotion?.cancel() }
             snap.clear()
             shelf?.detach(show: true)
         }
@@ -128,6 +131,7 @@ final class PinPanel: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
+        arrangementMotion?.cancel()
         snap.clear()
         hoverTask?.cancel()
         hoverTask = nil

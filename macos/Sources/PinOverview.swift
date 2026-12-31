@@ -191,19 +191,21 @@ private struct PinOverview: View {
 
     private func select(_ pin: ScreenPin) {
         guard phase.commandClick || !phase.selected.isEmpty else { dismiss(pin.id); return }
-        guard pin.canArrange else {
-            phase.notice = pin.isEditing ? "请先完成编辑" : "请先翻回原图"
+        let members = board.members(of: pin.panel)
+        guard members.allSatisfy(\.canArrange) else {
+            phase.notice = members.contains(where: \.isEditing) ? "请先完成编辑" : "请先翻回原图"
             return
         }
         phase.notice = ""
-        if let index = phase.selected.firstIndex(of: pin.id) { phase.selected.remove(at: index) }
-        else { phase.selected.append(pin.id) }
+        let ids = members.map(\.id)
+        if phase.selected.contains(pin.id) { phase.selected.removeAll { ids.contains($0) } }
+        else { phase.selected.append(contentsOf: ids) }
     }
 
     @ViewBuilder private var controls: some View {
         if phase.selected.isEmpty {
             HStack(spacing: 16) {
-                Text(phase.notice.isEmpty ? "⌘ 点选多张排列     ·     回车定位第一张     ·     Esc 退出" : phase.notice)
+                Text(phase.notice.isEmpty ? "⌘ 多选排列或编组     ·     回车定位第一张     ·     Esc 退出" : phase.notice)
                     .foregroundStyle(.secondary)
                 if board.canRestoreArrangement {
                     Button { arrange(nil) } label: { Label("还原上次排列", systemImage: "arrow.uturn.backward") }
@@ -223,6 +225,18 @@ private struct PinOverview: View {
                     .disabled(phase.selected.count < 2)
                     .help("按选择顺序" + layout.rawValue)
                 }
+                let grouped = board.isWholeGroup(phase.selected)
+                Button {
+                    if grouped, let pin = board.pins.first(where: { phase.selected.contains($0.id) }) {
+                        board.ungroup(pin)
+                    } else if !board.groupPins(phase.selected) { return }
+                    dismiss(nil)
+                } label: {
+                    Label(grouped ? "解散" : "编组", systemImage: grouped ? "square.on.square.dashed" : "square.stack.3d.up")
+                        .frame(minWidth: 58, minHeight: 24)
+                }
+                .disabled(phase.selected.count < 2)
+                .help(grouped ? "解散分组并保留当前位置" : "编成一组，一起移动和收纳")
                 Divider().frame(height: 18)
                 Button {
                     phase.selected = []
@@ -380,6 +394,10 @@ private struct OverviewTile: View {
             .buttonStyle(.plain).accessibilityLabel("定位" + title)
             HStack(spacing: 6) {
                 if pin.favorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
+                if let group = pin.panel.groupNumber {
+                    Label("第 \(group) 组", systemImage: "square.stack.3d.up")
+                        .foregroundStyle(.cyan).fixedSize()
+                }
                 Text(title).fontWeight(.medium).lineLimit(1)
                 if !pin.isVisible { Label("已隐藏", systemImage: "eye.slash").foregroundStyle(.secondary) }
                 else if pin.panel.shelf != nil { Label("已贴边", systemImage: "sidebar.left").foregroundStyle(.secondary) }
